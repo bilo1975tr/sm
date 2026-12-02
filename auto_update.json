@@ -104,7 +104,16 @@
     "https://raw.githubusercontent.com/hayatiptv/iptv/HEAD/Romanya.m3u",
     "https://raw.githubusercontent.com/hayatiptv/iptv/HEAD/RusyaFederasyon.m3u",
     "https://raw.githubusercontent.com/hayatiptv/iptv/HEAD/Turkmenistan.m3u",
-    "https://raw.githubusercontent.com/hayatiptv/iptv/HEAD/iskandinavya.m3u"
+    "https://raw.githubusercontent.com/hayatiptv/iptv/HEAD/iskandinavya.m3u",
+    "https://raw.githubusercontent.com/iptv-org/iptv/master/index.m3u",
+    "https://raw.githubusercontent.com/iptv-org/iptv/master/categories/news.m3u",
+    "https://raw.githubusercontent.com/iptv-org/iptv/master/categories/sports.m3u",
+    "https://raw.githubusercontent.com/iptv-org/iptv/master/categories/documentary.m3u",
+    "https://raw.githubusercontent.com/iptv-org/iptv/master/categories/animation.m3u",
+    "https://raw.githubusercontent.com/free-tv/IPTV/master/playlist.m3u8",
+    "https://raw.githubusercontent.com/m3u8playlist/iptv/master/iptv.m3u",
+    "https://raw.githubusercontent.com/LITUATUI/M3UPolyglot/main/polyglot.m3u",
+    "https://raw.githubusercontent.com/bitsy-tv/iptv/main/channels.m3u"
   ],
   "film": [
     "https://tinyurl.com/power-cinema",
@@ -123,7 +132,10 @@
     "https://raw.githubusercontent.com/don24crk/Don24crk-Repository/HEAD/GreekMovies.m3u",
     "https://raw.githubusercontent.com/don24crk/Don24crk-Repository/HEAD/JESUSMOVIES.m3u",
     "https://raw.githubusercontent.com/don24crk/Don24crk-Repository/HEAD/KIDSMOVIES.m3u",
-    "https://raw.githubusercontent.com/kadirsener1/avva/HEAD/Bilgilendirme.mp4"
+    "https://raw.githubusercontent.com/kadirsener1/avva/HEAD/Bilgilendirme.mp4",
+    "https://raw.githubusercontent.com/iptv-org/iptv/master/categories/movies.m3u",
+    "https://raw.githubusercontent.com/Free-TV/IPTV/master/categories/movies.m3u",
+    "https://raw.githubusercontent.com/m3u8playlist/iptv/master/movies.m3u"
   ],
   "dizi": [
     "https://raw.githubusercontent.com/UzunMuhalefet/Legal-IPTV/refs/heads/main/lists/video/sources/www-dmax-com-tr/all.m3u",
@@ -187,23 +199,37 @@
     "https://raw.githubusercontent.com/UzunMuhalefet/Legal-IPTV/HEAD/lists/video/sources/www-teve2-com-tr/diziler/vatanim-sensin.m3u",
     "https://raw.githubusercontent.com/UzunMuhalefet/Legal-IPTV/HEAD/lists/video/sources/www-teve2-com-tr/programlar.m3u",
     "https://raw.githubusercontent.com/UzunMuhalefet/Legal-IPTV/HEAD/lists/video/sources/www-tlctv-com-tr/programlar/muhtesem-tas-evler.m3u",
-    "https://raw.githubusercontent.com/UzunMuhalefet/Legal-IPTV/HEAD/lists/video/sources/www-tlctv-com-tr/programlar/muhtesem-yilbasi-evleri.m3u"
+    "https://raw.githubusercontent.com/UzunMuhalefet/Legal-IPTV/HEAD/lists/video/sources/www-tlctv-com-tr/programlar/muhtesem-yilbasi-evleri.m3u",
+    "https://raw.githubusercontent.com/UzunMuhalefet/Legal-IPTV/main/lists/video/sources/www-showtv-com-tr/arsiv-diziler.m3u",
+    "https://raw.githubusercontent.com/UzunMuhalefet/Legal-IPTV/main/lists/video/sources/www-nowtv-com-tr/dizi-arsivi.m3u"
   ],
   "radyo": [
     "https://raw.githubusercontent.com/koprulu555/global_radyo/HEAD/global_radio.m3u",
     "https://raw.githubusercontent.com/hayatiptv/iptv/HEAD/Radyo.m3u",
     "https://raw.githubusercontent.com/hayatiptv/iptv/HEAD/RadyoSeytan.m3u",
-    "https://raw.githubusercontent.com/hayatiptv/iptv/HEAD/radyo-01.m3u"
+    "https://raw.githubusercontent.com/hayatiptv/iptv/HEAD/radyo-01.m3u",
+    "https://raw.githubusercontent.com/iptv-org/iptv/master/categories/radio.m3u",
+    "https://raw.githubusercontent.com/jungdei/IPTV/main/radio.m3u",
+    "https://raw.githubusercontent.com/bitsy-tv/iptv/main/radio.m3u"
   ],
   "karma": [
     "https://onureroz.com/indirmeler/turk/karma-index.m3u",
-    "https://raw.githubusercontent.com/batuhansabri55/AkcagozTV_Film/HEAD/FilmDizi.m3u"
+    "https://raw.githubusercontent.com/batuhansabri55/AkcagozTV_Film/HEAD/FilmDizi.m3u",
+    "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8",
+    "https://raw.githubusercontent.com/LITUATUI/M3UPolyglot/main/polyglot.m3u",
+    "https://raw.githubusercontent.com/bitsy-tv/iptv/main/channels.m3u"
   ],
   "epg": [
     "https://iptv-epg.org/files/epg-tr.xml.gz",
     "https://iptv-epg.org/files/epg-de.xml.gz",
     "https://raw.githubusercontent.com/epgshare01/XMLTV/master/epg_ripper_TR1.xml.gz",
-    "https://raw.githubusercontent.com/epgshare01/XMLTV/master/epg_ripper_DE1.xml.gz"
+    "https://raw.githubusercontent.com/epgshare01/XMLTV/master/epg_ripper_DE1.xml.gz",
+    "https://iptv-org.github.io/epg/guides/tr/epg.xml.gz",
+    "https://iptv-org.github.io/epg/guides/de/epg.xml.gz",
+    "https://iptv-org.github.io/epg/guides/us/epg.xml.gz",
+    "https://epgshare01.online/epgshare01/epg_ripper_TR1.xml.gz",
+    "https://epgshare01.online/epgshare01/epg_ripper_DE1.xml.gz",
+    "https://epgshare01.online/epgshare01/epg_ripper_US1.xml.gz"
   ],
   "_fail_counts": {}
 }
