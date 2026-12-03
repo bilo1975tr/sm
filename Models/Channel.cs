@@ -36,6 +36,13 @@ namespace StreamMesh.Models
         private int _m3uLineNumber = 0;
         private string _rawM3uBlock = string.Empty;
 
+        private string _validationStatusDisplay = string.Empty;
+        public string ValidationStatusDisplay
+        {
+            get => _validationStatusDisplay;
+            set { if (_validationStatusDisplay != value) { _validationStatusDisplay = value; OnPropertyChanged(); } }
+        }
+
         private bool _isSelected = false;
         public bool IsSelected
         {
@@ -65,6 +72,8 @@ namespace StreamMesh.Models
         private string _overview = string.Empty;
         private string _backdropUrl = string.Empty;
         private string _cast = string.Empty;
+        private string _imdbRatingValue = string.Empty;
+        private string _releaseYear = string.Empty;
 
         // HTTP Headers & Metadata (M3U / IPTV)
         private string _httpUserAgent = string.Empty;
@@ -139,6 +148,37 @@ namespace StreamMesh.Models
                     _cast = value;
                     OnPropertyChanged();
                     OnPropertyChanged(nameof(HasCast));
+                }
+            }
+        }
+
+        public string ImdbRatingValue
+        {
+            get => _imdbRatingValue;
+            set
+            {
+                if (_imdbRatingValue != value)
+                {
+                    _imdbRatingValue = value;
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(ImdbRating));
+                    OnPropertyChanged(nameof(HasImdbRating));
+                }
+            }
+        }
+
+        public string ReleaseYear
+        {
+            get => _releaseYear;
+            set
+            {
+                if (_releaseYear != value)
+                {
+                    _releaseYear = value;
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(MovieYear));
+                    OnPropertyChanged(nameof(HasMovieYear));
+                    OnPropertyChanged(nameof(HeroMetaSummary));
                 }
             }
         }
@@ -219,6 +259,8 @@ namespace StreamMesh.Models
             }
         }
 
+        public string MonogramText => StreamMesh.Core.Media.ChannelLogoManager.GenerateMonogram(PrimaryName);
+
         public int NamesCount => GetNamesList().Count;
         public bool HasMultipleNames => NamesCount > 1;
 
@@ -246,7 +288,7 @@ namespace StreamMesh.Models
         public string Url
         {
             get => _url;
-            set { if (_url != value) { _url = value; OnPropertyChanged(); OnPropertyChanged(nameof(PrimaryUrl)); OnPropertyChanged(nameof(SourcesCount)); OnPropertyChanged(nameof(HasMultipleSources)); } }
+            set { if (_url != value) { _url = value; OnPropertyChanged(); OnPropertyChanged(nameof(PrimaryUrl)); OnPropertyChanged(nameof(SourcesCount)); OnPropertyChanged(nameof(HasMultipleSources)); OnPropertyChanged(nameof(SourcesBadgeText)); } }
         }
 
         public string PrimaryUrl
@@ -262,6 +304,7 @@ namespace StreamMesh.Models
 
         public int SourcesCount => string.IsNullOrEmpty(_url) ? 0 : _url.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Length;
         public bool HasMultipleSources => SourcesCount > 1;
+        public string SourcesBadgeText => SourcesCount > 1 ? $"{SourcesCount} kaynak" : "";
 
         public string LogoUrl
         {
@@ -286,7 +329,7 @@ namespace StreamMesh.Models
         public string GroupTitle
         {
             get => _groupTitle;
-            set { if (_groupTitle != value) { _groupTitle = value; OnPropertyChanged(); OnPropertyChanged(nameof(HeroMetaSummary)); } }
+            set { if (_groupTitle != value) { _groupTitle = value; OnPropertyChanged(); OnPropertyChanged(nameof(HeroMetaSummary)); OnPropertyChanged(nameof(EpgDisplayText)); OnPropertyChanged(nameof(VodCardSubtitle)); } }
         }
 
         public string Category
@@ -454,16 +497,51 @@ namespace StreamMesh.Models
         public string CurrentEpgTitle
         {
             get => _currentEpgTitle;
-            set { if (_currentEpgTitle != value) { _currentEpgTitle = value; OnPropertyChanged(); } }
+            set { if (_currentEpgTitle != value) { _currentEpgTitle = value; OnPropertyChanged(); OnPropertyChanged(nameof(EpgDisplayText)); } }
         }
 
         public string CurrentEpgTime
         {
             get => _currentEpgTime;
-            set { if (_currentEpgTime != value) { _currentEpgTime = value; OnPropertyChanged(); } }
+            set { if (_currentEpgTime != value) { _currentEpgTime = value; OnPropertyChanged(); OnPropertyChanged(nameof(EpgDisplayText)); } }
         }
 
+        public string EpgDisplayText
+        {
+            get
+            {
+                bool hasEpg = !string.IsNullOrWhiteSpace(CurrentEpgTitle) &&
+                               CurrentEpgTitle != "Yükleniyor..." &&
+                               CurrentEpgTitle != "Yayın akışı bilgisi yok";
+                if (hasEpg)
+                {
+                    return !string.IsNullOrWhiteSpace(CurrentEpgTime) && CurrentEpgTime != "--:--"
+                        ? $"{CurrentEpgTime} • {CurrentEpgTitle}"
+                        : CurrentEpgTitle;
+                }
+                if (!string.IsNullOrWhiteSpace(Language) && !string.Equals(Language, "und", StringComparison.OrdinalIgnoreCase))
+                    return $"{GroupTitle} • {LanguageDisplayName}";
+                return GroupTitle;
+            }
+        }
+
+        public string VodCardSubtitle
+        {
+            get
+            {
+                if (this is SeriesGroup) return GroupTitle;
+                var parts = new List<string>();
+                if (!string.IsNullOrWhiteSpace(MovieYear)) parts.Add(MovieYear);
+                if (!string.IsNullOrWhiteSpace(GroupTitle) && !string.Equals(GroupTitle, "Genel", StringComparison.OrdinalIgnoreCase)) parts.Add(GroupTitle);
+                else if (!string.IsNullOrWhiteSpace(Category)) parts.Add(Category);
+                return parts.Count > 0 ? string.Join(" • ", parts) : "VOD İçerik";
+            }
+        }
+
+        public string ImdbBadgeText => HasImdbRating ? $"★ {ImdbRating}" : "";
+
         public bool HasImdb => !string.IsNullOrEmpty(ImdbId);
+        public bool HasImdbRating => !string.IsNullOrWhiteSpace(ImdbRating);
         public bool HasMovieYear => !string.IsNullOrEmpty(MovieYear);
         public bool HasMovieGenre => !string.IsNullOrEmpty(MovieGenre);
         public bool HasOverview => !string.IsNullOrWhiteSpace(Overview);
@@ -513,8 +591,8 @@ namespace StreamMesh.Models
         public int EpisodeNumber => ParsedMovieDetails.Episode;
         public string SeriesBaseName => ParsedMovieDetails.SeriesTitle;
 
-        public string ImdbRating => ParsedMovieDetails.ImdbRating;
-        public string MovieYear => ParsedMovieDetails.MovieYear;
+        public string ImdbRating => !string.IsNullOrWhiteSpace(_imdbRatingValue) ? _imdbRatingValue : ParsedMovieDetails.ImdbRating;
+        public string MovieYear => !string.IsNullOrWhiteSpace(_releaseYear) ? _releaseYear : ParsedMovieDetails.MovieYear;
         public string MovieGenre => ParsedMovieDetails.MovieGenre;
 
         private string? _lastNameForParsing;
@@ -814,6 +892,8 @@ namespace StreamMesh.Models
 
             // 5. Merge Metadata if missing
             if (string.IsNullOrWhiteSpace(ImdbId) && !string.IsNullOrWhiteSpace(other.ImdbId)) ImdbId = other.ImdbId;
+            if (string.IsNullOrWhiteSpace(ImdbRatingValue) && !string.IsNullOrWhiteSpace(other.ImdbRatingValue)) ImdbRatingValue = other.ImdbRatingValue;
+            if (string.IsNullOrWhiteSpace(ReleaseYear) && !string.IsNullOrWhiteSpace(other.ReleaseYear)) ReleaseYear = other.ReleaseYear;
             if (string.IsNullOrWhiteSpace(Overview) && !string.IsNullOrWhiteSpace(other.Overview)) Overview = other.Overview;
             if (string.IsNullOrWhiteSpace(BackdropUrl) && !string.IsNullOrWhiteSpace(other.BackdropUrl)) BackdropUrl = other.BackdropUrl;
             if (string.IsNullOrWhiteSpace(Cast) && !string.IsNullOrWhiteSpace(other.Cast)) Cast = other.Cast;
@@ -825,6 +905,7 @@ namespace StreamMesh.Models
             if (string.IsNullOrWhiteSpace(HttpCookie) && !string.IsNullOrWhiteSpace(other.HttpCookie)) HttpCookie = other.HttpCookie;
             if (string.IsNullOrWhiteSpace(HttpOrigin) && !string.IsNullOrWhiteSpace(other.HttpOrigin)) HttpOrigin = other.HttpOrigin;
             if (string.IsNullOrWhiteSpace(Notes) && !string.IsNullOrWhiteSpace(other.Notes)) Notes = other.Notes;
+            if (other.IsPremium) IsPremium = true;
             if (other.CustomHeaders != null)
             {
                 foreach (var kv in other.CustomHeaders)

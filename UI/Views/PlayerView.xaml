@@ -8,23 +8,21 @@
              mc:Ignorable="d" d:DesignHeight="720" d:DesignWidth="1280">
 
     <UserControl.Resources>
-        <conv:LogoCacheConverter x:Key="LogoCacheConverter" />
-
-        <!-- Elegant OSD Button Style -->
+        <!-- Compact OSD Button Style -->
         <Style x:Key="OsdControlButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="#22FFFFFF"/>
             <Setter Property="Foreground" Value="White"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="BorderBrush" Value="#33FFFFFF"/>
-            <Setter Property="Width" Value="52"/>
-            <Setter Property="Height" Value="52"/>
-            <Setter Property="Margin" Value="6,0"/>
+            <Setter Property="Width" Value="38"/>
+            <Setter Property="Height" Value="38"/>
+            <Setter Property="Margin" Value="3,0"/>
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Padding" Value="10"/>
+            <Setter Property="Padding" Value="8"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="border" Background="{TemplateBinding Background}" CornerRadius="26" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+                        <Border x:Name="border" Background="{TemplateBinding Background}" CornerRadius="19" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
                         </Border>
                         <ControlTemplate.Triggers>
@@ -82,11 +80,14 @@
                                 </Grid.RowDefinitions>
 
                                 <StackPanel Orientation="Horizontal" Grid.Row="0" Margin="0,0,0,4">
-                                    <TextBlock x:Name="OsdTitle" Text="Kanal Yükleniyor..." FontSize="22" FontWeight="Bold" Foreground="White" Margin="0,0,12,0" TextTrimming="CharacterEllipsis" MaxWidth="640" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                    <TextBlock x:Name="OsdTitle" Text="Kanal Yükleniyor..." FontSize="20" FontWeight="Bold" Foreground="White" Margin="0,0,10,0" TextTrimming="CharacterEllipsis" MaxWidth="460" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                                     <Border x:Name="LiveBadge" Background="#dc2626" CornerRadius="4" Padding="6,2" VerticalAlignment="Center" Cursor="Hand" MouseLeftButtonUp="LiveBadge_MouseLeftButtonUp" ToolTip="Canlı Yayına Dön">
                                         <TextBlock x:Name="LiveBadgeText" Text="🔴 CANLI" Foreground="White" FontWeight="Bold" FontSize="10"/>
                                     </Border>
-                                    <Border x:Name="OsdViewersBadge" Background="#CC1e293b" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                                    <Border x:Name="OsdStatsBadge" Background="#CC1e293b" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                                        <TextBlock x:Name="OsdStatsText" Text="1080p" Foreground="#94a3b8" FontWeight="SemiBold" FontSize="10" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <Border x:Name="OsdViewersBadge" Background="#CC1e293b" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
                                         <StackPanel Orientation="Horizontal">
                                             <Path Data="{StaticResource GeoEye}" Fill="#38bdf8" Width="12" Height="12" Stretch="Uniform" Margin="0,0,4,0" VerticalAlignment="Center"/>
                                             <TextBlock x:Name="OsdViewersText" Text="0" Foreground="#38bdf8" FontWeight="Bold" FontSize="10" VerticalAlignment="Center"/>
@@ -98,76 +99,103 @@
                                     <Border Background="#38bdf8" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
                                         <TextBlock x:Name="OsdCategory" Text="TV" Foreground="Black" FontWeight="Bold" FontSize="10"/>
                                     </Border>
-                                    <TextBlock x:Name="OsdCurrentEpg" Text="Yayın akışı bilgisi yükleniyor..." Foreground="#e2e8f0" FontSize="14" Margin="10,0,0,0" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="500"/>
+                                    <TextBlock x:Name="OsdCurrentEpg" Text="Yayın akışı bilgisi yükleniyor..." Foreground="#e2e8f0" FontSize="13.5" Margin="10,0,0,0" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="420"/>
                                 </StackPanel>
 
-                                <TextBlock x:Name="OsdNextEpg" Grid.Row="2" Text="Sıradaki: --:-- Bilgi yok" FontSize="12" Foreground="#94a3b8" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" MaxWidth="500"/>
+                                <TextBlock x:Name="OsdNextEpg" Grid.Row="2" Text="Sıradaki: --:-- Bilgi yok" FontSize="11.5" Foreground="#94a3b8" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" MaxWidth="420"/>
                             </Grid>
 
                             <!-- Action Controls -->
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button Style="{StaticResource OsdControlButtonStyle}" Click="Rewind10_Click" ToolTip="10sn Geri">
-                                    <Path Data="{StaticResource GeoReplay10}" Fill="White" Width="18" Height="18" Stretch="Uniform"/>
+                                <Button x:Name="PrevChannelBtn" Style="{StaticResource OsdControlButtonStyle}" Click="PrevChannel_Click" ToolTip="Önceki Kanal (PageDown)">
+                                    <Path Data="{StaticResource GeoPrev}" Fill="White" Width="14" Height="14" Stretch="Uniform"/>
                                 </Button>
-                                <Button x:Name="PlayPauseBtn" Style="{StaticResource OsdControlButtonStyle}" Width="54" Height="54" Background="#2563eb" Click="PlayPause_Click" ToolTip="Oynat / Duraklat">
-                                    <Path Data="{StaticResource GeoPause}" Fill="White" Width="20" Height="20" Stretch="Uniform"/>
+                                <Button Style="{StaticResource OsdControlButtonStyle}" Click="Rewind10_Click" ToolTip="10sn Geri (Sol Ok)">
+                                    <Path Data="{StaticResource GeoReplay10}" Fill="White" Width="15" Height="15" Stretch="Uniform"/>
                                 </Button>
-                                <Button x:Name="StopBtn" Style="{StaticResource OsdControlButtonStyle}" Width="52" Height="52" Background="#7f1d1d" Click="Stop_Click" ToolTip="Durdur">
-                                    <Path Data="{StaticResource GeoStop}" Fill="White" Width="18" Height="18" Stretch="Uniform"/>
+                                <Button x:Name="PlayPauseBtn" Style="{StaticResource OsdControlButtonStyle}" Width="44" Height="44" Background="#2563eb" Click="PlayPause_Click" ToolTip="Oynat / Duraklat (Boşluk)">
+                                    <Path Data="{StaticResource GeoPause}" Fill="White" Width="17" Height="17" Stretch="Uniform"/>
                                 </Button>
-                                <Button Style="{StaticResource OsdControlButtonStyle}" Click="Forward10_Click" ToolTip="10sn İleri">
-                                    <Path Data="{StaticResource GeoForward10}" Fill="White" Width="18" Height="18" Stretch="Uniform"/>
+                                <Button x:Name="StopBtn" Style="{StaticResource OsdControlButtonStyle}" Background="#7f1d1d" Click="Stop_Click" ToolTip="Durdur">
+                                    <Path Data="{StaticResource GeoStop}" Fill="White" Width="14" Height="14" Stretch="Uniform"/>
+                                </Button>
+                                <Button Style="{StaticResource OsdControlButtonStyle}" Click="Forward10_Click" ToolTip="10sn İleri (Sağ Ok)">
+                                    <Path Data="{StaticResource GeoForward10}" Fill="White" Width="15" Height="15" Stretch="Uniform"/>
+                                </Button>
+                                <Button x:Name="NextChannelBtn" Style="{StaticResource OsdControlButtonStyle}" Click="NextChannel_Click" ToolTip="Sonraki Kanal (PageUp)">
+                                    <Path Data="{StaticResource GeoNext}" Fill="White" Width="14" Height="14" Stretch="Uniform"/>
                                 </Button>
 
-                                <Border Width="1" Height="30" Background="#44FFFFFF" Margin="6,0"/>
+                                <Border Width="1" Height="24" Background="#44FFFFFF" Margin="4,0"/>
+
+                                <!-- Alternatif Kaynak Seçici -->
+                                <Button x:Name="SourceBtn" Style="{StaticResource OsdControlButtonStyle}" Width="Auto" MinWidth="38" Padding="9,6" Click="SourceBtn_Click" Visibility="Collapsed" ToolTip="Alternatif Yayın Kaynağı Seç">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Data="{StaticResource GeoSources}" Fill="White" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="SourceBtnText" Text="1/2" Foreground="White" FontSize="10.5" FontWeight="Bold" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
 
                                 <!-- Çoklu Dil / Ses İzi Seçici Butonu -->
-                                <Grid Margin="3,0">
-                                    <Button x:Name="AudioTrackBtn" Style="{StaticResource OsdControlButtonStyle}" Width="Auto" MinWidth="52" Padding="12,8" Click="AudioTrackBtn_Click" ToolTip="Ses İzi / Yayın Dili Seçimi">
+                                <Grid Margin="1,0">
+                                    <Button x:Name="AudioTrackBtn" Style="{StaticResource OsdControlButtonStyle}" Width="Auto" MinWidth="38" Padding="9,6" Click="AudioTrackBtn_Click" ToolTip="Ses İzi / Yayın Dili Seçimi">
                                         <StackPanel Orientation="Horizontal">
-                                            <Path Data="{StaticResource GeoLanguage}" Fill="White" Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"/>
-                                            <TextBlock x:Name="AudioTrackBtnText" Text="TR" Foreground="White" FontSize="11" FontWeight="Bold" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                            <Path Data="{StaticResource GeoLanguage}" Fill="White" Width="15" Height="15" Stretch="Uniform" VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="AudioTrackBtnText" Text="TR" Foreground="White" FontSize="10.5" FontWeight="Bold" Margin="4,0,0,0" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Button>
-                                    <Border x:Name="AudioTrackCountBadge" Background="#38bdf8" CornerRadius="8" Padding="4,1" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-4,-4,0" Visibility="Collapsed">
+                                    <Border x:Name="AudioTrackCountBadge" Background="#38bdf8" CornerRadius="4" Padding="4,0" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-3,-3,0" Visibility="Collapsed">
                                         <TextBlock x:Name="AudioTrackCountText" Text="2" Foreground="Black" FontSize="9" FontWeight="ExtraBold"/>
                                     </Border>
                                 </Grid>
 
-                                <!-- Ses Normalizasyonu (Dinamik Aralık / Gece Modu) -->
-                                <Button x:Name="AudioNormBtn" Style="{StaticResource OsdControlButtonStyle}" Background="#334155" Click="AudioNormBtn_Click" ToolTip="Ses Normalizasyonu (Patlamaları Önler, Fısıltıları Netleştirir)">
-                                    <Grid>
-                                        <Path Data="{StaticResource GeoSoundWave}" Fill="White" Width="18" Height="18" Stretch="Uniform"/>
-                                    </Grid>
-                                </Button>
-
-                                <!-- Görüntü Netleştirici (Keskinleştirme & Kontrast İyileştirme) -->
-                                <Button x:Name="VideoEnhanceBtn" Style="{StaticResource OsdControlButtonStyle}" Background="#334155" Click="VideoEnhanceBtn_Click" ToolTip="Görüntü Netleştirici &amp; Keskinlik (Daha Berrak ve Net Görüntü)">
-                                    <Grid>
-                                        <Path Data="{StaticResource GeoSparkle}" Fill="White" Width="18" Height="18" Stretch="Uniform"/>
-                                    </Grid>
-                                </Button>
-
-                                <Border Width="1" Height="30" Background="#44FFFFFF" Margin="6,0"/>
-
-                                <Button x:Name="GoLiveBtn" Style="{StaticResource PrimaryButtonStyle}" Width="95" Height="42" Background="#dc2626" Margin="6,0" Click="GoLive_Click" ToolTip="Canlı Yayına Dön">
+                                <!-- Altyazı Seçici Butonu -->
+                                <Button x:Name="SubtitleTrackBtn" Style="{StaticResource OsdControlButtonStyle}" Width="Auto" MinWidth="38" Padding="8,6" Click="SubtitleTrackBtn_Click" Visibility="Collapsed" ToolTip="Altyazı İzleri">
                                     <StackPanel Orientation="Horizontal">
-                                        <Ellipse x:Name="GoLiveDot" Width="8" Height="8" Fill="White" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                        <TextBlock x:Name="GoLiveText" Text="CANLI" FontSize="11" FontWeight="Bold" Foreground="White" VerticalAlignment="Center"/>
+                                        <Path Data="{StaticResource GeoSubtitle}" Fill="White" Width="15" Height="15" Stretch="Uniform" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="SubtitleTrackBtnText" Text="CC" Foreground="White" FontSize="10" FontWeight="Bold" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+
+                                <!-- Ses Normalizasyonu & Görüntü Netleştirici -->
+                                <Button x:Name="AudioNormBtn" Style="{StaticResource OsdControlButtonStyle}" Background="#334155" Click="AudioNormBtn_Click" ToolTip="Ses Normalizasyonu (Patlamaları Önler, Fısıltıları Netleştirir)">
+                                    <Path Data="{StaticResource GeoSoundWave}" Fill="White" Width="15" Height="15" Stretch="Uniform"/>
+                                </Button>
+                                <Button x:Name="VideoEnhanceBtn" Style="{StaticResource OsdControlButtonStyle}" Background="#334155" Click="VideoEnhanceBtn_Click" ToolTip="Görüntü Netleştirici &amp; Keskinlik">
+                                    <Path Data="{StaticResource GeoSparkle}" Fill="White" Width="15" Height="15" Stretch="Uniform"/>
+                                </Button>
+
+                                <Border Width="1" Height="24" Background="#44FFFFFF" Margin="4,0"/>
+
+                                <Button x:Name="GoLiveBtn" Style="{StaticResource PrimaryButtonStyle}" Width="74" Height="36" Background="#dc2626" Margin="3,0" Padding="8,0" Click="GoLive_Click" ToolTip="Canlı Yayına Dön (L)">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Ellipse x:Name="GoLiveDot" Width="7" Height="7" Fill="White" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="GoLiveText" Text="CANLI" FontSize="10.5" FontWeight="Bold" Foreground="White" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
 
                                 <Button x:Name="RecordBtn" Style="{StaticResource OsdControlButtonStyle}" Click="RecordBtn_Click" Background="#334155" ToolTip="Yayını Kaydet (DVR .ts)">
-                                    <Path x:Name="RecordBtnIcon" Data="{StaticResource GeoRecord}" Fill="#ef4444" Width="18" Height="18" Stretch="Uniform"/>
+                                    <Path x:Name="RecordBtnIcon" Data="{StaticResource GeoRecord}" Fill="#ef4444" Width="15" Height="15" Stretch="Uniform"/>
+                                </Button>
+                                <Button x:Name="SnapshotBtn" Style="{StaticResource OsdControlButtonStyle}" Click="SnapshotBtn_Click" Background="#334155" ToolTip="Ekran Görüntüsü Al (PNG)">
+                                    <Path Data="{StaticResource GeoCamera}" Fill="White" Width="15" Height="15" Stretch="Uniform"/>
                                 </Button>
                                 <Button x:Name="MultiViewBtn" Style="{StaticResource OsdControlButtonStyle}" Click="MultiViewBtn_Click" Background="#334155" ToolTip="4'lü Ekran İzleme (Multi-View)">
-                                    <Path Data="{StaticResource GeoMultiView}" Fill="White" Width="18" Height="18" Stretch="Uniform"/>
+                                    <Path Data="{StaticResource GeoMultiView}" Fill="White" Width="15" Height="15" Stretch="Uniform"/>
                                 </Button>
-                                <Button x:Name="MuteBtn" Style="{StaticResource OsdControlButtonStyle}" Click="Mute_Click" Background="#334155" ToolTip="Sesi Kapat / Aç">
-                                    <Path Data="{StaticResource GeoVolume}" Fill="White" Width="18" Height="18" Stretch="Uniform"/>
+                                <Button x:Name="PipBtn" Style="{StaticResource OsdControlButtonStyle}" Click="PipBtn_Click" Background="#334155" ToolTip="Mini Oynatıcı (PiP)">
+                                    <Path Data="{StaticResource GeoPip}" Fill="White" Width="15" Height="15" Stretch="Uniform"/>
                                 </Button>
-                                <Button x:Name="FullscreenBtn" Style="{StaticResource OsdControlButtonStyle}" Click="Fullscreen_Click" Background="#334155" ToolTip="Tam Ekran">
-                                    <Path Data="{StaticResource GeoFullscreen}" Fill="White" Width="18" Height="18" Stretch="Uniform"/>
+
+                                <Border Width="1" Height="24" Background="#44FFFFFF" Margin="4,0"/>
+
+                                <Button x:Name="MuteBtn" Style="{StaticResource OsdControlButtonStyle}" Click="Mute_Click" Background="#334155" ToolTip="Sesi Kapat / Aç (M)">
+                                    <Path Data="{StaticResource GeoVolume}" Fill="White" Width="15" Height="15" Stretch="Uniform"/>
+                                </Button>
+                                <Slider x:Name="VolumeSlider" Minimum="0" Maximum="100" Value="100" Width="68" VerticalAlignment="Center" Margin="2,0,4,0" Cursor="Hand"
+                                        ValueChanged="VolumeSlider_ValueChanged" ToolTip="Ses Seviyesi (Fare Tekerleği / Yukarı-Aşağı Ok)"/>
+                                <Button x:Name="FullscreenBtn" Style="{StaticResource OsdControlButtonStyle}" Click="Fullscreen_Click" Background="#334155" ToolTip="Tam Ekran (F / F11)">
+                                    <Path Data="{StaticResource GeoFullscreen}" Fill="White" Width="15" Height="15" Stretch="Uniform"/>
                                 </Button>
                             </StackPanel>
                         </Grid>
@@ -253,9 +281,123 @@
                     </Grid>
                 </Border>
 
+                <!-- Floating Subtitle Tracks Flyout -->
+                <Border x:Name="SubtitleTracksFlyout" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,140,150"
+                        Background="#F20F172A" BorderBrush="#38BDF8" BorderThickness="1" CornerRadius="12" Width="280" MaxHeight="320"
+                        Visibility="Collapsed" MouseEnter="OsdPanel_MouseEnter" MouseLeave="OsdPanel_MouseLeave">
+                    <Grid Margin="14">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" Margin="0,0,0,10">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Path Data="{StaticResource GeoSubtitle}" Fill="#38bdf8" Width="16" Height="16" Stretch="Uniform" VerticalAlignment="Center"/>
+                                <TextBlock Text="Altyazı Seçimi" Foreground="White" FontWeight="Bold" FontSize="13" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <Button HorizontalAlignment="Right" Background="Transparent" BorderThickness="0" Foreground="#94a3b8" Content="✕" FontSize="12" Cursor="Hand" Click="CloseSubtitleTracksFlyout_Click" Padding="4"/>
+                        </Grid>
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="240">
+                            <ItemsControl x:Name="SubtitleTracksItemsList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Background="{Binding BackgroundBrush}" BorderBrush="{Binding BorderBrush}" BorderThickness="1" Margin="0,3" Padding="10,8" Cursor="Hand" Click="SubtitleTrackItem_Click" Tag="{Binding}">
+                                            <Button.Template>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <Path Grid.Column="0" Data="{StaticResource GeoCheck}" Fill="#38bdf8" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0" Visibility="{Binding CheckmarkVisibility}"/>
+                                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding DisplayName}" Foreground="White" FontWeight="SemiBold" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                                                <TextBlock Text="{Binding Details}" Foreground="#94a3b8" FontSize="10" Margin="0,1,0,0"/>
+                                                            </StackPanel>
+                                                            <Border Grid.Column="2" Background="{Binding BadgeBackground}" CornerRadius="4" Padding="5,1" VerticalAlignment="Center" Margin="6,0,0,0">
+                                                                <TextBlock Text="{Binding LangCode}" Foreground="{Binding BadgeForeground}" FontSize="10" FontWeight="Bold"/>
+                                                            </Border>
+                                                        </Grid>
+                                                    </Border>
+                                                </ControlTemplate>
+                                            </Button.Template>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+
+                <!-- Floating Alternative Source Selector Flyout -->
+                <Border x:Name="SourcesFlyout" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,220,150"
+                        Background="#F20F172A" BorderBrush="#38BDF8" BorderThickness="1" CornerRadius="12" Width="320" MaxHeight="340"
+                        Visibility="Collapsed" MouseEnter="OsdPanel_MouseEnter" MouseLeave="OsdPanel_MouseLeave">
+                    <Grid Margin="14">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" Margin="0,0,0,10">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Path Data="{StaticResource GeoSources}" Fill="#38bdf8" Width="16" Height="16" Stretch="Uniform" VerticalAlignment="Center"/>
+                                <TextBlock Text="Yayın Kaynakları" Foreground="White" FontWeight="Bold" FontSize="13" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <Button HorizontalAlignment="Right" Background="Transparent" BorderThickness="0" Foreground="#94a3b8" Content="✕" FontSize="12" Cursor="Hand" Click="CloseSourcesFlyout_Click" Padding="4"/>
+                        </Grid>
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="250">
+                            <ItemsControl x:Name="SourcesItemsList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button Background="{Binding BackgroundBrush}" BorderBrush="{Binding BorderBrush}" BorderThickness="1" Margin="0,3" Padding="10,8" Cursor="Hand" Click="SourceItem_Click" Tag="{Binding}">
+                                            <Button.Template>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                            </Grid.ColumnDefinitions>
+                                                            <Path Grid.Column="0" Data="{StaticResource GeoCheck}" Fill="#38bdf8" Width="14" Height="14" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0" Visibility="{Binding CheckmarkVisibility}"/>
+                                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding DisplayName}" Foreground="White" FontWeight="SemiBold" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                                                <TextBlock Text="{Binding Details}" Foreground="#94a3b8" FontSize="10" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
+                                                            </StackPanel>
+                                                            <Border Grid.Column="2" Background="{Binding BadgeBackground}" CornerRadius="4" Padding="5,1" VerticalAlignment="Center" Margin="6,0,0,0">
+                                                                <TextBlock Text="{Binding LangCode}" Foreground="{Binding BadgeForeground}" FontSize="10" FontWeight="Bold"/>
+                                                            </Border>
+                                                        </Grid>
+                                                    </Border>
+                                                </ControlTemplate>
+                                            </Button.Template>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+
+                <!-- Playback Error / Retry Center Banner -->
+                <Border x:Name="PlaybackErrorBanner" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Background="#EB0F172A" BorderBrush="#EF4444" BorderThickness="1.5" CornerRadius="12" Padding="24,18"
+                        Visibility="Collapsed" MaxWidth="440">
+                    <StackPanel HorizontalAlignment="Center">
+                        <TextBlock x:Name="PlaybackErrorTitle" Text="Yayın Bağlantısı Kurulamadı" Foreground="#F8FAFC" FontSize="16" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,0,0,6"/>
+                        <TextBlock x:Name="PlaybackErrorDetail" Text="Sunucu yanıt vermedi veya akış geçici olarak kesildi." Foreground="#94A3B8" FontSize="12.5" TextWrapping="Wrap" TextAlignment="Center" Margin="0,0,0,14"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <Button Style="{StaticResource PrimaryButtonStyle}" Content="↻ Yeniden Dene" Height="34" Padding="14,0" Click="RetryStream_Click"/>
+                            <Button x:Name="NextSourceRetryBtn" Style="{StaticResource SecondaryButtonStyle}" Content="⇄ Sonraki Kaynak" Height="34" Padding="14,0" Margin="8,0,0,0" Click="NextSourceRetry_Click" Visibility="Collapsed"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
                 <!-- OSD Toast Anlık Geri Bildirim Bannerı -->
                 <Border x:Name="OsdToastBorder" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,35,0,0"
-                        Background="#E60F172A" BorderBrush="#38BDF8" BorderThickness="1.5" CornerRadius="20" Padding="18,10"
+                        Background="#E60F172A" BorderBrush="#38BDF8" BorderThickness="1.5" CornerRadius="10" Padding="18,10"
                         Visibility="Collapsed" IsHitTestVisible="False">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Path x:Name="OsdToastIcon" Data="{StaticResource GeoSoundWave}" Fill="#38bdf8" Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,10,0"/>

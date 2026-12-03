@@ -237,11 +237,9 @@ namespace StreamMesh.Core.Media
 
                 string lowerPath = path.ToLowerInvariant();
 
-                // Yalnızca oynatılabilir M3U, M3U8 ve Video dosyalarını seç
+                // Yalnızca oynatılabilir playlist (.m3u / .m3u8) dosyalarını seç (.mp4/.mkv binary dosyaları M3U ayrıştırıcıya göndermemek için hariç tut)
                 bool isM3u = lowerPath.EndsWith(".m3u") || lowerPath.EndsWith(".m3u8");
-                bool isVideo = lowerPath.EndsWith(".mp4") || lowerPath.EndsWith(".mkv");
-
-                if (!isM3u && !isVideo) continue;
+                if (!isM3u) continue;
 
                 // Hariç tutulacak şablonlar (örnek / template / test / gitignore / build dosyaları)
                 if (lowerPath.Contains("/test/") || lowerPath.Contains("/tests/") ||

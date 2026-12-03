@@ -25,8 +25,18 @@ namespace StreamMesh.Core.Media.Iptv
         {
             if (string.IsNullOrWhiteSpace(url) || account == null) return false;
 
-            if (!url.Contains(account.HostWithPort, StringComparison.OrdinalIgnoreCase)) return false;
-            if (!url.Contains(account.Username, StringComparison.OrdinalIgnoreCase)) return false;
+            string targetHost = IptvUrlParser.ExtractHostAndPort(account.HostWithPort);
+            if (string.IsNullOrEmpty(targetHost)) return false;
+
+            string urlHost = IptvUrlParser.ExtractHostAndPort(url);
+            bool hostMatches = (!string.IsNullOrEmpty(urlHost) && urlHost.Equals(targetHost, StringComparison.OrdinalIgnoreCase)) ||
+                               url.Contains(targetHost, StringComparison.OrdinalIgnoreCase);
+            if (!hostMatches) return false;
+
+            if (!string.IsNullOrEmpty(account.Username) && !url.Contains(account.Username, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
 
             if (!string.IsNullOrEmpty(account.Password) && url.Contains(account.Password, StringComparison.OrdinalIgnoreCase))
             {
@@ -45,7 +55,7 @@ namespace StreamMesh.Core.Media.Iptv
         public static bool ChannelBelongsToAccount(Channel? channel, IptvAccountInfo? account)
         {
             if (channel == null || account == null) return false;
-            string host = account.HostWithPort;
+            string host = IptvUrlParser.ExtractHostAndPort(account.HostWithPort);
             if (string.IsNullOrEmpty(host)) return false;
 
             string pUrl = (channel.PlaylistUrl ?? "").Trim();

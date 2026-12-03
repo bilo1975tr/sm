@@ -51,6 +51,11 @@ namespace StreamMesh.Models
                 this.Overview = first.Overview;
                 this.Cast = first.Cast;
                 this.ImdbId = first.ImdbId;
+                this.ImdbRatingValue = episodes.Select(e => e.ImdbRatingValue).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? "";
+                this.ReleaseYear = episodes.Select(e => e.ReleaseYear).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? "";
+                this.IsFavorite = episodes.Any(e => e.IsFavorite);
+                this.IsWatched = episodes.Count > 0 && episodes.All(e => e.IsWatched);
+                this.LastPositionMs = episodes.Max(e => e.LastPositionMs);
                 this.PlaylistUrl = first.PlaylistUrl;
                 this.M3uLineNumber = first.M3uLineNumber;
                 this.RawM3uBlock = first.RawM3uBlock;

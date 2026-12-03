@@ -34,6 +34,25 @@ namespace StreamMesh.UI.Windows
             _channel = channel ?? throw new ArgumentNullException(nameof(channel));
             InitializeComponent();
             PopulateData();
+            Loaded += SourceDiagnosisWindow_Loaded;
+        }
+
+        private async void SourceDiagnosisWindow_Loaded(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(_channel.RawM3uBlock) && !(_channel is SeriesGroup) && !string.IsNullOrWhiteSpace(_channel.Id))
+            {
+                try
+                {
+                    var full = await _db.GetChannelByIdAsync(_channel.Id);
+                    if (full != null && !string.IsNullOrWhiteSpace(full.RawM3uBlock))
+                    {
+                        _channel.RawM3uBlock = full.RawM3uBlock;
+                        PopulateData();
+                        CheckRawM3uSyntax();
+                    }
+                }
+                catch { }
+            }
         }
 
         private void Window_MouseDown(object sender, MouseButtonEventArgs e)
@@ -69,7 +88,7 @@ namespace StreamMesh.UI.Windows
 
             // Stream URL
             TxtStreamUrl.Text = string.IsNullOrWhiteSpace(_channel.Url) ? "(Akış linki boş)" : _channel.Url;
-            var accInfo = IptvAccountHelper.ParseAccountFromUrl(_channel.Url ?? "");
+            var accInfo = FindChannelIptvAccount();
             if (accInfo != null && !string.IsNullOrEmpty(accInfo.Username))
             {
                 BtnPurgeAccountDiag.Visibility = Visibility.Visible;
@@ -345,9 +364,22 @@ namespace StreamMesh.UI.Windows
             MessageBox.Show("Tüm tanı raporu panoya kopyalandı. Dilediğiniz yere yapıştırabilirsiniz.", "Rapor Kopyalandı", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
+        private IptvAccountInfo? FindChannelIptvAccount()
+        {
+            foreach (var u in _channel.GetOrderedUrlList())
+            {
+                var parsed = IptvAccountHelper.ParseAccountFromUrl(u);
+                if (parsed != null && !string.IsNullOrWhiteSpace(parsed.Username))
+                {
+                    return parsed;
+                }
+            }
+            return IptvAccountHelper.ParseAccountFromUrl(_channel.Url ?? "");
+        }
+
         private async void PurgeAccountDiag_Click(object sender, RoutedEventArgs e)
         {
-            var acc = IptvAccountHelper.ParseAccountFromUrl(_channel.Url ?? "");
+            var acc = FindChannelIptvAccount();
             if (acc == null || string.IsNullOrWhiteSpace(acc.Username))
             {
                 MessageBox.Show("Geçerli bir IPTV hesap bilgisi bulunamadı.", "Hata", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -382,7 +414,7 @@ namespace StreamMesh.UI.Windows
 
         private async void FetchFullAccountDiag_Click(object sender, RoutedEventArgs e)
         {
-            var acc = IptvAccountHelper.ParseAccountFromUrl(_channel.Url ?? "");
+            var acc = FindChannelIptvAccount();
             if (acc == null || string.IsNullOrWhiteSpace(acc.Username))
             {
                 MessageBox.Show("Geçerli bir IPTV hesap bilgisi bulunamadı.", "Hata", MessageBoxButton.OK, MessageBoxImage.Warning);

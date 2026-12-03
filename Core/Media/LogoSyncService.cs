@@ -235,7 +235,7 @@ namespace StreamMesh.Core.Media
                     // Auto-enrich live TV channels missing LogoUrl
                     try
                     {
-                        var channels = await _db.GetAllChannelsAsync().ConfigureAwait(false);
+                        var channels = await _db.GetLightweightChannelsAsync().ConfigureAwait(false);
                         var missingLogos = channels.Where(c => string.IsNullOrWhiteSpace(c.LogoUrl) && MetadataEngine.IsLikelyLiveTv(c)).ToList();
                         if (missingLogos.Count > 0)
                         {

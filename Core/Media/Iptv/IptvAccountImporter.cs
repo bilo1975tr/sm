@@ -15,11 +15,20 @@ namespace StreamMesh.Core.Media.Iptv
     /// </summary>
     public static class IptvAccountImporter
     {
+        private static string ResolveSchemePrefix(IptvAccountInfo account)
+        {
+            if (account.HostWithPort.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                account.HostWithPort.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            {
+                return "";
+            }
+            return string.Equals(account.Scheme, "https", StringComparison.OrdinalIgnoreCase) ? "https://" : "http://";
+        }
+
         public static string GenerateFullM3uUrl(IptvAccountInfo? account, string? outputFormat = null)
         {
             if (account == null) return string.Empty;
-            string scheme = account.HostWithPort.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || 
-                            account.HostWithPort.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "" : "http://";
+            string scheme = ResolveSchemePrefix(account);
             string host = IptvUrlParser.ExtractHostAndPort(account.HostWithPort);
             string baseQuery = $"{scheme}{host}/get.php?username={Uri.EscapeDataString(account.Username)}&password={Uri.EscapeDataString(account.Password)}&type=m3u_plus";
             if (!string.IsNullOrEmpty(outputFormat))
@@ -35,8 +44,7 @@ namespace StreamMesh.Core.Media.Iptv
             try
             {
                 var db = DatabaseEngine.Instance;
-                string scheme = account.HostWithPort.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || 
-                                account.HostWithPort.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "" : "http://";
+                string scheme = ResolveSchemePrefix(account);
                 string cleanHost = IptvUrlParser.ExtractHostAndPort(account.HostWithPort);
                 string providerXmltvUrl = $"{scheme}{cleanHost}/xmltv.php?username={Uri.EscapeDataString(account.Username)}&password={Uri.EscapeDataString(account.Password)}";
                 db.AddEpgSource(providerXmltvUrl);
@@ -57,9 +65,8 @@ namespace StreamMesh.Core.Media.Iptv
             if (account == null || string.IsNullOrWhiteSpace(account.Username) || string.IsNullOrWhiteSpace(account.Password))
                 return (false, 0, "Geçersiz hesap bilgisi.");
 
-            string scheme = account.HostWithPort.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || 
-                            account.HostWithPort.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "" : "http://";
-            string host = account.HostWithPort.TrimEnd('/');
+            string scheme = ResolveSchemePrefix(account);
+            string host = string.IsNullOrEmpty(scheme) ? account.HostWithPort.TrimEnd('/') : IptvUrlParser.ExtractHostAndPort(account.HostWithPort);
             string apiUrl = $"{scheme}{host}/player_api.php?username={Uri.EscapeDataString(account.Username)}&password={Uri.EscapeDataString(account.Password)}";
 
             bool isVerified = await IptvAccountVerifier.FastVerifyAccountAsync(account, 4000).ConfigureAwait(false);

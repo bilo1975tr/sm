@@ -24,6 +24,7 @@ namespace StreamMesh.UI.Windows
         private SettingsView? _settingsView;
         private SearchAceStreamView? _searchAceView;
         private EpgGuideView? _epgGuideView;
+        private object? _preDetailsContent;
 
         private readonly UpdateService _updateService = new UpdateService();
         private DispatcherTimer _epgTimer;
@@ -61,6 +62,7 @@ namespace StreamMesh.UI.Windows
 
             DataContext = ViewModel;
             MainContent.Content = _homeView;
+            ApplyTvModeSetting();
 
             Title = $"StreamMesh Hybrid v{ViewModel.Version}";
 
@@ -72,21 +74,7 @@ namespace StreamMesh.UI.Windows
                 });
             };
 
-            // AceStream motoru kuruluysa uygulama acilisinda arka planda otomatik baslat
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await Task.Delay(3500).ConfigureAwait(false);
-                    string aceExe = AceEngine.GetEngineExecutablePath();
-                    if (System.IO.File.Exists(aceExe))
-                    {
-                        LogService.LogInfo("[STARTUP] AceStream motoru bulundu, arka planda başlatılıyor...");
-                        await AceEngine.Instance.StartEngineIfNotRunningAsync().ConfigureAwait(false);
-                    }
-                }
-                catch { }
-            });
+            // AceStream motoru On-Demand olarak yalnızca AceStream yayını açıldığında başlatılır.
 
             _ = Task.Run(async () =>
             {
@@ -230,7 +218,7 @@ namespace StreamMesh.UI.Windows
             else
             {
                 SidebarBorder.Visibility = Visibility.Visible;
-                SidebarColumn.Width = new GridLength(80);
+                SidebarColumn.Width = new GridLength(56);
                 TopOverlay.Visibility = Visibility.Visible;
                 this.WindowStyle = WindowStyle.SingleBorderWindow;
                 this.WindowState = WindowState.Normal;
@@ -240,6 +228,21 @@ namespace StreamMesh.UI.Windows
         public void ToggleFullscreen()
         {
             SetFullscreen(!_isFullscreen);
+        }
+
+        public void ApplyTvModeSetting(bool? overrideState = null)
+        {
+            try
+            {
+                bool enabled = overrideState ?? (StreamMesh.Core.Database.DatabaseEngine.Instance.GetSetting("TvMode", "false") == "true");
+                double scale = enabled ? 1.15 : 1.0;
+                if (TvModeScaleTransform != null)
+                {
+                    TvModeScaleTransform.ScaleX = scale;
+                    TvModeScaleTransform.ScaleY = scale;
+                }
+            }
+            catch { }
         }
 
         public void SetMiniPlayer(bool enable)
@@ -277,7 +280,7 @@ namespace StreamMesh.UI.Windows
                 this.WindowStyle = WindowStyle.SingleBorderWindow;
                 this.ResizeMode = ResizeMode.CanResize;
                 SidebarBorder.Visibility = Visibility.Visible;
-                SidebarColumn.Width = new GridLength(80);
+                SidebarColumn.Width = new GridLength(56);
                 TopOverlay.Visibility = Visibility.Visible;
                 this.Width = _preMiniWidth;
                 this.Height = _preMiniHeight;
@@ -365,6 +368,16 @@ namespace StreamMesh.UI.Windows
                 else if (e.Key == System.Windows.Input.Key.M)
                 {
                     _playerView.ToggleMute();
+                    e.Handled = true;
+                }
+                else if (e.Key == System.Windows.Input.Key.PageUp)
+                {
+                    ZapChannel(1);
+                    e.Handled = true;
+                }
+                else if (e.Key == System.Windows.Input.Key.PageDown)
+                {
+                    ZapChannel(-1);
                     e.Handled = true;
                 }
             }
@@ -496,17 +509,66 @@ namespace StreamMesh.UI.Windows
             Activate();
         }
 
+        private void ExitApp_Click(object sender, RoutedEventArgs e)
+        {
+            ExitApplication();
+        }
+
         private void Nav_Click(object sender, RoutedEventArgs e)
         {
             if (sender is System.Windows.Controls.RadioButton rb && rb.Tag is string tag) NavigateTo(tag);
         }
 
-        public void NavigateTo(string tag)
+        private void SyncRailCheckedState(string tag)
         {
             switch (tag)
             {
-                case "Home": MainContent.Content = _homeView; break;
-                case "Player": MainContent.Content = _playerView; break;
+                case "Home":
+                    if (NavHomeBtn != null) NavHomeBtn.IsChecked = true;
+                    break;
+                case "Movies":
+                    if (NavMoviesBtn != null) NavMoviesBtn.IsChecked = true;
+                    break;
+                case "Series":
+                    if (NavSeriesBtn != null) NavSeriesBtn.IsChecked = true;
+                    break;
+                case "EpgGuide":
+                    if (NavEpgBtn != null) NavEpgBtn.IsChecked = true;
+                    break;
+                case "AceSearch":
+                    if (NavSearchBtn != null) NavSearchBtn.IsChecked = true;
+                    break;
+                case "Player":
+                    if (NavPlayerBtn != null) NavPlayerBtn.IsChecked = true;
+                    break;
+                case "Settings":
+                    if (NavSettingsBtn != null) NavSettingsBtn.IsChecked = true;
+                    break;
+            }
+        }
+
+        public void NavigateTo(string tag)
+        {
+            _preDetailsContent = null;
+            SyncRailCheckedState(tag);
+
+            switch (tag)
+            {
+                case "Home":
+                    _homeView.SelectCategory("All");
+                    MainContent.Content = _homeView;
+                    break;
+                case "Movies":
+                    _homeView.SelectCategory("Movies");
+                    MainContent.Content = _homeView;
+                    break;
+                case "Series":
+                    _homeView.SelectCategory("Series");
+                    MainContent.Content = _homeView;
+                    break;
+                case "Player":
+                    MainContent.Content = _playerView;
+                    break;
                 case "EpgGuide":
                     _epgGuideView ??= new EpgGuideView();
                     MainContent.Content = _epgGuideView;
@@ -523,10 +585,45 @@ namespace StreamMesh.UI.Windows
             }
         }
 
+        public void OpenVodDetails(Channel item)
+        {
+            if (item == null) return;
+
+            if (MainContent.Content is not SeriesDetailsView && MainContent.Content is not MediaDetailsView)
+            {
+                _preDetailsContent = MainContent.Content ?? _homeView;
+            }
+
+            if (item is SeriesGroup series)
+            {
+                MainContent.Content = new SeriesDetailsView(series);
+            }
+            else
+            {
+                MainContent.Content = new MediaDetailsView(item);
+            }
+        }
+
+        public void GoBackFromDetails()
+        {
+            MainContent.Content = _preDetailsContent ?? _homeView;
+            _preDetailsContent = null;
+        }
+
         public void LoadChannelToPlayer(Channel ch)
         {
             NavigateTo("Player");
             _playerView.LoadChannel(ch);
+        }
+
+        public void ZapChannel(int offset)
+        {
+            var current = _playerView.ViewModel.CurrentChannel;
+            var next = _homeView.GetAdjacentChannel(current, offset);
+            if (next != null)
+            {
+                _playerView.LoadChannel(next);
+            }
         }
 
         public void PlayCatchup(Channel ch, EpgProgram prog)
@@ -569,8 +666,8 @@ namespace StreamMesh.UI.Windows
                         {
                             "https://iptv-epg.org/files/epg-tr.xml.gz",
                             "https://iptv-epg.org/files/epg-de.xml.gz",
-                            "https://raw.githubusercontent.com/epgshare01/XMLTV/master/epg_ripper_TR1.xml.gz",
-                            "https://raw.githubusercontent.com/epgshare01/XMLTV/master/epg_ripper_DE1.xml.gz"
+                            "https://epgshare01.online/epgshare01/epg_ripper_TR1.xml.gz",
+                            "https://epgshare01.online/epgshare01/epg_ripper_DE1.xml.gz"
                         };
                         foreach (var src in defaultEpgs) db.AddEpgSource(src);
                         epgSources = db.GetEpgSources();

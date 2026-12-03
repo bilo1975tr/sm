@@ -4,134 +4,258 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:conv="clr-namespace:StreamMesh.Converters"
-             mc:Ignorable="d" d:DesignHeight="720" d:DesignWidth="1280">
+             mc:Ignorable="d" d:DesignHeight="760" d:DesignWidth="1280"
+             Background="#0F131C">
 
     <UserControl.Resources>
         <conv:LogoCacheConverter x:Key="LogoCacheConverter"/>
     </UserControl.Resources>
 
-    <Grid Background="#141414" Margin="28">
+    <Grid Margin="24,18,24,16" Background="#0F131C">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Header -->
-        <Grid Grid.Row="0" Margin="0,0,0,18">
-            <StackPanel VerticalAlignment="Center">
-                <TextBlock Text="📅 TV Rehberi &amp; Yayın Akışı" FontSize="30" FontWeight="Bold" Foreground="White"/>
-                <TextBlock x:Name="GuideSubtitleText" Text="Kanalların geçmiş, canlı ve sonraki program akışı (Catch-up destekli)" FontSize="13" Foreground="#38bdf8" Margin="0,4,0,0"/>
+        <!-- Header Row (neTV Clean Top Bar) -->
+        <Grid Grid.Row="0" Margin="0,0,0,16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="Canlı TV" FontSize="26" FontWeight="Bold" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+                <TextBlock x:Name="GuideSubtitleText" Text="Yükleniyor..." FontSize="13" Foreground="#94A3B8" VerticalAlignment="Center" Margin="14,5,0,0" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
 
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                <TextBox x:Name="GuideSearchBox" Width="230" Height="38" Padding="12,0" VerticalContentAlignment="Center" Margin="0,0,10,0" TextChanged="GuideSearchBox_TextChanged"/>
-                <ComboBox x:Name="WindowRangeCombo" Width="170" Height="38" Margin="0,0,10,0" SelectionChanged="WindowRangeCombo_SelectionChanged">
-                    <ComboBoxItem Content="Canlı Pencere (-4s / +8s)" Tag="live" IsSelected="True"/>
-                    <ComboBoxItem Content="Son 24 Saat (Geçmiş)" Tag="yesterday"/>
-                    <ComboBoxItem Content="Önümüzdeki 24 Saat" Tag="upcoming"/>
-                </ComboBox>
-                <Button x:Name="RefreshGuideBtn" Content="🔄 Rehberi Yenile" Height="38" Padding="14,0" Style="{StaticResource PrimaryButtonStyle}" Click="RefreshGuideBtn_Click"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <!-- Compact Search -->
+                <Grid Margin="0,0,8,0">
+                    <TextBox x:Name="GuideSearchBox" Width="195" Height="32" Padding="28,5,8,5" FontSize="12"
+                             VerticalContentAlignment="Center" TextChanged="GuideSearchBox_TextChanged"/>
+                    <Path Data="{StaticResource GeoSearch}" Fill="#64748B" Width="13" Height="13" Stretch="Uniform"
+                          HorizontalAlignment="Left" VerticalAlignment="Center" Margin="9,0,0,0" IsHitTestVisible="False"/>
+                    <TextBlock Text="Kanal veya program ara..." FontSize="11.5" Foreground="#64748B" IsHitTestVisible="False"
+                               VerticalAlignment="Center" Margin="28,0,0,0">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Text.Length, ElementName=GuideSearchBox}" Value="0">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </Grid>
+
+                <!-- Group Filter -->
+                <ComboBox x:Name="GroupFilterCombo" Width="155" Height="32" MinHeight="32" Margin="0,0,8,0"
+                          FontSize="12" SelectionChanged="GroupFilterCombo_SelectionChanged"/>
+
+                <!-- Refresh -->
+                <Button x:Name="RefreshGuideBtn" Width="32" Height="32" Padding="0" Margin="0,0,10,0"
+                        Style="{StaticResource SecondaryButtonStyle}" Click="RefreshGuideBtn_Click" ToolTip="Yayın Akışını Yenile">
+                    <Path Data="{StaticResource GeoRefresh}" Fill="#CBD5E1" Width="14" Height="14" Stretch="Uniform"/>
+                </Button>
+
+                <!-- Time Stepping: Earlier / Now / Later -->
+                <Button Content="← Önceki" Height="32" Padding="12,0" Margin="0,0,6,0" FontSize="12"
+                        Style="{StaticResource SecondaryButtonStyle}" Click="Earlier_Click" ToolTip="2 Saat Geri"/>
+                <Button Content="Şimdi" Height="32" Padding="14,0" Margin="0,0,6,0" FontSize="12"
+                        Style="{StaticResource PrimaryButtonStyle}" Click="Now_Click" ToolTip="Şu Anki Saat Penceresine Dön"/>
+                <Button Content="Sonra →" Height="32" Padding="12,0" FontSize="12"
+                        Style="{StaticResource SecondaryButtonStyle}" Click="Later_Click" ToolTip="2 Saat İleri"/>
             </StackPanel>
         </Grid>
 
-        <!-- Legend -->
-        <Border Grid.Row="1" Background="#1e293b" CornerRadius="10" Padding="14,10" Margin="0,0,0,14" BorderBrush="#334155" BorderThickness="1">
-            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Background="#dc2626" CornerRadius="4" Padding="8,3" Margin="0,0,12,0">
-                    <TextBlock Text="🔴 ŞU AN YAYINDA (Canlı İzle)" Foreground="White" FontSize="11" FontWeight="Bold"/>
+        <!-- Time Ruler Header -->
+        <Border Grid.Row="1" Background="#121722" BorderBrush="#1F2737" BorderThickness="0,1,0,1" Height="34">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="215"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0" BorderBrush="#1F2737" BorderThickness="0,0,1,0" Padding="10,0">
+                    <TextBlock Text="Kanallar" Foreground="#64748B" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 </Border>
-                <Border Background="#0f766e" CornerRadius="4" Padding="8,3" Margin="0,0,12,0">
-                    <TextBlock Text="⏮️ GEÇMİŞ / CATCH-UP (Geri Sar &amp; İzle)" Foreground="White" FontSize="11" FontWeight="Bold"/>
-                </Border>
-                <Border Background="#334155" CornerRadius="4" Padding="8,3">
-                    <TextBlock Text="⏳ SONRAKİ PROGRAM" Foreground="#cbd5e1" FontSize="11" FontWeight="SemiBold"/>
-                </Border>
-            </WrapPanel>
+
+                <Grid Grid.Column="1" x:Name="TimelineHeaderHost" SizeChanged="TimelineHeaderHost_SizeChanged" ClipToBounds="True">
+                    <Canvas x:Name="TimeRulerCanvas" Height="34">
+                        <ItemsControl x:Name="TimeSlotsItems">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <Canvas/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemContainerStyle>
+                                <Style TargetType="ContentPresenter">
+                                    <Setter Property="Canvas.Left" Value="{Binding Left}"/>
+                                    <Setter Property="Canvas.Top" Value="0"/>
+                                </Style>
+                            </ItemsControl.ItemContainerStyle>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Width="{Binding Width}" Height="34" BorderBrush="#1F2737" BorderThickness="1,0,0,0" Padding="8,0">
+                                        <TextBlock Text="{Binding Label}" Foreground="#94A3B8" FontSize="11.5" VerticalAlignment="Center"/>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Current Time Indicator Dot in Ruler -->
+                        <Border x:Name="NowRulerMarker" Width="2" Height="34" Background="#3B82F6" Visibility="Collapsed" IsHitTestVisible="False"/>
+                    </Canvas>
+                </Grid>
+            </Grid>
         </Border>
 
-        <!-- Channel EPG Rows -->
-        <ListBox x:Name="EpgRowsList" Grid.Row="2" Background="Transparent" BorderThickness="0"
-                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                 VirtualizingPanel.IsVirtualizing="True"
-                 VirtualizingPanel.VirtualizationMode="Recycling">
-            <ListBox.ItemContainerStyle>
-                <Style TargetType="ListBoxItem">
-                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                    <Setter Property="Margin" Value="0,0,0,10"/>
-                    <Setter Property="Padding" Value="0"/>
-                    <Setter Property="Background" Value="Transparent"/>
-                    <Setter Property="Template">
-                        <Setter.Value>
-                            <ControlTemplate TargetType="ListBoxItem">
-                                <ContentPresenter/>
-                            </ControlTemplate>
-                        </Setter.Value>
-                    </Setter>
-                </Style>
-            </ListBox.ItemContainerStyle>
-            <ListBox.ItemTemplate>
-                <DataTemplate>
-                    <Border Background="#1e293b" CornerRadius="12" Padding="14" BorderBrush="#334155" BorderThickness="1">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="220"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
+        <!-- Virtualized Channel + Timeline Rows -->
+        <Grid Grid.Row="2">
+            <ListBox x:Name="EpgRowsList" Background="Transparent" BorderThickness="0"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                     VirtualizingPanel.IsVirtualizing="True"
+                     VirtualizingPanel.VirtualizationMode="Recycling">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                        <Setter Property="Margin" Value="0"/>
+                        <Setter Property="Padding" Value="0"/>
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <ContentPresenter/>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Border BorderBrush="#1A2130" BorderThickness="0,0,0,1" Height="58" Background="#0F131C">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="215"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
 
-                            <!-- Channel Identity -->
-                            <Button Grid.Column="0" Background="#0f172a" BorderBrush="#334155" BorderThickness="1" Padding="10" Margin="0,0,14,0" Cursor="Hand"
-                                    Click="ChannelHeader_Click" Tag="{Binding Channel}">
-                                <Button.Template>
-                                    <ControlTemplate TargetType="Button">
-                                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10" Padding="{TemplateBinding Padding}">
-                                            <StackPanel Orientation="Horizontal">
-                                                <Image Source="{Binding Channel.PrimaryLogoUrl, Converter={StaticResource LogoCacheConverter}}" Width="38" Height="38" Stretch="Uniform" Margin="0,0,10,0"/>
-                                                <StackPanel VerticalAlignment="Center" MaxWidth="145">
-                                                    <TextBlock Text="{Binding Channel.PrimaryName}" Foreground="White" FontWeight="Bold" FontSize="13" TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock Text="{Binding Channel.GroupTitle}" Foreground="#38bdf8" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
-                                                </StackPanel>
-                                            </StackPanel>
-                                        </Border>
-                                    </ControlTemplate>
-                                </Button.Template>
-                            </Button>
+                                <!-- Fixed Channel Identity Column -->
+                                <Button Grid.Column="0" Background="Transparent" BorderBrush="#1F2737" BorderThickness="0,0,1,0"
+                                        Padding="8,4" Cursor="Hand" Click="ChannelHeader_Click" Tag="{Binding Channel}"
+                                        ToolTip="Canlı yayını açmak için tıklayın">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="chBd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+                                                <Grid VerticalAlignment="Center">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="36"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Grid.Column="0" Width="32" Height="32" CornerRadius="5" Background="#161C28" Padding="3" ClipToBounds="True">
+                                                        <Image Source="{Binding Channel.PrimaryLogoUrl, Converter={StaticResource LogoCacheConverter}}" Stretch="Uniform"/>
+                                                    </Border>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Channel.PrimaryName}" Foreground="#E2E8F0"
+                                                               FontWeight="SemiBold" FontSize="12.5" TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center" Margin="8,0,4,0"/>
+                                                </Grid>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="chBd" Property="Background" Value="#182030"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
 
-                            <!-- Horizontal Program Timeline Cards -->
-                            <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                                <ItemsControl ItemsSource="{Binding Programs}">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <StackPanel Orientation="Horizontal"/>
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Button Margin="0,0,10,0" Padding="12,10" MinWidth="210" MaxWidth="260" Cursor="Hand"
-                                                    Click="ProgramTile_Click" Tag="{Binding}">
-                                                <Button.Template>
-                                                    <ControlTemplate TargetType="Button">
-                                                        <Border Background="{Binding CardBackground}" BorderBrush="{Binding CardBorder}" BorderThickness="1" CornerRadius="10" Padding="{TemplateBinding Padding}">
-                                                            <StackPanel>
-                                                                <Grid Margin="0,0,0,4">
-                                                                    <TextBlock Text="{Binding TimeRange}" Foreground="#38bdf8" FontSize="11" FontWeight="Bold"/>
-                                                                    <TextBlock Text="{Binding StatusLabel}" HorizontalAlignment="Right" Foreground="{Binding StatusColor}" FontSize="10" FontWeight="Bold"/>
-                                                                </Grid>
-                                                                <TextBlock Text="{Binding Program.Title}" Foreground="White" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis"/>
-                                                                <TextBlock Text="{Binding Program.Description}" Foreground="#94a3b8" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
-                                                            </StackPanel>
-                                                        </Border>
-                                                    </ControlTemplate>
-                                                </Button.Template>
-                                            </Button>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </ScrollViewer>
-                        </Grid>
-                    </Border>
-                </DataTemplate>
-            </ListBox.ItemTemplate>
-        </ListBox>
+                                <!-- Time-Scaled Program Blocks Canvas -->
+                                <Grid Grid.Column="1" ClipToBounds="True">
+                                    <Canvas Width="{Binding TimelineWidth}" Height="58" HorizontalAlignment="Left">
+                                        <!-- Program Blocks -->
+                                        <ItemsControl ItemsSource="{Binding Programs}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <Canvas/>
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemContainerStyle>
+                                                <Style TargetType="ContentPresenter">
+                                                    <Setter Property="Canvas.Left" Value="{Binding Left}"/>
+                                                    <Setter Property="Canvas.Top" Value="5"/>
+                                                </Style>
+                                            </ItemsControl.ItemContainerStyle>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Button Width="{Binding BlockWidth}" Height="48" Padding="10,6" Cursor="Hand"
+                                                            Click="ProgramTile_Click" Tag="{Binding}" ToolTip="{Binding TooltipText}">
+                                                        <Button.Template>
+                                                            <ControlTemplate TargetType="Button">
+                                                                <Border x:Name="progBd"
+                                                                        Background="{Binding CardBackground}"
+                                                                        BorderBrush="{Binding CardBorder}"
+                                                                        BorderThickness="1"
+                                                                        CornerRadius="5"
+                                                                        Padding="{TemplateBinding Padding}">
+                                                                    <Grid VerticalAlignment="Center">
+                                                                        <Grid.RowDefinitions>
+                                                                            <RowDefinition Height="Auto"/>
+                                                                            <RowDefinition Height="Auto"/>
+                                                                        </Grid.RowDefinitions>
+
+                                                                        <Grid Grid.Row="0">
+                                                                            <Grid.ColumnDefinitions>
+                                                                                <ColumnDefinition Width="*"/>
+                                                                                <ColumnDefinition Width="Auto"/>
+                                                                            </Grid.ColumnDefinitions>
+                                                                            <TextBlock Grid.Column="0" Text="{Binding Title}" Foreground="#F1F5F9"
+                                                                                       FontWeight="SemiBold" FontSize="12.5" TextTrimming="CharacterEllipsis"/>
+                                                                            <Border Grid.Column="1" Background="{Binding BadgeBackground}" CornerRadius="3"
+                                                                                    Padding="5,1" Margin="6,0,0,0" VerticalAlignment="Center"
+                                                                                    Visibility="{Binding ShowBadge, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                                                                <TextBlock Text="{Binding BadgeText}" Foreground="White" FontSize="9" FontWeight="Bold"/>
+                                                                            </Border>
+                                                                        </Grid>
+
+                                                                        <TextBlock Grid.Row="1" Text="{Binding Subtitle}" Foreground="#94A3B8"
+                                                                                   FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                                                                    </Grid>
+                                                                </Border>
+                                                                <ControlTemplate.Triggers>
+                                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                                        <Setter TargetName="progBd" Property="Background" Value="#252E42"/>
+                                                                        <Setter TargetName="progBd" Property="BorderBrush" Value="#3B82F6"/>
+                                                                    </Trigger>
+                                                                </ControlTemplate.Triggers>
+                                                            </ControlTemplate>
+                                                        </Button.Template>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <!-- Current Time Vertical Hairline -->
+                                        <Rectangle Width="2" Height="58" Fill="#3B82F6" Opacity="0.55" IsHitTestVisible="False"
+                                                   Canvas.Left="{Binding NowLineX}"
+                                                   Visibility="{Binding ShowNowLine, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                    </Canvas>
+                                </Grid>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+
+            <!-- Empty State -->
+            <StackPanel x:Name="EmptyStatePanel" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed">
+                <TextBlock Text="Gösterilecek canlı TV kanalı veya EPG bulunamadı" FontSize="16" FontWeight="SemiBold" Foreground="#94A3B8" HorizontalAlignment="Center"/>
+                <TextBlock Text="Ayarlar üzerinden M3U/IPTV veya XMLTV EPG kaynağı ekleyebilirsiniz." FontSize="12.5" Foreground="#64748B" HorizontalAlignment="Center" Margin="0,6,0,0"/>
+            </StackPanel>
+        </Grid>
     </Grid>
 </UserControl>

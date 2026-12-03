@@ -92,50 +92,8 @@ namespace StreamMesh.Core.Media
 
             try
             {
-                // 1. Önce TV aktifse GitHub Actions tarafından oluşturulan derin doğrulanmış tam temizlenmiş master M3U listesini dene
-                string cleanM3uUrl = "https://raw.githubusercontent.com/bilo1975tr/sm/refs/heads/main/out/full_cleaned_playlist.m3u";
-                bool cleanM3uLoaded = false;
-
-                if (syncTv)
-                {
-                    try
-                    {
-                        using var cleanCts = new System.Threading.CancellationTokenSource(TimeSpan.FromMinutes(2));
-                        using var response = await MediaHttpClient.Client.GetAsync(cleanM3uUrl, HttpCompletionOption.ResponseHeadersRead, cleanCts.Token);
-                        if (response.IsSuccessStatusCode)
-                        {
-                            ReportProgress(15, "Temizlenmiş master TV listesi indiriliyor...");
-                            _db.AddM3uSource(cleanM3uUrl);
-                            var channels = await _m3u.ParseM3uAsync(cleanM3uUrl, "TV", false, (subMsg, subPct) =>
-                            {
-                                ReportProgress(20 + (int)(subPct * 0.6), $"Temizlenmiş liste işleniyor: {subMsg}");
-                            });
-
-                            if (channels != null && channels.Count > 0)
-                            {
-                                ReportProgress(75, $"💾 {channels.Count:N0} adet kanal veritabanına yazılıyor...");
-                                await _db.SyncIncomingChannelsAsync(channels, (msg, pct) =>
-                                {
-                                    ReportProgress(75 + (int)(pct * 0.1), msg);
-                                });
-                                cleanM3uLoaded = true;
-                                ReportProgress(85, $"🎉 {channels.Count:N0} adet doğrulanmış ve temizlenmiş kanal eklendi!");
-                            }
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        LogService.LogWarning($"Clean M3U yüklenemedi, yedek moda geçiliyor: {ex.Message}");
-                    }
-                }
-                else
-                {
-                    LogService.LogInfo("GitHubSyncEngine: TV Kanalları senkronizasyonu kullanıcı ayarıyla kapatılmış.");
-                }
-
-                // 2. Eğer clean M3U bulunamadıysa veya diğer kategoriler (Film, Dizi, Radyo) isteniyorsa auto_update.json indir
-                bool needAdditionalLists = !cleanM3uLoaded || syncMovies || syncSeries || syncRadio;
-                if (needAdditionalLists)
+                bool needAnyPlaylist = syncTv || syncMovies || syncSeries || syncRadio;
+                if (needAnyPlaylist)
                 {
                     string configJson = "";
                     string configUrl = "https://raw.githubusercontent.com/bilo1975tr/sm/refs/heads/main/auto_update.json";
@@ -172,7 +130,7 @@ namespace StreamMesh.Core.Media
                             var seedDict = new Dictionary<string, List<string>>();
 
                             bool syncKarma = syncTv || syncMovies || syncSeries || syncRadio;
-                            if (syncTv && !cleanM3uLoaded) seedDict["TV"] = cfg.Tv ?? new List<string>();
+                            if (syncTv) seedDict["TV"] = cfg.Tv ?? new List<string>();
                             if (syncMovies) seedDict["Film"] = cfg.Film ?? new List<string>();
                             if (syncSeries) seedDict["Dizi"] = cfg.Dizi ?? new List<string>();
                             if (syncRadio) seedDict["Radyo"] = cfg.Radyo ?? new List<string>();
@@ -185,7 +143,7 @@ namespace StreamMesh.Core.Media
                                     ReportProgress(pct, msg);
                                 });
 
-                                var tvUrls = syncTv && !cleanM3uLoaded ? discoveredSources.Where(x => x.Category.Equals("TV", StringComparison.OrdinalIgnoreCase)).Select(x => x.Url).ToList() : new List<string>();
+                                var tvUrls = syncTv ? discoveredSources.Where(x => x.Category.Equals("TV", StringComparison.OrdinalIgnoreCase)).Select(x => x.Url).ToList() : new List<string>();
                                 var filmUrls = syncMovies ? discoveredSources.Where(x => x.Category.Equals("Film", StringComparison.OrdinalIgnoreCase)).Select(x => x.Url).ToList() : new List<string>();
                                 var diziUrls = syncSeries ? discoveredSources.Where(x => x.Category.Equals("Dizi", StringComparison.OrdinalIgnoreCase)).Select(x => x.Url).ToList() : new List<string>();
                                 var radyoUrls = syncRadio ? discoveredSources.Where(x => x.Category.Equals("Radyo", StringComparison.OrdinalIgnoreCase)).Select(x => x.Url).ToList() : new List<string>();
@@ -341,16 +299,26 @@ namespace StreamMesh.Core.Media
                 string cleanUrl = url.Trim();
                 string shortName = MediaHttpClient.GetShortUrl(cleanUrl);
 
-                if (cleanUrl.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) ||
-                    cleanUrl.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) ||
-                    cleanUrl.EndsWith(".ogg", StringComparison.OrdinalIgnoreCase) ||
-                    cleanUrl.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
-                    cleanUrl.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
-                    cleanUrl.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) ||
-                    cleanUrl.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
-                    cleanUrl.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                string pathOnly = cleanUrl.Split('?', '#')[0];
+                if (pathOnly.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".ogg", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".avi", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".mov", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".ts", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".flv", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".webm", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                 {
-                    ReportProgress((int)finishedPct, $"[{currentIdx}/{totalSources}] {categoryLabel}: Dosya atlandı ({shortName})");
+                    ReportProgress((int)finishedPct, $"[{currentIdx}/{totalSources}] {categoryLabel}: Medya/ikili dosya atlandı ({shortName})");
                     semaphore.Release();
                     return;
                 }

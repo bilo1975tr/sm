@@ -75,7 +75,7 @@ namespace StreamMesh.UI.ViewModels
         }
 
         private int _currentPage = 1;
-        private int _pageSize = 24;
+        private int _pageSize = 48;
         private int _totalPages = 1;
 
         private string _activeCategory = "All";
@@ -171,6 +171,27 @@ namespace StreamMesh.UI.ViewModels
 
         public string ActiveCategory => _activeCategory;
 
+        public string HeaderTitle => _activeCategory switch
+        {
+            "Movies" => "Filmler",
+            "Series" => "Diziler",
+            "TV" => "Canlı TV",
+            "Favorites" => "Favorilerim",
+            "ContinueWatching" => "İzlemeye Devam Et",
+            "Radio" => "Radyo",
+            _ => "Kütüphanem"
+        };
+
+        public bool IsDedicatedVodMode =>
+            string.Equals(_activeCategory, "Movies", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(_activeCategory, "Series", StringComparison.OrdinalIgnoreCase);
+
+        public bool ShowCategoryBar => !IsDedicatedVodMode;
+        public bool ShowTopFilterPanel => ShowCategoryBar || HasMultipleSources;
+
+        public ObservableCollection<Channel> FavoriteVodItems { get; set; } = new ObservableCollection<Channel>();
+        public bool HasFavoriteVodItems => IsDedicatedVodMode && FavoriteVodItems.Count > 0 && string.IsNullOrWhiteSpace(_searchText);
+
         public string SelectedGroup
         {
             get => _selectedGroup;
@@ -196,130 +217,6 @@ namespace StreamMesh.UI.ViewModels
         }
 
         public ObservableCollection<Channel> DisplayedChannels { get; set; } = new ObservableCollection<Channel>();
-
-        private Channel? _selectedHeroItem;
-        private System.Threading.CancellationTokenSource? _heroEnrichCts;
-
-        public Channel? SelectedHeroItem
-        {
-            get => _selectedHeroItem;
-            set
-            {
-                if (ReferenceEquals(_selectedHeroItem, value)) return;
-                if (_selectedHeroItem != null)
-                {
-                    _selectedHeroItem.IsSelected = false;
-                    _selectedHeroItem.PropertyChanged -= SelectedHeroItem_PropertyChanged;
-                }
-
-                _selectedHeroItem = value;
-
-                if (_selectedHeroItem != null)
-                {
-                    _selectedHeroItem.IsSelected = true;
-                    _selectedHeroItem.PropertyChanged += SelectedHeroItem_PropertyChanged;
-                    CurrentBackdrop = !string.IsNullOrWhiteSpace(_selectedHeroItem.BackdropUrl)
-                        ? _selectedHeroItem.BackdropUrl
-                        : _selectedHeroItem.PrimaryLogoUrl;
-                }
-
-                NotifyHeroPropertiesChanged();
-            }
-        }
-
-        private void SelectedHeroItem_PropertyChanged(object? sender, PropertyChangedEventArgs e)
-        {
-            if (e.PropertyName == nameof(Channel.Overview) ||
-                e.PropertyName == nameof(Channel.BackdropUrl) ||
-                e.PropertyName == nameof(Channel.LogoUrl) ||
-                e.PropertyName == nameof(Channel.PrimaryLogoUrl) ||
-                e.PropertyName == nameof(Channel.Cast) ||
-                e.PropertyName == nameof(Channel.ImdbId) ||
-                e.PropertyName == nameof(Channel.IsFavorite) ||
-                e.PropertyName == nameof(Channel.LastPositionMs))
-            {
-                System.Windows.Application.Current?.Dispatcher?.InvokeAsync(NotifyHeroPropertiesChanged);
-            }
-        }
-
-        private void NotifyHeroPropertiesChanged()
-        {
-            OnPropertyChanged(nameof(SelectedHeroItem));
-            OnPropertyChanged(nameof(ShowVodHero));
-            OnPropertyChanged(nameof(HeroBackdropUrl));
-            OnPropertyChanged(nameof(HeroPosterUrl));
-            OnPropertyChanged(nameof(HeroOverviewText));
-            OnPropertyChanged(nameof(IsSelectedHeroSeries));
-            OnPropertyChanged(nameof(IsSelectedHeroResume));
-            OnPropertyChanged(nameof(HeroPlayButtonText));
-            OnPropertyChanged(nameof(HeroDetailsButtonText));
-        }
-
-        public bool ShowVodHero =>
-            SelectedHeroItem != null &&
-            !string.Equals(_activeCategory, "TV", StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(_activeCategory, "Radio", StringComparison.OrdinalIgnoreCase) &&
-            (SelectedHeroItem.IsVodMedia ||
-             string.Equals(_activeCategory, "Movies", StringComparison.OrdinalIgnoreCase) ||
-             string.Equals(_activeCategory, "Series", StringComparison.OrdinalIgnoreCase));
-
-        public string HeroBackdropUrl =>
-            !string.IsNullOrWhiteSpace(SelectedHeroItem?.BackdropUrl)
-                ? SelectedHeroItem.BackdropUrl
-                : (SelectedHeroItem?.PrimaryLogoUrl ?? "");
-
-        public string HeroPosterUrl => SelectedHeroItem?.PrimaryLogoUrl ?? "";
-
-        public string HeroOverviewText =>
-            !string.IsNullOrWhiteSpace(SelectedHeroItem?.Overview)
-                ? SelectedHeroItem.Overview
-                : "Bu yapım için özet bilgisi bulunmuyor. İsterseniz detay penceresinden kontrol edebilir veya doğrudan oynatabilirsiniz.";
-
-        public bool IsSelectedHeroSeries => SelectedHeroItem is SeriesGroup;
-        public bool IsSelectedHeroResume => (SelectedHeroItem?.LastPositionMs ?? 0) > 0;
-        public string HeroPlayButtonText => IsSelectedHeroResume ? "⏯ Devam Et" : (IsSelectedHeroSeries ? "▶ Bölümleri Aç" : "▶ Şimdi İzle");
-        public string HeroDetailsButtonText => IsSelectedHeroSeries ? "📋 Sezon & Bölümler" : "ℹ Detay & Fragman";
-
-        public void SelectHeroItem(Channel? item, bool enrichIfMissing = true)
-        {
-            SelectedHeroItem = item;
-
-            if (!enrichIfMissing || item == null || !item.IsVodMedia || MetadataEngine.IsLikelyLiveTv(item))
-                return;
-
-            bool needsMeta = string.IsNullOrWhiteSpace(item.Overview) ||
-                             string.IsNullOrWhiteSpace(item.BackdropUrl) ||
-                             string.IsNullOrWhiteSpace(item.Cast);
-            if (!needsMeta) return;
-
-            _heroEnrichCts?.Cancel();
-            var cts = new System.Threading.CancellationTokenSource();
-            _heroEnrichCts = cts;
-
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await Task.Delay(180, cts.Token).ConfigureAwait(false);
-                    if (cts.Token.IsCancellationRequested) return;
-
-                    await new MetadataEngine().EnrichChannelAsync(item).ConfigureAwait(false);
-
-                    if (item is SeriesGroup sg && sg.Episodes.Count > 0)
-                    {
-                        var ep0 = sg.Episodes[0];
-                        bool epChanged = false;
-                        if (string.IsNullOrWhiteSpace(ep0.Overview) && !string.IsNullOrWhiteSpace(sg.Overview)) { ep0.Overview = sg.Overview; epChanged = true; }
-                        if (string.IsNullOrWhiteSpace(ep0.BackdropUrl) && !string.IsNullOrWhiteSpace(sg.BackdropUrl)) { ep0.BackdropUrl = sg.BackdropUrl; epChanged = true; }
-                        if (string.IsNullOrWhiteSpace(ep0.Cast) && !string.IsNullOrWhiteSpace(sg.Cast)) { ep0.Cast = sg.Cast; epChanged = true; }
-                        if (string.IsNullOrWhiteSpace(ep0.ImdbId) && !string.IsNullOrWhiteSpace(sg.ImdbId)) { ep0.ImdbId = sg.ImdbId; epChanged = true; }
-                        if (epChanged) await _db.SaveChannelAsync(ep0, notifyUpdated: false).ConfigureAwait(false);
-                    }
-                }
-                catch (OperationCanceledException) { }
-                catch (Exception ex) { LogService.LogWarning($"Hero metadata enrich skipped: {ex.Message}"); }
-            });
-        }
 
         private bool _isSyncing;
         public bool IsSyncing
@@ -692,7 +589,7 @@ namespace StreamMesh.UI.ViewModels
                 catch { }
 
                 LogService.LogInfo("HomeViewModel: Kütüphane yükleniyor...");
-                var channels = await _db.GetAllChannelsAsync();
+                var channels = await _db.GetLightweightChannelsAsync();
                 LogService.LogInfo($"HomeViewModel: {channels.Count} kanal veritabanından okundu.");
 
                 _allChannels = channels;
@@ -723,6 +620,7 @@ namespace StreamMesh.UI.ViewModels
                     SourceFilters.Clear();
                     foreach (var s in sourceList) SourceFilters.Add(s);
                     OnPropertyChanged(nameof(HasMultipleSources));
+                    OnPropertyChanged(nameof(ShowTopFilterPanel));
                 });
 
                 await ApplyFiltersAsync(rebuildGroups: true);
@@ -859,15 +757,17 @@ namespace StreamMesh.UI.ViewModels
             _activeCategory = tag;
             _selectedGroup = "All";
             _currentPage = 1;
+            _isGroupSidebarOpen = !(string.Equals(tag, "Movies", StringComparison.OrdinalIgnoreCase) ||
+                                    string.Equals(tag, "Series", StringComparison.OrdinalIgnoreCase));
+
             OnPropertyChanged(nameof(ActiveCategory));
-            if (tag == "TV" || tag == "Radio")
-            {
-                SelectedHeroItem = null;
-            }
-            else
-            {
-                NotifyHeroPropertiesChanged();
-            }
+            OnPropertyChanged(nameof(HeaderTitle));
+            OnPropertyChanged(nameof(IsDedicatedVodMode));
+            OnPropertyChanged(nameof(ShowCategoryBar));
+            OnPropertyChanged(nameof(ShowTopFilterPanel));
+            OnPropertyChanged(nameof(IsGroupSidebarOpen));
+            OnPropertyChanged(nameof(ShowGroupSidebar));
+            OnPropertyChanged(nameof(HasFavoriteVodItems));
 
             if (tag == "ContinueWatching")
             {
@@ -905,6 +805,21 @@ namespace StreamMesh.UI.ViewModels
                 _currentPage--;
                 _ = RenderCurrentPageAsync();
             }
+        }
+
+        public Channel? GetAdjacentChannel(Channel? current, int offset)
+        {
+            if (current == null) return null;
+            var list = _filteredChannels.Where(c => !(c is SeriesGroup)).ToList();
+            if (list.Count == 0)
+                list = _allChannels.Where(c => !IsMovieCategory(c.Category) && !IsSeriesCategory(c.Category)).ToList();
+            if (list.Count <= 1) return null;
+
+            int idx = list.FindIndex(c => string.Equals(c.Id, current.Id, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0) return list[0];
+
+            int nextIdx = ((idx + offset) % list.Count + list.Count) % list.Count;
+            return list[nextIdx];
         }
 
         private System.Threading.CancellationTokenSource? _enrichmentCts;
@@ -980,7 +895,7 @@ namespace StreamMesh.UI.ViewModels
                         }
                     };
 
-                    foreach (var kvp in groupCounts.OrderByDescending(x => x.Value).ThenBy(x => x.Key).Take(150))
+                    foreach (var kvp in groupCounts.OrderByDescending(x => x.Value).ThenBy(x => x.Key))
                     {
                         groupList.Add(new GroupCategoryItem
                         {
@@ -1128,31 +1043,25 @@ namespace StreamMesh.UI.ViewModels
 
             var pageItems = finalItems.Skip((page - 1) * pageSize).Take(pageSize).ToList();
 
+            var favVodList = (string.Equals(_activeCategory, "Movies", StringComparison.OrdinalIgnoreCase) ||
+                              string.Equals(_activeCategory, "Series", StringComparison.OrdinalIgnoreCase))
+                ? finalItems.Where(c => c.IsFavorite || (c is SeriesGroup sg && sg.Episodes.Any(ep => ep.IsFavorite))).Take(14).ToList()
+                : new List<Channel>();
+
             System.Windows.Application.Current?.Dispatcher.Invoke(() =>
             {
                 _totalPages = totalPages;
                 _currentPage = page;
-                TotalCountText = $"Toplam: {totalCount} İçerik";
+                TotalCountText = $"{totalCount} içerik";
                 OnPropertyChanged(nameof(CurrentPageText));
+
+                FavoriteVodItems.Clear();
+                foreach (var fav in favVodList) FavoriteVodItems.Add(fav);
+                OnPropertyChanged(nameof(HasFavoriteVodItems));
 
                 DisplayedChannels.Clear();
                 foreach (var ch in pageItems) DisplayedChannels.Add(ch);
                 OnPropertyChanged(nameof(HasNoChannels));
-
-                if (string.Equals(_activeCategory, "TV", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(_activeCategory, "Radio", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (SelectedHeroItem != null) SelectedHeroItem = null;
-                }
-                else
-                {
-                    var vodCandidate = pageItems.FirstOrDefault(c => c.IsVodMedia);
-                    bool keepCurrent = SelectedHeroItem != null && pageItems.Any(c => c.Id == SelectedHeroItem.Id) && SelectedHeroItem.IsVodMedia;
-                    if (!keepCurrent)
-                    {
-                        SelectHeroItem(vodCandidate, enrichIfMissing: true);
-                    }
-                }
             });
 
             System.Threading.CancellationToken token;

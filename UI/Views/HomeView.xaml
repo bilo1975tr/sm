@@ -6,23 +6,22 @@
              xmlns:local="clr-namespace:StreamMesh.UI.Views"
              xmlns:utils="clr-namespace:StreamMesh.Core.Utils"
              xmlns:conv="clr-namespace:StreamMesh.Converters"
-             mc:Ignorable="d" d:DesignHeight="760" d:DesignWidth="1320">
+             mc:Ignorable="d" d:DesignHeight="760" d:DesignWidth="1320"
+             Background="#0F131C">
 
     <UserControl.Resources>
-        <conv:LogoCacheConverter x:Key="LogoCacheConverter" />
-
-        <!-- Live TV / Radio Card Template (Logo Stage + EPG) -->
+        <!-- Live TV / Radio Card Template (Clean neTV Slate Card) -->
         <DataTemplate x:Key="TvLogoCardTemplate">
-            <Border Background="#1e293b" CornerRadius="12" Width="178" Height="204" Margin="7" BorderThickness="1" BorderBrush="#334155" x:Name="CardBorder" ClipToBounds="True"
+            <Border Background="#1A202E" CornerRadius="8" Width="172" Height="198" Margin="7" BorderThickness="1.2" BorderBrush="#242C3D" x:Name="CardBorder" ClipToBounds="True"
                     MouseLeftButtonUp="Card_Click" MouseEnter="Card_MouseEnter"
-                    AllowDrop="True" Drop="Card_Drop" PreviewMouseMove="Card_MouseMove" PreviewMouseLeftButtonDown="Card_MouseLeftButtonDown">
+                    AllowDrop="True" Drop="Card_Drop" PreviewMouseMove="Card_MouseMove" PreviewMouseLeftButtonDown="Card_MouseLeftButtonDown" Cursor="Hand">
                 <Border.ContextMenu>
                     <ContextMenu>
                         <MenuItem Header="Oynat" Click="PlayContext_Click" CommandParameter="{Binding}"/>
                         <MenuItem Header="Düzenle" Click="EditContext_Click" CommandParameter="{Binding}"/>
                         <MenuItem Header="Favori Yap/Kaldır" Click="FavContext_Click" CommandParameter="{Binding}"/>
                         <Separator/>
-                        <MenuItem Header="Sil" Foreground="#ef4444" Click="DeleteContext_Click" CommandParameter="{Binding}"/>
+                        <MenuItem Header="Sil" Foreground="#EF4444" Click="DeleteContext_Click" CommandParameter="{Binding}"/>
                     </ContextMenu>
                 </Border.ContextMenu>
                 <Grid>
@@ -31,21 +30,47 @@
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <!-- Logo Area -->
-                    <Border Grid.Row="0" Background="#0f172a" CornerRadius="10,10,0,0">
+                    <!-- Logo Stage -->
+                    <Border Grid.Row="0" Background="#131823" CornerRadius="7,7,0,0">
                         <Grid>
-                            <Image Source="{Binding PrimaryLogoUrl, Converter={StaticResource LogoCacheConverter}}" Stretch="Uniform" Margin="18"/>
+                            <!-- Monogram Fallback (visible while loading or if logo missing) -->
+                            <Border x:Name="MonogramFallback" Width="56" Height="56" CornerRadius="8" Background="#1E2738" BorderBrush="#2D3952" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding MonogramText}" FontSize="19" FontWeight="Bold" Foreground="#93C5FD" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Source, ElementName=ChannelLogoImg}" Value="{x:Null}">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                            </Border>
 
-                            <!-- Favorite Star Button (Top-Right) -->
-                            <Button x:Name="CardFavBtn" Width="28" Height="28" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6"
-                                    Click="FavContext_Click" CommandParameter="{Binding}" Cursor="Hand" Background="#800f172a" BorderBrush="Transparent" BorderThickness="0" ToolTip="Favorilere Ekle / Kaldır">
-                                <TextBlock Text="★" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Image x:Name="ChannelLogoImg" utils:AsyncImageHelper.ImageUrl="{Binding PrimaryLogoUrl}" Stretch="Uniform" Margin="18"/>
+
+                            <!-- Multi-source Count Badge -->
+                            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6" Padding="6,2" Background="#CC0F131C" CornerRadius="4"
+                                    Visibility="{Binding HasMultipleSources, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <TextBlock Text="{Binding SourcesBadgeText}" FontSize="10" FontWeight="SemiBold" Foreground="#93C5FD"/>
+                            </Border>
+
+                            <!-- Minimal Favorite Star -->
+                            <Button x:Name="CardFavBtn" Width="26" Height="26" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6"
+                                    Click="FavContext_Click" CommandParameter="{Binding}" Cursor="Hand" Background="#AA0F131C" BorderThickness="0" ToolTip="Favorilere Ekle / Kaldır">
+                                <Button.Resources>
+                                    <Style TargetType="Border">
+                                        <Setter Property="CornerRadius" Value="5"/>
+                                    </Style>
+                                </Button.Resources>
+                                <TextBlock Text="★" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
-                                            <Setter Property="Foreground" Value="#64748b"/>
+                                            <Setter Property="Foreground" Value="#64748B"/>
                                             <Style.Triggers>
                                                 <DataTrigger Binding="{Binding IsFavorite}" Value="True">
-                                                    <Setter Property="Foreground" Value="#f59e0b"/>
+                                                    <Setter Property="Foreground" Value="#F59E0B"/>
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
@@ -53,44 +78,44 @@
                                 </TextBlock>
                             </Button>
 
-                            <!-- Play Overlay -->
-                            <Button x:Name="PlayOverlayBtn" Width="40" Height="40" HorizontalAlignment="Center" VerticalAlignment="Center"
+                            <!-- Play Overlay (hover only) -->
+                            <Button x:Name="PlayOverlayBtn" Width="38" Height="38" HorizontalAlignment="Center" VerticalAlignment="Center"
                                     Click="DirectPlay_Click" CommandParameter="{Binding}" Cursor="Hand" Opacity="0" Background="Transparent" BorderThickness="0">
-                                <Border Background="#E60284c7" CornerRadius="20" Width="40" Height="40">
-                                    <Path Data="{StaticResource GeoPlay}" Fill="White" Width="15" Height="15" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <Border Background="#E62563EB" CornerRadius="19" Width="38" Height="38">
+                                    <Path Data="{StaticResource GeoPlay}" Fill="White" Width="14" Height="14" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
                             </Button>
                         </Grid>
                     </Border>
 
-                    <!-- Info Area -->
-                    <StackPanel Grid.Row="1" Margin="10,8">
-                        <TextBlock Text="{Binding PrimaryName}" FontWeight="Bold" FontSize="12.5" Foreground="White" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding CurrentEpgTitle}" Foreground="#94a3b8" FontSize="10" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                    <!-- Info Footer -->
+                    <StackPanel Grid.Row="1" Margin="10,8,10,9">
+                        <TextBlock Text="{Binding PrimaryName}" FontWeight="SemiBold" FontSize="12.5" Foreground="#F1F5F9" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding EpgDisplayText}" Foreground="#94A3B8" FontSize="10.5" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
                     </StackPanel>
                 </Grid>
             </Border>
             <DataTemplate.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="#38bdf8"/>
-                    <Setter TargetName="CardBorder" Property="Background" Value="#334155"/>
+                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="#3B82F6"/>
+                    <Setter TargetName="CardBorder" Property="Background" Value="#21293B"/>
                     <Setter TargetName="PlayOverlayBtn" Property="Opacity" Value="1"/>
                 </Trigger>
             </DataTemplate.Triggers>
         </DataTemplate>
 
-        <!-- Movie / Series Poster Card Template (TiviMate / Netflix 2:3 Poster) -->
+        <!-- Clean 2:3 Movie / Series Poster Card Template -->
         <DataTemplate x:Key="VodPosterCardTemplate">
-            <Border Background="#1e293b" CornerRadius="12" Width="162" Height="272" Margin="7" BorderThickness="1.5" BorderBrush="#334155" x:Name="CardBorder" ClipToBounds="True"
+            <Border Background="#1A202E" CornerRadius="7" Width="172" Height="264" Margin="7" BorderThickness="1.2" BorderBrush="#242C3D" x:Name="CardBorder" ClipToBounds="True"
                     MouseLeftButtonUp="Card_Click" MouseEnter="Card_MouseEnter" PreviewMouseLeftButtonDown="Card_MouseLeftButtonDown" Cursor="Hand">
                 <Border.ContextMenu>
                     <ContextMenu>
+                        <MenuItem Header="Detayları Aç" Click="DetailsContext_Click" CommandParameter="{Binding}"/>
                         <MenuItem Header="Oynat" Click="PlayContext_Click" CommandParameter="{Binding}"/>
-                        <MenuItem Header="Detaylar" Click="DetailsContext_Click" CommandParameter="{Binding}"/>
                         <MenuItem Header="Düzenle" Click="EditContext_Click" CommandParameter="{Binding}"/>
                         <MenuItem Header="Favori Yap/Kaldır" Click="FavContext_Click" CommandParameter="{Binding}"/>
                         <Separator/>
-                        <MenuItem Header="Sil" Foreground="#ef4444" Click="DeleteContext_Click" CommandParameter="{Binding}"/>
+                        <MenuItem Header="Sil" Foreground="#EF4444" Click="DeleteContext_Click" CommandParameter="{Binding}"/>
                     </ContextMenu>
                 </Border.ContextMenu>
                 <Grid>
@@ -99,68 +124,55 @@
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <!-- Poster Image -->
-                    <Border Grid.Row="0" Background="#0b1120" ClipToBounds="True">
+                    <!-- Clean 2:3 Poster Image -->
+                    <Border Grid.Row="0" Background="#131823" ClipToBounds="True">
                         <Grid>
-                            <Image Source="{Binding PrimaryLogoUrl, Converter={StaticResource LogoCacheConverter}}" Stretch="UniformToFill"/>
-                            <Rectangle VerticalAlignment="Bottom" Height="64">
-                                <Rectangle.Fill>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="Transparent" Offset="0"/>
-                                        <GradientStop Color="#CC0b1120" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Rectangle.Fill>
-                            </Rectangle>
-
-                            <!-- Favorite Star Button (Top-Right) -->
-                            <Button x:Name="CardFavBtn" Width="28" Height="28" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6"
-                                    Click="FavContext_Click" CommandParameter="{Binding}" Cursor="Hand" Background="#990f172a" BorderBrush="Transparent" BorderThickness="0" ToolTip="Favorilere Ekle / Kaldır">
-                                <TextBlock Text="★" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                    <TextBlock.Style>
-                                        <Style TargetType="TextBlock">
-                                            <Setter Property="Foreground" Value="#94a3b8"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsFavorite}" Value="True">
-                                                    <Setter Property="Foreground" Value="#f59e0b"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </TextBlock.Style>
-                                </TextBlock>
-                            </Button>
-
-                            <!-- Resume Position Badge (Top-Left) -->
-                            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6" Background="#CC0284c7" CornerRadius="5" Padding="6,3"
-                                    Visibility="{Binding HasResumePosition, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                <TextBlock Text="⏯ DEVAM" Foreground="White" FontSize="9" FontWeight="Bold"/>
+                            <Border Width="64" Height="64" CornerRadius="10" Background="#1E2738" BorderBrush="#2D3952" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding MonogramText}" FontSize="22" FontWeight="Bold" Foreground="#93C5FD" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Source, ElementName=VodPosterImg}" Value="{x:Null}">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
                             </Border>
 
-                            <!-- Center Play Overlay -->
-                            <Button x:Name="PlayOverlayBtn" Width="44" Height="44" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                    Click="DirectPlay_Click" CommandParameter="{Binding}" Cursor="Hand" Opacity="0" Background="Transparent" BorderThickness="0">
-                                <Border Background="#E60284c7" CornerRadius="22" Width="44" Height="44">
-                                    <Path Data="{StaticResource GeoPlay}" Fill="White" Width="17" Height="17" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                </Border>
-                            </Button>
+                            <Image x:Name="VodPosterImg" utils:AsyncImageHelper.ImageUrl="{Binding PrimaryLogoUrl}" Stretch="UniformToFill"/>
+
+                            <!-- IMDb Rating Badge -->
+                            <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6" Padding="6,2" Background="#CC0F131C" CornerRadius="4"
+                                    Visibility="{Binding HasImdbRating, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <TextBlock Text="{Binding ImdbBadgeText}" FontSize="10.5" FontWeight="Bold" Foreground="#F59E0B"/>
+                            </Border>
+
+                            <!-- Watched Checkmark Badge -->
+                            <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="6" Width="22" Height="22" Background="#CC16A34A" CornerRadius="4"
+                                    Visibility="{Binding IsWatched, Converter={StaticResource BooleanToVisibilityConverter}}" ToolTip="İzlendi">
+                                <Path Data="{StaticResource GeoCheck}" Fill="White" Width="12" Height="12" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+
+                            <!-- Resume Accent Bar -->
+                            <Border VerticalAlignment="Bottom" Height="3" Background="#2563EB"
+                                    Visibility="{Binding HasResumePosition, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                         </Grid>
                     </Border>
 
-                    <!-- Poster Footer Info -->
-                    <StackPanel Grid.Row="1" Margin="10,7,10,8" Background="#1e293b">
-                        <TextBlock Text="{Binding PrimaryName}" FontWeight="Bold" FontSize="12.5" Foreground="White" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding GroupTitle}" Foreground="#94a3b8" FontSize="10" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                    <!-- Minimal Poster Footer -->
+                    <StackPanel Grid.Row="1" Margin="10,8,10,9" Background="#1A202E" x:Name="FooterPanel">
+                        <TextBlock Text="{Binding PrimaryName}" FontWeight="SemiBold" FontSize="12.5" Foreground="#F1F5F9" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding VodCardSubtitle}" Foreground="#94A3B8" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
                     </StackPanel>
                 </Grid>
             </Border>
             <DataTemplate.Triggers>
-                <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="#38bdf8"/>
-                    <Setter TargetName="CardBorder" Property="BorderThickness" Value="2"/>
-                    <Setter TargetName="CardBorder" Property="Background" Value="#273549"/>
-                </DataTrigger>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="#38bdf8"/>
-                    <Setter TargetName="PlayOverlayBtn" Property="Opacity" Value="1"/>
+                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="#3B82F6"/>
+                    <Setter TargetName="CardBorder" Property="Background" Value="#21293B"/>
+                    <Setter TargetName="FooterPanel" Property="Background" Value="#21293B"/>
                 </Trigger>
             </DataTemplate.Triggers>
         </DataTemplate>
@@ -170,21 +182,8 @@
                                          VodTemplate="{StaticResource VodPosterCardTemplate}"/>
     </UserControl.Resources>
 
-    <Grid Background="#141414">
-        <!-- Ambient Backdrop -->
-        <Image Source="{Binding CurrentBackdrop, Converter={StaticResource LogoCacheConverter}}" Stretch="UniformToFill" Opacity="0.16">
-            <Image.Effect><BlurEffect Radius="32"/></Image.Effect>
-        </Image>
-        <Rectangle>
-            <Rectangle.Fill>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                    <GradientStop Color="Transparent" Offset="0"/>
-                    <GradientStop Color="#141414" Offset="0.75"/>
-                </LinearGradientBrush>
-            </Rectangle.Fill>
-        </Rectangle>
-
-        <Grid Margin="24,20,24,18">
+    <Grid Background="#0F131C">
+        <Grid Margin="24,18,24,16">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
@@ -193,20 +192,27 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- Row 0: Header -->
+            <!-- Row 0: Clean Header (neTV Style) -->
             <Grid Grid.Row="0" Margin="0,0,0,14">
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[Home_MyLibrary]}"
-                               FontSize="30" FontWeight="Bold" Foreground="White"/>
-                    <TextBlock Text="{Binding TotalCountText}" FontSize="13.5" Foreground="#38bdf8" Margin="0,4,0,0"/>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding HeaderTitle}" FontSize="26" FontWeight="Bold" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding TotalCountText}" FontSize="13" Foreground="#94A3B8" Margin="14,5,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
 
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Grid>
-                        <TextBox x:Name="SearchBox" Width="260" Height="38" Padding="35,8,10,8"
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Search Input -->
+                    <Grid Margin="0,0,8,0">
+                        <TextBox x:Name="SearchBox" Width="210" Height="34" Padding="30,6,10,6" FontSize="12.5"
+                                 VerticalContentAlignment="Center"
                                  Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"/>
-                        <TextBlock Text="🔍" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="12,0,0,0" Foreground="Gray" IsHitTestVisible="False"/>
-                        <TextBlock Text="Kanal, film veya dizi ara..." Foreground="#64748b" IsHitTestVisible="False" VerticalAlignment="Center" Margin="35,0,0,0">
+                        <Path Data="{StaticResource GeoSearch}" Fill="#64748B" Width="13" Height="13" Stretch="Uniform"
+                              VerticalAlignment="Center" HorizontalAlignment="Left" Margin="10,0,0,0" IsHitTestVisible="False"/>
+                        <TextBlock Text="Ara..." FontSize="12" Foreground="#64748B" IsHitTestVisible="False" VerticalAlignment="Center" Margin="30,0,0,0">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock">
                                     <Setter Property="Visibility" Value="Collapsed"/>
@@ -219,61 +225,76 @@
                             </TextBlock.Style>
                         </TextBlock>
                     </Grid>
+
+                    <!-- Toggle Group Sidebar ("Browse All" / Gruplar) -->
+                    <Button Content="Kategoriler" Click="ToggleSidebar_Click" Height="34" Padding="12,0" Margin="0,0,8,0" FontSize="12"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Visibility="{Binding CanToggleGroupSidebar, Converter={StaticResource BooleanToVisibilityConverter}}"
+                            ToolTip="Kategori / Grup Panelini Aç veya Gizle"/>
+
+                    <!-- Sort -->
+                    <ComboBox Width="145" Height="34" MinHeight="34" Margin="0,0,8,0" FontSize="12" x:Name="SortComboBox" SelectionChanged="Sort_SelectionChanged">
+                        <ComboBoxItem Content="Alfabetik (A-Z)" IsSelected="True"/>
+                        <ComboBoxItem Content="Alfabetik (Z-A)"/>
+                        <ComboBoxItem Content="Yeni Eklenenler"/>
+                        <ComboBoxItem Content="Favoriler Önce"/>
+                    </ComboBox>
+
+                    <!-- Grid/List View Toggle -->
+                    <Button Content="Görünüm" ToolTip="Izgara / Liste Görünümünü Değiştir" Style="{StaticResource SecondaryButtonStyle}"
+                            Height="34" Padding="10,0" FontSize="12" Click="ToggleView_Click"/>
                 </StackPanel>
             </Grid>
 
             <!-- Row 1: Validation Progress Banner -->
-            <Border Grid.Row="1" Background="#881337" CornerRadius="10" Padding="16,10" Margin="0,0,0,12"
-                    BorderBrush="#f43f5e" BorderThickness="1"
+            <Border Grid.Row="1" Background="#2B141E" CornerRadius="8" Padding="14,10" Margin="0,0,0,12"
+                    BorderBrush="#DC2626" BorderThickness="1"
                     Visibility="{Binding IsValidatingChannels, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <Grid>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="140"/>
+                        <ColumnDefinition Width="150"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="⚡" FontSize="20" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="Kanal Canlılık Doğrulaması Yapılıyor" FontWeight="Bold" FontSize="14" Foreground="White"/>
-                        <TextBlock Text="{Binding ValidationStatusText}" FontSize="12" Foreground="#ffe4e6" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                        <TextBlock Text="Kanal Canlılık Doğrulaması Yapılıyor" FontWeight="SemiBold" FontSize="13.5" Foreground="#F8FAFC"/>
+                        <TextBlock Text="{Binding ValidationStatusText}" FontSize="12" Foreground="#FCA5A5" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
-                    <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
-                        <ProgressBar Height="8" Width="130" Minimum="0" Maximum="100"
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                        <ProgressBar Height="6" Width="135" Minimum="0" Maximum="100"
                                      Value="{Binding ValidationProgressPercent}"
-                                     Foreground="#f43f5e" Background="#4c0519" BorderThickness="0"/>
-                        <TextBlock Text="{Binding ValidationProgressPercent, StringFormat='{}{0}%'}" FontSize="11" Foreground="#ffe4e6" HorizontalAlignment="Right" Margin="0,3,0,0"/>
+                                     Foreground="#EF4444" Background="#1A0D12" BorderThickness="0"/>
+                        <TextBlock Text="{Binding ValidationProgressPercent, StringFormat='{}{0}%'}" FontSize="11" Foreground="#FCA5A5" HorizontalAlignment="Right" Margin="0,3,0,0"/>
                     </StackPanel>
-                    <Button Grid.Column="3" Content="✕ Durdur" Style="{StaticResource PrimaryButtonStyle}" Background="#be123c" Height="30" Padding="10,0" Margin="15,0,0,0" Click="CancelValidation_Click"/>
+                    <Button Grid.Column="2" Content="Durdur" Style="{StaticResource SecondaryButtonStyle}" Background="#991B1B" BorderBrush="#EF4444" Height="30" Padding="12,0" Margin="14,0,0,0" Click="CancelValidation_Click"/>
                 </Grid>
             </Border>
 
             <!-- Row 1: Sync Info Banner -->
-            <Border Grid.Row="1" Background="#0f766e" CornerRadius="10" Padding="16,10" Margin="0,0,0,12"
-                    BorderBrush="#14b8a6" BorderThickness="1"
+            <Border Grid.Row="1" Background="#142338" CornerRadius="8" Padding="14,10" Margin="0,0,0,12"
+                    BorderBrush="#2563EB" BorderThickness="1"
                     Visibility="{Binding IsSyncing, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <Grid>
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="140"/>
+                        <ColumnDefinition Width="150"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="🔄" FontSize="20" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="Yayın Listesi İndiriliyor &amp; Hazırlanıyor" FontWeight="Bold" FontSize="14" Foreground="White"/>
-                        <TextBlock Text="{Binding SyncStatusMessage}" FontSize="12" Foreground="#ccfbf1" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                        <TextBlock Text="Yayın Listesi İndiriliyor ve Hazırlanıyor" FontWeight="SemiBold" FontSize="13.5" Foreground="#F8FAFC"/>
+                        <TextBlock Text="{Binding SyncStatusMessage}" FontSize="12" Foreground="#93C5FD" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
-                    <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
-                        <ProgressBar Height="8" Width="130" Minimum="0" Maximum="100"
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                        <ProgressBar Height="6" Width="135" Minimum="0" Maximum="100"
                                      Value="{Binding SyncProgressPercent}"
-                                     Foreground="#2dd4bf" Background="#134e4a" BorderThickness="0"/>
-                        <TextBlock Text="{Binding SyncProgressPercent, StringFormat='{}{0}%'}" FontSize="11" Foreground="#ccfbf1" HorizontalAlignment="Right" Margin="0,3,0,0"/>
+                                     Foreground="#3B82F6" Background="#0F172A" BorderThickness="0"/>
+                        <TextBlock Text="{Binding SyncProgressPercent, StringFormat='{}{0}%'}" FontSize="11" Foreground="#93C5FD" HorizontalAlignment="Right" Margin="0,3,0,0"/>
                     </StackPanel>
                 </Grid>
             </Border>
 
-            <!-- Row 2: Top Toolbar (Sources & Categories & Controls) -->
-            <Border Grid.Row="2" Background="#1e293b" CornerRadius="12" Padding="12,10" Margin="0,0,0,12" BorderBrush="#334155" BorderThickness="1">
+            <!-- Row 2: Slim Filter & Source Bar -->
+            <Border Grid.Row="2" Background="#141925" CornerRadius="8" Padding="12,9" Margin="0,0,0,14" BorderBrush="#232B3B" BorderThickness="1"
+                    Visibility="{Binding ShowTopFilterPanel, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -281,7 +302,7 @@
                     </Grid.RowDefinitions>
 
                     <!-- Row 0: Sources -->
-                    <Border Grid.Row="0" Margin="0,0,0,10" Padding="0,0,0,8" BorderBrush="#334155" BorderThickness="0,0,0,1"
+                    <Border Grid.Row="0" Margin="0,0,0,8" Padding="0,0,0,8" BorderBrush="#232B3B" BorderThickness="0,0,0,1"
                             Visibility="{Binding HasMultipleSources, Converter={StaticResource BooleanToVisibilityConverter}}">
                         <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                             <ItemsControl ItemsSource="{Binding SourceFilters}">
@@ -292,28 +313,28 @@
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Button Margin="0,0,8,0" Padding="14,6" Height="32" FontSize="12" FontWeight="Bold"
+                                        <Button Margin="0,0,8,0" Padding="12,5" Height="30" FontSize="12" FontWeight="SemiBold"
                                                 Click="SourceChip_Click" Tag="{Binding Id}" Cursor="Hand"
                                                 ToolTip="Sağ tık: Sağlayıcıyı Güncelle veya Sil">
                                             <Button.ContextMenu>
                                                 <ContextMenu>
-                                                    <MenuItem Header="🔄 Bu Sağlayıcıyı Güncelle (Tüm Kanalları İndir)" Click="RefreshSource_Click"/>
-                                                    <MenuItem Header="🗑️ Bu Sağlayıcıyı ve Kanallarını Sil" Click="PurgeSource_Click"/>
+                                                    <MenuItem Header="Bu Sağlayıcıyı Güncelle (Tüm Kanalları İndir)" Click="RefreshSource_Click"/>
+                                                    <MenuItem Header="Bu Sağlayıcıyı ve Kanallarını Sil" Click="PurgeSource_Click"/>
                                                 </ContextMenu>
                                             </Button.ContextMenu>
                                             <Button.Style>
                                                 <Style TargetType="Button">
-                                                    <Setter Property="Background" Value="#0f172a"/>
-                                                    <Setter Property="Foreground" Value="#94a3b8"/>
+                                                    <Setter Property="Background" Value="#1A202E"/>
+                                                    <Setter Property="Foreground" Value="#94A3B8"/>
                                                     <Setter Property="BorderThickness" Value="1"/>
-                                                    <Setter Property="BorderBrush" Value="#334155"/>
+                                                    <Setter Property="BorderBrush" Value="#2B3447"/>
                                                     <Setter Property="Template">
                                                         <Setter.Value>
                                                             <ControlTemplate TargetType="Button">
                                                                 <Border Background="{TemplateBinding Background}"
                                                                         BorderBrush="{TemplateBinding BorderBrush}"
                                                                         BorderThickness="{TemplateBinding BorderThickness}"
-                                                                        CornerRadius="8" Padding="{TemplateBinding Padding}">
+                                                                        CornerRadius="6" Padding="{TemplateBinding Padding}">
                                                                     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                                 </Border>
                                                             </ControlTemplate>
@@ -321,12 +342,12 @@
                                                     </Setter>
                                                     <Style.Triggers>
                                                         <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                                            <Setter Property="Background" Value="#0284c7"/>
+                                                            <Setter Property="Background" Value="#2563EB"/>
                                                             <Setter Property="Foreground" Value="White"/>
-                                                            <Setter Property="BorderBrush" Value="#38bdf8"/>
+                                                            <Setter Property="BorderBrush" Value="#3B82F6"/>
                                                         </DataTrigger>
                                                         <Trigger Property="IsMouseOver" Value="True">
-                                                            <Setter Property="BorderBrush" Value="#38bdf8"/>
+                                                            <Setter Property="BorderBrush" Value="#3B82F6"/>
                                                         </Trigger>
                                                     </Style.Triggers>
                                                 </Style>
@@ -339,55 +360,41 @@
                         </ScrollViewer>
                     </Border>
 
-                    <!-- Row 1: Category Buttons & Right Tools -->
-                    <Grid Grid.Row="1">
+                    <!-- Row 1: Category Buttons & Validation Tools (Hidden in dedicated Movies/Series views) -->
+                    <Grid Grid.Row="1" Visibility="{Binding ShowCategoryBar, Converter={StaticResource BooleanToVisibilityConverter}}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
 
-                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Content="☰ Gruplar" Click="ToggleSidebar_Click" Height="34" Padding="12,0" Margin="0,0,10,0"
-                                    Style="{StaticResource PrimaryButtonStyle}" Background="#0f172a" Foreground="#38bdf8"
-                                    Visibility="{Binding CanToggleGroupSidebar, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                    ToolTip="Sol Grup Panelini Aç / Gizle"/>
-
-                            <StackPanel x:Name="CategoryPanel" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button Content="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[Home_All]}" Tag="All" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,0" Width="82" Height="34"/>
-                                <Button Content="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[Home_Favorites]}" Tag="Favorites" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,0" Width="100" Height="34" Background="#334155"/>
-                                <Button Content="⏯ Devam Et" Tag="ContinueWatching" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,0" Width="102" Height="34" Background="#334155"/>
-                                <Button Content="TV" Tag="TV" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,0" Width="70" Height="34" Background="#334155"/>
-                                <Button Content="Filmler" Tag="Movies" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,0" Width="82" Height="34" Background="#334155"/>
-                                <Button Content="Diziler" Tag="Series" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Margin="0,0,8,0" Width="82" Height="34" Background="#334155"/>
-                                <Button Content="Radyo" Tag="Radio" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Width="82" Height="34" Background="#334155"/>
-                            </StackPanel>
+                        <StackPanel Grid.Column="0" x:Name="CategoryPanel" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Content="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[Home_All]}" Tag="All" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Background="#2563EB" Margin="0,0,6,0" Padding="14,0" Height="32" FontSize="12"/>
+                            <Button Content="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[Home_Favorites]}" Tag="Favorites" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Background="#22293B" Margin="0,0,6,0" Padding="14,0" Height="32" FontSize="12"/>
+                            <Button Content="Devam Et" Tag="ContinueWatching" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Background="#22293B" Margin="0,0,6,0" Padding="14,0" Height="32" FontSize="12"/>
+                            <Button Content="Canlı TV" Tag="TV" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Background="#22293B" Margin="0,0,6,0" Padding="14,0" Height="32" FontSize="12"/>
+                            <Button Content="Filmler" Tag="Movies" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Background="#22293B" Margin="0,0,6,0" Padding="14,0" Height="32" FontSize="12"/>
+                            <Button Content="Diziler" Tag="Series" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Background="#22293B" Margin="0,0,6,0" Padding="14,0" Height="32" FontSize="12"/>
+                            <Button Content="Radyo" Tag="Radio" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Background="#22293B" Padding="14,0" Height="32" FontSize="12"/>
                         </StackPanel>
 
                         <StackPanel Grid.Column="1" HorizontalAlignment="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                            <Button Content="▦/▤" ToolTip="Görünümü Değiştir (Grid/List)" Style="{StaticResource PrimaryButtonStyle}" Background="#334155" Height="34" Width="40" Margin="0,0,10,0" Click="ToggleView_Click"/>
-                            <CheckBox Content="Tüm grubu kapsa" IsChecked="{Binding ValidateAllInGroup}" Foreground="#94a3b8" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="11" ToolTip="İşaretlenirse sadece ekrandaki sayfayı değil, mevcut arama/kategori/grubun tamamını doğrular"/>
-                            <Button Content="⚡ Doğrula" Style="{StaticResource PrimaryButtonStyle}" Background="#e11d48" Foreground="White" FontWeight="Bold" Height="34" Padding="14,0" Margin="0,0,10,0" Click="ValidateChannels_Click" ToolTip="Kanalları test eder ve yayını olmayan ölü kanalları kalıcı olarak siler" Cursor="Hand"/>
-                            <ComboBox Width="140" Height="34" MinHeight="34" x:Name="SortComboBox" SelectionChanged="Sort_SelectionChanged">
-                                <ComboBoxItem Content="Alfabetik (A-Z)" IsSelected="True"/>
-                                <ComboBoxItem Content="Alfabetik (Z-A)"/>
-                                <ComboBoxItem Content="Yeni Eklenenler"/>
-                                <ComboBoxItem Content="Favoriler Önce"/>
-                            </ComboBox>
+                            <CheckBox Content="Tüm grubu kapsa" IsChecked="{Binding ValidateAllInGroup}" Foreground="#94A3B8" VerticalAlignment="Center" Margin="0,0,10,0" FontSize="11.5" ToolTip="İşaretlenirse sadece ekrandaki sayfayı değil, mevcut arama/kategori/grubun tamamını doğrular"/>
+                            <Button Content="Kanalları Doğrula" Style="{StaticResource SecondaryButtonStyle}" BorderBrush="#991B1B" Foreground="#FCA5A5" Height="32" Padding="12,0" FontSize="12" Click="ValidateChannels_Click" ToolTip="Kanalları test eder ve yayını olmayan ölü kanalları kalıcı olarak siler"/>
                         </StackPanel>
                     </Grid>
                 </Grid>
             </Border>
 
-            <!-- Row 3: Two-Column Workspace (Left Group Sidebar + Right Hero & Grid) -->
+            <!-- Row 3: Two-Column Workspace (Optional Left Group Sidebar + Content) -->
             <Grid Grid.Row="3">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 
-                <!-- Left Vertical Group Sidebar (TiviMate Style) -->
-                <Border Grid.Column="0" Width="236" Margin="0,0,16,0" Background="#0f172a" CornerRadius="12"
-                        BorderBrush="#334155" BorderThickness="1" Padding="10"
+                <!-- Left Vertical Group Sidebar -->
+                <Border Grid.Column="0" Width="228" Margin="0,0,16,0" Background="#131823" CornerRadius="8"
+                        BorderBrush="#232B3B" BorderThickness="1" Padding="10"
                         Visibility="{Binding ShowGroupSidebar, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <Grid>
                         <Grid.RowDefinitions>
@@ -397,15 +404,15 @@
                         </Grid.RowDefinitions>
 
                         <DockPanel Grid.Row="0" Margin="4,2,4,8">
-                            <TextBlock Text="Gruplar / Kategoriler" FontSize="13" FontWeight="Bold" Foreground="#e2e8f0" VerticalAlignment="Center"/>
-                            <TextBlock Text="{Binding GroupCategories.Count, StringFormat='{}({0})'}" FontSize="11" Foreground="#64748b" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            <TextBlock Text="Kategoriler" FontSize="12.5" FontWeight="SemiBold" Foreground="#E2E8F0" VerticalAlignment="Center"/>
+                            <TextBlock Text="{Binding GroupCategories.Count, StringFormat='{}({0})'}" FontSize="11" Foreground="#64748B" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                         </DockPanel>
 
-                        <Grid Grid.Row="1" Margin="0,0,0,10">
-                            <TextBox x:Name="GroupSearchBox" Height="34" Padding="28,6,8,6" FontSize="12"
+                        <Grid Grid.Row="1" Margin="0,0,0,8">
+                            <TextBox x:Name="GroupSearchBox" Height="32" Padding="26,5,8,5" FontSize="12"
                                      Text="{Binding GroupSearchText, UpdateSourceTrigger=PropertyChanged}"/>
-                            <TextBlock Text="🔎" FontSize="11" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="9,0,0,0" Foreground="#64748b" IsHitTestVisible="False"/>
-                            <TextBlock Text="Grup ara..." FontSize="12" Foreground="#64748b" IsHitTestVisible="False" VerticalAlignment="Center" Margin="28,0,0,0">
+                            <Path Data="{StaticResource GeoSearch}" Fill="#64748B" Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="9,0,0,0" IsHitTestVisible="False"/>
+                            <TextBlock Text="Grup ara..." FontSize="11.5" Foreground="#64748B" IsHitTestVisible="False" VerticalAlignment="Center" Margin="26,0,0,0">
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock">
                                         <Setter Property="Visibility" Value="Collapsed"/>
@@ -419,59 +426,70 @@
                             </TextBlock>
                         </Grid>
 
-                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                            <ItemsControl ItemsSource="{Binding FilteredGroupCategories}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Button Margin="0,0,0,4" Padding="10,8" Click="GroupChip_Click" Tag="{Binding Name}" Cursor="Hand"
-                                                HorizontalContentAlignment="Stretch">
-                                            <Button.Style>
-                                                <Style TargetType="Button">
-                                                    <Setter Property="Background" Value="Transparent"/>
-                                                    <Setter Property="Foreground" Value="#cbd5e1"/>
-                                                    <Setter Property="BorderThickness" Value="3,0,0,0"/>
-                                                    <Setter Property="BorderBrush" Value="Transparent"/>
-                                                    <Setter Property="Template">
-                                                        <Setter.Value>
-                                                            <ControlTemplate TargetType="Button">
-                                                                <Border Background="{TemplateBinding Background}"
-                                                                        BorderBrush="{TemplateBinding BorderBrush}"
-                                                                        BorderThickness="{TemplateBinding BorderThickness}"
-                                                                        CornerRadius="8" Padding="{TemplateBinding Padding}">
-                                                                    <ContentPresenter/>
-                                                                </Border>
-                                                            </ControlTemplate>
-                                                        </Setter.Value>
-                                                    </Setter>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                                            <Setter Property="Background" Value="#1e3a5f"/>
-                                                            <Setter Property="Foreground" Value="White"/>
-                                                            <Setter Property="BorderBrush" Value="#38bdf8"/>
-                                                            <Setter Property="FontWeight" Value="Bold"/>
-                                                        </DataTrigger>
-                                                        <Trigger Property="IsMouseOver" Value="True">
-                                                            <Setter Property="Background" Value="#1e293b"/>
-                                                            <Setter Property="Foreground" Value="White"/>
-                                                        </Trigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Button.Style>
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                                <Border Grid.Column="1" Background="#1e293b" CornerRadius="10" Padding="7,2" Margin="8,0,0,0" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Count}" FontSize="10.5" Foreground="#94a3b8"/>
-                                                </Border>
-                                            </Grid>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
+                        <ListBox Grid.Row="2" Background="Transparent" BorderThickness="0"
+                                 ItemsSource="{Binding FilteredGroupCategories}"
+                                 VirtualizingPanel.IsVirtualizing="True"
+                                 VirtualizingPanel.VirtualizationMode="Recycling"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                    <Setter Property="Padding" Value="0"/>
+                                    <Setter Property="Margin" Value="0,0,0,3"/>
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <ContentPresenter/>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Padding="10,7" Click="GroupChip_Click" Tag="{Binding Name}" Cursor="Hand"
+                                            HorizontalContentAlignment="Stretch">
+                                        <Button.Style>
+                                            <Style TargetType="Button">
+                                                <Setter Property="Background" Value="Transparent"/>
+                                                <Setter Property="Foreground" Value="#CBD5E1"/>
+                                                <Setter Property="BorderThickness" Value="0"/>
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="Button">
+                                                            <Border Background="{TemplateBinding Background}"
+                                                                    CornerRadius="6" Padding="{TemplateBinding Padding}">
+                                                                <ContentPresenter/>
+                                                            </Border>
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                        <Setter Property="Background" Value="#2563EB"/>
+                                                        <Setter Property="Foreground" Value="White"/>
+                                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                                    </DataTrigger>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter Property="Background" Value="#1E2636"/>
+                                                        <Setter Property="Foreground" Value="White"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="1" Text="{Binding Count}" FontSize="11" Foreground="#94A3B8" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                        </Grid>
+                                    </Button>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
                     </Grid>
                 </Border>
 
@@ -482,116 +500,22 @@
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
-                    <!-- Row 0: TiviMate / Netflix-Style Hero Preview Banner (VOD Selected) -->
-                    <Border Grid.Row="0" Height="236" Margin="0,0,0,14" Background="#0b1120" CornerRadius="14"
-                            BorderBrush="#334155" BorderThickness="1" ClipToBounds="True"
-                            Visibility="{Binding ShowVodHero, Converter={StaticResource BooleanToVisibilityConverter}}">
-                        <Grid>
-                            <!-- Backdrop Image -->
-                            <Image Source="{Binding HeroBackdropUrl, Converter={StaticResource LogoCacheConverter}}" Stretch="UniformToFill" Opacity="0.45"/>
+                    <!-- Row 0: Favorites Section (Shown in Movies / Series mode when favorites exist) -->
+                    <StackPanel Grid.Row="0" Margin="0,0,0,14"
+                                Visibility="{Binding HasFavoriteVodItems, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <TextBlock Text="★ Favorilerim" FontSize="15" FontWeight="SemiBold" Foreground="#E2E8F0" Margin="8,0,0,6"/>
+                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                            <ItemsControl ItemsSource="{Binding FavoriteVodItems}" ItemTemplate="{StaticResource VodPosterCardTemplate}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal"/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </StackPanel>
 
-                            <!-- Dark Left-to-Right & Bottom Vignette -->
-                            <Rectangle>
-                                <Rectangle.Fill>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                        <GradientStop Color="#F20b1120" Offset="0"/>
-                                        <GradientStop Color="#CC0b1120" Offset="0.52"/>
-                                        <GradientStop Color="#550b1120" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Rectangle.Fill>
-                            </Rectangle>
-                            <Rectangle>
-                                <Rectangle.Fill>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="Transparent" Offset="0.35"/>
-                                        <GradientStop Color="#E60b1120" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Rectangle.Fill>
-                            </Rectangle>
-
-                            <!-- Hero Foreground Content -->
-                            <Grid Margin="18,16">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-
-                                <!-- 2:3 Poster Thumbnail -->
-                                <Border Grid.Column="0" Width="134" Height="200" CornerRadius="10" Background="#1e293b"
-                                        BorderBrush="#475569" BorderThickness="1" ClipToBounds="True">
-                                    <Image Source="{Binding HeroPosterUrl, Converter={StaticResource LogoCacheConverter}}" Stretch="UniformToFill"/>
-                                </Border>
-
-                                <!-- Details & Action Buttons -->
-                                <Grid Grid.Column="1" Margin="20,2,8,2">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="*"/>
-                                        <RowDefinition Height="Auto"/>
-                                    </Grid.RowDefinitions>
-
-                                    <!-- Title -->
-                                    <TextBlock Grid.Row="0" Text="{Binding SelectedHeroItem.PrimaryName}"
-                                               FontSize="23" FontWeight="Bold" Foreground="White"
-                                               TextTrimming="CharacterEllipsis" MaxHeight="34"/>
-
-                                    <!-- Badges Row -->
-                                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,6,0,8">
-                                        <Border Background="#0284c7" CornerRadius="5" Padding="8,3" Margin="0,0,8,0">
-                                            <TextBlock Text="{Binding SelectedHeroItem.Category}" Foreground="White" FontSize="11" FontWeight="Bold"/>
-                                        </Border>
-                                        <Border Background="#f59e0b" CornerRadius="5" Padding="8,3" Margin="0,0,8,0"
-                                                Visibility="{Binding SelectedHeroItem.HasImdb, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                            <TextBlock Text="{Binding SelectedHeroItem.ImdbId, StringFormat='IMDb: {0}'}" Foreground="#0f172a" FontSize="11" FontWeight="Bold"/>
-                                        </Border>
-                                        <TextBlock Text="{Binding SelectedHeroItem.HeroMetaSummary}" Foreground="#94a3b8" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                    </StackPanel>
-
-                                    <!-- Overview & Cast -->
-                                    <StackPanel Grid.Row="2" VerticalAlignment="Top">
-                                        <TextBlock Text="{Binding HeroOverviewText}" Foreground="#e2e8f0" FontSize="12.5"
-                                                   TextWrapping="Wrap" MaxHeight="56" TextTrimming="CharacterEllipsis" LineHeight="18"/>
-                                        <TextBlock Margin="0,6,0,0" Foreground="#94a3b8" FontSize="11.5" TextTrimming="CharacterEllipsis"
-                                                   Visibility="{Binding SelectedHeroItem.HasCast, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                            <Run Text="Oyuncular: " FontWeight="SemiBold" Foreground="#cbd5e1"/>
-                                            <Run Text="{Binding SelectedHeroItem.Cast}"/>
-                                        </TextBlock>
-                                    </StackPanel>
-
-                                    <!-- Actions -->
-                                    <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,8,0,0">
-                                        <Button Content="{Binding HeroPlayButtonText}" Click="HeroPlay_Click"
-                                                Style="{StaticResource PrimaryButtonStyle}" Height="36" Padding="18,0" FontSize="13"/>
-
-                                        <Button Content="{Binding HeroDetailsButtonText}" Click="HeroDetails_Click"
-                                                Style="{StaticResource PrimaryButtonStyle}" Background="#334155" Height="36" Padding="14,0" Margin="10,0,0,0" FontSize="12.5"/>
-
-                                        <Button Click="HeroFav_Click" Height="36" Padding="14,0" Margin="10,0,0,0" Cursor="Hand"
-                                                Style="{StaticResource PrimaryButtonStyle}" Background="#1e293b">
-                                            <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="★" FontSize="14" Margin="0,0,6,0" VerticalAlignment="Center">
-                                                    <TextBlock.Style>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Foreground" Value="#94a3b8"/>
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding SelectedHeroItem.IsFavorite}" Value="True">
-                                                                    <Setter Property="Foreground" Value="#f59e0b"/>
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </TextBlock.Style>
-                                                </TextBlock>
-                                                <TextBlock Text="Favori" VerticalAlignment="Center" FontSize="12.5"/>
-                                            </StackPanel>
-                                        </Button>
-                                    </StackPanel>
-                                </Grid>
-                            </Grid>
-                        </Grid>
-                    </Border>
-
-                    <!-- Row 1: Library Content -->
+                    <!-- Row 1: Main Library Grid / List -->
                     <Grid Grid.Row="1">
                         <ListView x:Name="ChannelGrid" Background="Transparent" BorderThickness="0" ItemsSource="{Binding DisplayedChannels}"
                                   ItemTemplateSelector="{StaticResource MediaCardTemplateSelector}"
@@ -619,16 +543,16 @@
                                   VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
                             <ListView.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Background="#1e293b" CornerRadius="8" Margin="4,4" Padding="12" BorderThickness="1" BorderBrush="#334155"
+                                    <Border Background="#1A202E" CornerRadius="6" Margin="4,3" Padding="12,10" BorderThickness="1" BorderBrush="#242C3D"
                                             MouseLeftButtonUp="Card_Click" PreviewMouseLeftButtonDown="Card_MouseLeftButtonDown" Cursor="Hand">
                                         <Border.ContextMenu>
                                             <ContextMenu>
-                                                <MenuItem Header="Oynat" Click="PlayContext_Click" CommandParameter="{Binding}"/>
                                                 <MenuItem Header="Detaylar" Click="DetailsContext_Click" CommandParameter="{Binding}"/>
+                                                <MenuItem Header="Oynat" Click="PlayContext_Click" CommandParameter="{Binding}"/>
                                                 <MenuItem Header="Düzenle" Click="EditContext_Click" CommandParameter="{Binding}"/>
                                                 <MenuItem Header="Favori Yap/Kaldır" Click="FavContext_Click" CommandParameter="{Binding}"/>
                                                 <Separator/>
-                                                <MenuItem Header="Sil" Foreground="#ef4444" Click="DeleteContext_Click" CommandParameter="{Binding}"/>
+                                                <MenuItem Header="Sil" Foreground="#EF4444" Click="DeleteContext_Click" CommandParameter="{Binding}"/>
                                             </ContextMenu>
                                         </Border.ContextMenu>
                                         <Grid>
@@ -637,12 +561,31 @@
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
-                                            <Image Grid.Column="0" Source="{Binding PrimaryLogoUrl, Converter={StaticResource LogoCacheConverter}}" Width="42" Height="42" Margin="0,0,14,0" Stretch="Uniform"/>
+                                            <Grid Grid.Column="0" Width="38" Height="38" Margin="0,0,14,0">
+                                                <Border Background="#1E2738" CornerRadius="6">
+                                                    <TextBlock Text="{Binding MonogramText}" FontSize="12" FontWeight="Bold" Foreground="#93C5FD" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Source, ElementName=ListLogoImg}" Value="{x:Null}">
+                                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                </Border>
+                                                <Image x:Name="ListLogoImg" utils:AsyncImageHelper.ImageUrl="{Binding PrimaryLogoUrl}" Stretch="Uniform"/>
+                                            </Grid>
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding PrimaryName}" FontWeight="Bold" Foreground="White" FontSize="14"/>
-                                                <TextBlock Text="{Binding CurrentEpgTitle}" Foreground="#94a3b8" FontSize="12"/>
+                                                <TextBlock Text="{Binding PrimaryName}" FontWeight="SemiBold" Foreground="#F1F5F9" FontSize="13.5"/>
+                                                <TextBlock Text="{Binding EpgDisplayText}" Foreground="#94A3B8" FontSize="11.5"/>
                                             </StackPanel>
-                                            <TextBlock Grid.Column="2" Text="{Binding GroupTitle}" Foreground="#64748b" FontSize="11" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                                <TextBlock Text="{Binding SourcesBadgeText}" Foreground="#93C5FD" FontSize="11" FontWeight="SemiBold" Margin="0,0,10,0" VerticalAlignment="Center"
+                                                           Visibility="{Binding HasMultipleSources, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                                <TextBlock Text="{Binding GroupTitle}" Foreground="#64748B" FontSize="11.5" VerticalAlignment="Center"/>
+                                            </StackPanel>
                                         </Grid>
                                     </Border>
                                 </DataTemplate>
@@ -653,10 +596,10 @@
             </Grid>
 
             <!-- Row 4: Pagination -->
-            <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
-                <Button x:Name="PrevBtn" Content="&lt; Önceki" Style="{StaticResource PrimaryButtonStyle}" Width="110" Height="38" Margin="0,0,20,0" Click="Prev_Click"/>
-                <TextBlock x:Name="PageText" Text="{Binding CurrentPageText}" VerticalAlignment="Center" Foreground="Gray" FontSize="15" FontWeight="SemiBold"/>
-                <Button x:Name="NextBtn" Content="Sonraki &gt;" Style="{StaticResource PrimaryButtonStyle}" Width="110" Height="38" Margin="20,0,0,0" Click="Next_Click"/>
+            <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,12,0,0">
+                <Button x:Name="PrevBtn" Content="← Önceki" Style="{StaticResource SecondaryButtonStyle}" Width="105" Height="34" Margin="0,0,16,0" Click="Prev_Click"/>
+                <TextBlock x:Name="PageText" Text="{Binding CurrentPageText}" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="13" FontWeight="SemiBold"/>
+                <Button x:Name="NextBtn" Content="Sonraki →" Style="{StaticResource SecondaryButtonStyle}" Width="105" Height="34" Margin="16,0,0,0" Click="Next_Click"/>
             </StackPanel>
         </Grid>
     </Grid>

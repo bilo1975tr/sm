@@ -139,7 +139,7 @@
                 <DataGridTemplateColumn Header="Hız / Durum" Width="120">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
-                            <TextBlock Text="{Binding Notes}" FontWeight="Bold" VerticalAlignment="Center" Foreground="#38bdf8"/>
+                            <TextBlock Text="{Binding ValidationStatusDisplay}" FontWeight="Bold" VerticalAlignment="Center" Foreground="#38bdf8"/>
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>

@@ -18,7 +18,7 @@ namespace StreamMesh.Core.Plugins
 
         public LocalNetworkServerPlugin()
         {
-            AddSetting("ServerPort", "Sunucu Dinleme Portu", "8080", PluginSettingType.Number, "Yerel ağdaki istemcilerin bağlanacağı TCP portu.");
+            AddSetting("ServerPort", "Sunucu Dinleme Portu", "8088", PluginSettingType.Number, "Yerel ağdaki istemcilerin bağlanacağı TCP portu.");
             AddSetting("EnableCors", "Evrensel CORS Başlıkları", "true", PluginSettingType.Boolean, "Web tarayıcılarının cross-origin yayın isteklerini engellemesini önler.");
             AddSetting("MaxConcurrentStreams", "Maksimum Eşzamanlı Cihaz / Yayın", "20", PluginSettingType.Number, "Ağ bant genişliğini korumak için eşzamanlı aktif istemci sınırı.");
             AddSetting("AutoStartOnLaunch", "Uygulama Açıldığında Otomatik Başlat", "true", PluginSettingType.Boolean, "StreamMesh açılır açılmaz medya sunucusunu devreye sokar.");
@@ -34,7 +34,7 @@ namespace StreamMesh.Core.Plugins
                 return Task.CompletedTask;
             }
 
-            int port = GetInt("ServerPort", 8080);
+            int port = GetInt("ServerPort", 8088);
             SetStatus("Aktif", $"Medya sunucusu port {port} üzerinde hazır.");
             return Task.CompletedTask;
         }
@@ -44,7 +44,7 @@ namespace StreamMesh.Core.Plugins
             RecordExecution();
             if (actionName == "TestPortAvailability" || actionName == "TestPort")
             {
-                int port = GetInt("ServerPort", 8080);
+                int port = GetInt("ServerPort", 8088);
                 try
                 {
                     using var testListener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Any, port);
@@ -66,7 +66,7 @@ namespace StreamMesh.Core.Plugins
         public override Dictionary<string, string> GetStatistics()
         {
             var stats = base.GetStatistics();
-            stats["Port"] = GetString("ServerPort", "8080");
+            stats["Port"] = GetString("ServerPort", "8088");
             stats["CORS Durumu"] = GetBool("EnableCors") ? "Etkin" : "Kapalı";
             stats["Maksimum İstemci"] = GetString("MaxConcurrentStreams", "20");
             stats["Otomatik Başlatma"] = GetBool("AutoStartOnLaunch") ? "Açık" : "Kapalı";

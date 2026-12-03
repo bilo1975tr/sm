@@ -157,17 +157,20 @@ export function playMedia(ch) {
     const candidates = [];
 
     // 1. AceStream handling
+    const isLoopbackClient = window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
     if (ch.sourceType === 'ACESTREAM' || (ch.url && ch.url.startsWith('acestream://'))) {
         let hash = (ch.url || '').replace('acestream://', '').trim();
         if (hash.includes('infohash=')) {
             hash = hash.split('infohash=')[1].split('&')[0];
         }
-        candidates.push(`http://127.0.0.1:6878/ace/getstream?infohash=${encodeURIComponent(hash)}`);
         if (ch.streamUrl) candidates.push(ch.streamUrl);
+        if (isLoopbackClient && hash) {
+            candidates.push(`http://127.0.0.1:6878/ace/getstream?infohash=${encodeURIComponent(hash)}`);
+        }
     } else {
         // 2. Regular TV / VOD
         if (ch.streamUrl) candidates.push(ch.streamUrl);
-        if (ch.url && ch.url !== ch.streamUrl) candidates.push(ch.url);
+        if (ch.url && ch.url !== ch.streamUrl && !ch.url.includes('127.0.0.1')) candidates.push(ch.url);
         if (ch.url) candidates.push(`/api/proxy?url=${encodeURIComponent(ch.url)}`);
     }
 
@@ -504,6 +507,7 @@ export function playManualStream() {
 
     if (aceInput) {
         let cleanHash = aceInput.replace('acestream://', '').trim();
+        const localAceUrl = `http://127.0.0.1:6878/ace/getstream?infohash=${encodeURIComponent(cleanHash)}`;
         const customCh = {
             id: 'manual_ace_' + Math.random().toString(36).substring(2, 6),
             name: 'AceStream: ' + cleanHash.substring(0, 10) + '...',
@@ -511,8 +515,8 @@ export function playManualStream() {
             group: 'AceStream Manuel',
             sourceType: 'ACESTREAM',
             quality: 'HD',
-            url: `http://127.0.0.1:6878/ace/getstream?infohash=${encodeURIComponent(cleanHash)}`,
-            streamUrl: `/stream/ace?infohash=${encodeURIComponent(cleanHash)}`,
+            url: `acestream://${cleanHash}`,
+            streamUrl: `/api/proxy?url=${encodeURIComponent(localAceUrl)}`,
             epg: 'Kullanıcı Tanımlı AceStream Akışı',
             isLive: true,
             logo: FALLBACK_B64

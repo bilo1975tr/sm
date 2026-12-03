@@ -94,12 +94,17 @@ namespace StreamMesh.UI.Views
         private string _lastCurrentEpgText = "";
         private string _lastNextEpgText = "";
 
-        // Audio & Video DSP States
+        // Audio, Subtitle & Video DSP States
         private bool _isAudioNormEnabled;
         private bool _isVideoEnhanceEnabled;
+        private bool _isUpdatingVolumeSlider;
+        private bool _isRecordingViaMpv;
         private readonly List<AudioTrackModel> _detectedAudioTracks = new();
+        private readonly List<AudioTrackModel> _detectedSubtitleTracks = new();
+        private readonly List<AudioTrackModel> _channelSources = new();
         private int _selectedAudioTrackId = -1;
         private string _lastLoadedChannelId = "";
+        private string _lastStatsText = "";
         private IptvAccountInfo? _currentDeadAccountDetected;
 
         // 4-Screen Multi-View State
@@ -124,6 +129,11 @@ namespace StreamMesh.UI.Views
                     ShowOsdTemporary();
             };
             VideoPlayer.VideoDoubleClick += (_, _) => Fullscreen_Click(this, new RoutedEventArgs());
+            VideoPlayer.VideoMouseWheel += (_, delta) =>
+            {
+                if (_isMultiViewActive || !IsVisible) return;
+                ChangeVolume(delta > 0 ? 5 : -5);
+            };
 
             Loaded += (_, _) => _ = EnsureMpvReadyAsync(null, 0, CancellationToken.None);
 
@@ -134,6 +144,8 @@ namespace StreamMesh.UI.Views
                 _isMouseOverOsd = false;
                 if (OsdPanel != null) OsdPanel.Visibility = Visibility.Collapsed;
                 if (AudioTracksFlyout != null) AudioTracksFlyout.Visibility = Visibility.Collapsed;
+                if (SubtitleTracksFlyout != null) SubtitleTracksFlyout.Visibility = Visibility.Collapsed;
+                if (SourcesFlyout != null) SourcesFlyout.Visibility = Visibility.Collapsed;
                 _osdTimer.Stop();
             };
 
@@ -245,6 +257,8 @@ namespace StreamMesh.UI.Views
         private void RefreshOsdPlaybackState()
         {
             if (_mpv == null || ViewModel.CurrentChannel == null || _isUserDraggingSlider) return;
+
+            UpdateStreamStatsBadge();
 
             long timeMs = _mpv.PositionMs;
             long lengthMs = _mpv.DurationMs;
@@ -461,9 +475,9 @@ namespace StreamMesh.UI.Views
 
         private (bool hwAccel, int cacheMs, string userAgent) ReadEngineSettings()
         {
-            bool hwAccel = _db.GetSetting("FlyleafHwAccel", "true") == "true";
-            int cacheMs = Math.Clamp(int.TryParse(_db.GetSetting("FlyleafCache", "3500"), out int parsed) ? parsed : 3500, 2500, 25000);
-            string defaultUa = _db.GetSetting("FlyleafUserAgent", "");
+            bool hwAccel = _db.GetSetting("MpvHwAccel", _db.GetSetting("FlyleafHwAccel", "true")) == "true";
+            int cacheMs = Math.Clamp(int.TryParse(_db.GetSetting("MpvCache", _db.GetSetting("FlyleafCache", "3500")), out int parsed) ? parsed : 3500, 2500, 25000);
+            string defaultUa = _db.GetSetting("MpvUserAgent", _db.GetSetting("FlyleafUserAgent", ""));
             if (string.IsNullOrWhiteSpace(defaultUa))
                 defaultUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 
@@ -605,6 +619,9 @@ namespace StreamMesh.UI.Views
                 engine.BufferingChanged += Mpv_BufferingChanged;
 
                 _mpv = engine;
+                int savedVol = Math.Clamp(int.TryParse(_db.GetSetting("MpvVolume", "100"), out int v) ? v : 100, 0, 100);
+                _mpv.SetVolume(savedVol);
+                SyncVolumeSlider(savedVol);
                 _lastMpvInitError = null;
                 _initTcs.TrySetResult(true);
 
@@ -721,6 +738,7 @@ namespace StreamMesh.UI.Views
                     else if (ViewModel.CurrentChannel != null)
                     {
                         OsdTitle.Text = $"{ViewModel.CurrentChannel.PrimaryName} (Sinyal Yok / Bağlantı Koptu)";
+                        ShowPlaybackErrorBanner(ViewModel.CurrentChannel, "Yayın bağlantısı koptu veya sunucu yanıt vermedi.");
                         ShowOsdTemporary();
                     }
                 }
@@ -866,6 +884,10 @@ namespace StreamMesh.UI.Views
                 OsdCurrentEpg.Text = "Yayın akışı bilgisi yükleniyor...";
                 OsdNextEpg.Text = "Sıradaki: --:--";
                 DeadAccountAlertCard.Visibility = Visibility.Collapsed;
+                if (PlaybackErrorBanner != null) PlaybackErrorBanner.Visibility = Visibility.Collapsed;
+                if (OsdStatsBadge != null) OsdStatsBadge.Visibility = Visibility.Collapsed;
+                _lastStatsText = "";
+                RefreshChannelSources(channel);
                 ShowOsdTemporary();
                 UpdatePlayPauseIcon(true);
                 UpdateChannelLogo(channel);
@@ -1008,6 +1030,7 @@ namespace StreamMesh.UI.Views
                         _ = Dispatcher.InvokeAsync(() =>
                         {
                             if (ViewModel.CurrentChannel != null) OsdTitle.Text = ViewModel.CurrentChannel.PrimaryName;
+                            if (PlaybackErrorBanner != null) PlaybackErrorBanner.Visibility = Visibility.Collapsed;
                             UpdatePlayPauseIcon(true);
                             _positionTimer?.Start();
                             RefreshAudioTracks();
@@ -1022,6 +1045,7 @@ namespace StreamMesh.UI.Views
                         {
                             OsdTitle.Text = $"{channel.PrimaryName} (Sinyal Yok / Tüm Kaynaklar Başarısız)";
                             UpdatePlayPauseIcon(false);
+                            ShowPlaybackErrorBanner(channel, "Tüm yayın kaynakları denendi ancak bağlantı kurulamadı.");
                             ShowOsdTemporary();
                             CheckAndShowDeadAccountAlert(candidateUrls);
                         });
@@ -1166,7 +1190,7 @@ namespace StreamMesh.UI.Views
             string? streamUrl = _currentPlayingUrl ?? ViewModel.CurrentChannel?.PrimaryUrl;
             if (string.IsNullOrWhiteSpace(streamUrl) || !streamUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
             {
-                ShowOsdToast("Kayıt başlatılamadı: Aktif HTTP yayını yok", "GeoRecord");
+                ShowOsdToast("Kayıt başlatılamadı: Aktif yayın yok", "GeoRecord");
                 return;
             }
 
@@ -1184,30 +1208,51 @@ namespace StreamMesh.UI.Views
                 _recordCts = new CancellationTokenSource();
                 _isRecording = true;
 
+                // Prefer libmpv native stream-record (muxes decrypted HLS / AceStream / custom headers cleanly)
+                _isRecordingViaMpv = _mpv != null && _mpv.Status == MpvPlaybackStatus.Playing && _mpv.SetStreamRecord(_recordFilePath);
+
                 if (RecordBtn != null) RecordBtn.Background = LiveRedBrush;
                 if (RecordBtnIcon != null) RecordBtnIcon.Fill = System.Windows.Media.Brushes.White;
                 ShowOsdToast($"● Kayıt Başladı: {fileName}", "GeoRecord");
 
-                _ = Task.Run(() => RecordStreamLoopAsync(streamUrl, _recordFilePath, _recordCts.Token), _recordCts.Token);
+                if (!_isRecordingViaMpv)
+                {
+                    var activeCh = ViewModel.CurrentChannel;
+                    _ = Task.Run(() => RecordStreamLoopAsync(streamUrl, activeCh, _recordFilePath, _recordCts.Token), _recordCts.Token);
+                }
             }
             catch (Exception ex)
             {
                 _isRecording = false;
+                _isRecordingViaMpv = false;
                 ShowOsdToast($"Kayıt hatası: {ex.Message}", "GeoRecord");
             }
         }
 
-        private async Task RecordStreamLoopAsync(string url, string outputPath, CancellationToken ct)
+        private async Task RecordStreamLoopAsync(string url, Channel? channel, string outputPath, CancellationToken ct)
         {
             try
             {
                 using var req = new HttpRequestMessage(HttpMethod.Get, url);
-                req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0");
+                ApplyChannelHeaders(req, channel);
+
                 using var resp = await MediaHttpClient.Client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
                 resp.EnsureSuccessStatusCode();
 
-                await using var netStream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                string contentType = resp.Content.Headers.ContentType?.MediaType ?? "";
+                bool looksLikeHls = url.Contains(".m3u8", StringComparison.OrdinalIgnoreCase) ||
+                                    contentType.Contains("mpegurl", StringComparison.OrdinalIgnoreCase);
+
                 await using var fileStream = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.Read, 65536, useAsync: true);
+
+                if (looksLikeHls)
+                {
+                    string initialPlaylist = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                    await RecordHlsPlaylistLoopAsync(url, initialPlaylist, channel, fileStream, ct).ConfigureAwait(false);
+                    return;
+                }
+
+                await using var netStream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
                 byte[] buffer = new byte[65536];
                 while (!ct.IsCancellationRequested)
                 {
@@ -1216,13 +1261,163 @@ namespace StreamMesh.UI.Views
                     await fileStream.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
                 }
             }
-            catch { }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                LogService.LogWarning($"[DVR] Kayıt akışı kesildi: {ex.Message}");
+            }
+        }
+
+        private static async Task RecordHlsPlaylistLoopAsync(string playlistUrl, string initialContent, Channel? channel, FileStream output, CancellationToken ct)
+        {
+            string activeMediaPlaylistUrl = playlistUrl;
+            string playlistText = initialContent;
+
+            // If master playlist, pick the highest-bandwidth variant stream
+            if (playlistText.Contains("#EXT-X-STREAM-INF", StringComparison.OrdinalIgnoreCase))
+            {
+                string? variant = PickHighestBandwidthVariant(playlistUrl, playlistText);
+                if (!string.IsNullOrEmpty(variant))
+                {
+                    activeMediaPlaylistUrl = variant;
+                    playlistText = await FetchStringWithHeadersAsync(activeMediaPlaylistUrl, channel, ct).ConfigureAwait(false);
+                }
+            }
+
+            var downloadedSegments = new Queue<string>();
+            var downloadedSet = new HashSet<string>(StringComparer.Ordinal);
+            bool firstPass = true;
+
+            while (!ct.IsCancellationRequested)
+            {
+                if (!firstPass)
+                {
+                    playlistText = await FetchStringWithHeadersAsync(activeMediaPlaylistUrl, channel, ct).ConfigureAwait(false);
+                }
+                firstPass = false;
+
+                var (segments, targetDurationSec, isEnded) = ParseHlsSegments(activeMediaPlaylistUrl, playlistText);
+                foreach (var segUrl in segments)
+                {
+                    if (ct.IsCancellationRequested) break;
+                    if (!downloadedSet.Add(segUrl)) continue;
+
+                    downloadedSegments.Enqueue(segUrl);
+                    while (downloadedSegments.Count > 200)
+                        downloadedSet.Remove(downloadedSegments.Dequeue());
+
+                    try
+                    {
+                        using var segReq = new HttpRequestMessage(HttpMethod.Get, segUrl);
+                        ApplyChannelHeaders(segReq, channel);
+                        using var segResp = await MediaHttpClient.Client.SendAsync(segReq, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                        if (segResp.IsSuccessStatusCode)
+                        {
+                            await using var segStream = await segResp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+                            await segStream.CopyToAsync(output, 65536, ct).ConfigureAwait(false);
+                        }
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch { }
+                }
+
+                if (isEnded) break;
+                await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(targetDurationSec / 2.0, 1.5, 6.0)), ct).ConfigureAwait(false);
+            }
+        }
+
+        private static void ApplyChannelHeaders(HttpRequestMessage req, Channel? channel)
+        {
+            string ua = !string.IsNullOrWhiteSpace(channel?.HttpUserAgent) ? channel.HttpUserAgent : "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
+            req.Headers.TryAddWithoutValidation("User-Agent", ua);
+            if (!string.IsNullOrWhiteSpace(channel?.HttpReferer)) req.Headers.TryAddWithoutValidation("Referer", channel.HttpReferer);
+            if (!string.IsNullOrWhiteSpace(channel?.HttpCookie)) req.Headers.TryAddWithoutValidation("Cookie", channel.HttpCookie);
+            if (!string.IsNullOrWhiteSpace(channel?.HttpOrigin)) req.Headers.TryAddWithoutValidation("Origin", channel.HttpOrigin);
+            if (channel?.CustomHeaders != null)
+            {
+                foreach (var kv in channel.CustomHeaders)
+                {
+                    if (!string.IsNullOrWhiteSpace(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value))
+                        req.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+                }
+            }
+        }
+
+        private static async Task<string> FetchStringWithHeadersAsync(string url, Channel? channel, CancellationToken ct)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            ApplyChannelHeaders(req, channel);
+            using var resp = await MediaHttpClient.Client.SendAsync(req, ct).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+            return await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        }
+
+        private static string? PickHighestBandwidthVariant(string baseUrl, string masterContent)
+        {
+            if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri)) return null;
+            string[] lines = masterContent.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+            long bestBw = -1;
+            string? bestUrl = null;
+            long pendingBw = 0;
+
+            foreach (var raw in lines)
+            {
+                string line = raw.Trim();
+                if (line.StartsWith("#EXT-X-STREAM-INF", StringComparison.OrdinalIgnoreCase))
+                {
+                    pendingBw = 0;
+                    var m = System.Text.RegularExpressions.Regex.Match(line, @"BANDWIDTH=(\d+)");
+                    if (m.Success) long.TryParse(m.Groups[1].Value, out pendingBw);
+                }
+                else if (!line.StartsWith("#", StringComparison.Ordinal))
+                {
+                    if (Uri.TryCreate(baseUri, line, out var absUri) && pendingBw >= bestBw)
+                    {
+                        bestBw = pendingBw;
+                        bestUrl = absUri.ToString();
+                    }
+                }
+            }
+            return bestUrl;
+        }
+
+        private static (List<string> segments, int targetDurationSec, bool isEnded) ParseHlsSegments(string baseUrl, string content)
+        {
+            var segs = new List<string>();
+            int targetSec = 4;
+            bool ended = false;
+            if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri))
+                return (segs, targetSec, true);
+
+            foreach (var raw in content.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string line = raw.Trim();
+                if (line.StartsWith("#EXT-X-TARGETDURATION:", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (int.TryParse(line.Substring(22).Trim(), out int td)) targetSec = Math.Max(1, td);
+                }
+                else if (line.StartsWith("#EXT-X-ENDLIST", StringComparison.OrdinalIgnoreCase))
+                {
+                    ended = true;
+                }
+                else if (!line.StartsWith("#", StringComparison.Ordinal))
+                {
+                    if (Uri.TryCreate(baseUri, line, out var absSeg))
+                        segs.Add(absSeg.ToString());
+                }
+            }
+            return (segs, targetSec, ended);
         }
 
         private void StopRecording()
         {
             if (!_isRecording) return;
             _isRecording = false;
+            if (_isRecordingViaMpv)
+            {
+                _isRecordingViaMpv = false;
+                try { _mpv?.SetStreamRecord(""); } catch { }
+            }
             try { _recordCts?.Cancel(); } catch { }
             _ = Dispatcher.InvokeAsync(() =>
             {
@@ -1500,7 +1695,43 @@ namespace StreamMesh.UI.Views
 
         public void Rewind(int ms) => SeekRelative(-ms);
         public void Forward(int ms) => SeekRelative(ms);
-        public void ChangeVolume(int delta) { if (_mpv != null) _mpv.SetVolume(_mpv.Volume + delta); ShowOsdTemporary(); }
+        public void ChangeVolume(int delta)
+        {
+            if (_mpv == null) return;
+            int nextVol = Math.Clamp(_mpv.Volume + delta, 0, 100);
+            _mpv.SetVolume(nextVol);
+            if (_mpv.IsMuted && nextVol > 0)
+            {
+                _mpv.SetMute(false);
+                UpdateMuteIcon(false);
+            }
+            SyncVolumeSlider(nextVol);
+            _db.SetSetting("MpvVolume", nextVol.ToString());
+            ShowOsdToast($"🔊 Ses: %{nextVol}", _mpv.IsMuted || nextVol == 0 ? "GeoVolumeMute" : "GeoVolume");
+            ShowOsdTemporary();
+        }
+
+        private void SyncVolumeSlider(int volume)
+        {
+            if (VolumeSlider == null) return;
+            _isUpdatingVolumeSlider = true;
+            try { VolumeSlider.Value = Math.Clamp(volume, 0, 100); }
+            finally { _isUpdatingVolumeSlider = false; }
+        }
+
+        private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (_isUpdatingVolumeSlider || _mpv == null) return;
+            int vol = Math.Clamp((int)Math.Round(e.NewValue), 0, 100);
+            _mpv.SetVolume(vol);
+            if (_mpv.IsMuted && vol > 0)
+            {
+                _mpv.SetMute(false);
+                UpdateMuteIcon(false);
+            }
+            _db.SetSetting("MpvVolume", vol.ToString());
+            ShowOsdTemporary();
+        }
 
         public void ToggleMute()
         {
@@ -1710,7 +1941,237 @@ namespace StreamMesh.UI.Views
                     if (AudioTracksInfoFooter != null)
                         AudioTracksInfoFooter.Text = multi ? $"🎉 Çoklu Dil: {_detectedAudioTracks.Count} ses izi mevcut" : "Tek ses izi algılandı";
                 }
+
+                RefreshSubtitleTracksCore();
             });
+        }
+
+        private void RefreshSubtitleTracksCore()
+        {
+            _detectedSubtitleTracks.Clear();
+            var subs = _mpv?.GetSubtitleTracks();
+            if (subs != null && subs.Count > 0)
+            {
+                bool anySelected = subs.Any(s => s.Selected);
+                _detectedSubtitleTracks.Add(new AudioTrackModel
+                {
+                    Index = -1,
+                    TrackId = 0,
+                    DisplayName = "Altyazı Kapalı",
+                    Details = "Altyazıyı gizle",
+                    LangCode = "KAPALI",
+                    IsSelected = !anySelected
+                });
+
+                for (int i = 0; i < subs.Count; i++)
+                {
+                    var s = subs[i];
+                    var (langName, langCode) = ParseLanguageInfo(s.Lang, s.Title, i);
+                    string codecStr = string.IsNullOrWhiteSpace(s.Codec) ? "SUB" : s.Codec.ToUpperInvariant();
+                    _detectedSubtitleTracks.Add(new AudioTrackModel
+                    {
+                        Index = i,
+                        TrackId = s.Id,
+                        DisplayName = $"{i + 1}. {langName}",
+                        Details = codecStr,
+                        LangCode = langCode,
+                        IsSelected = s.Selected
+                    });
+                }
+
+                if (SubtitleTracksItemsList != null)
+                {
+                    SubtitleTracksItemsList.ItemsSource = null;
+                    SubtitleTracksItemsList.ItemsSource = _detectedSubtitleTracks;
+                }
+
+                var activeSub = _detectedSubtitleTracks.FirstOrDefault(t => t.IsSelected);
+                if (SubtitleTrackBtnText != null)
+                    SubtitleTrackBtnText.Text = (activeSub != null && activeSub.TrackId > 0) ? activeSub.LangCode : "CC";
+                if (SubtitleTrackBtn != null)
+                    SubtitleTrackBtn.Visibility = Visibility.Visible;
+            }
+            else if (SubtitleTrackBtn != null)
+            {
+                SubtitleTrackBtn.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private void SubtitleTrackBtn_Click(object sender, RoutedEventArgs e)
+        {
+            ShowOsdTemporary();
+            if (AudioTracksFlyout != null) AudioTracksFlyout.Visibility = Visibility.Collapsed;
+            if (SourcesFlyout != null) SourcesFlyout.Visibility = Visibility.Collapsed;
+            if (SubtitleTracksFlyout == null) return;
+            SubtitleTracksFlyout.Visibility = SubtitleTracksFlyout.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            if (SubtitleTracksFlyout.Visibility == Visibility.Visible) RefreshSubtitleTracksCore();
+        }
+
+        private void CloseSubtitleTracksFlyout_Click(object sender, RoutedEventArgs e)
+        {
+            if (SubtitleTracksFlyout != null) SubtitleTracksFlyout.Visibility = Visibility.Collapsed;
+        }
+
+        private void SubtitleTrackItem_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not System.Windows.Controls.Button btn || btn.Tag is not AudioTrackModel item) return;
+            bool ok = _mpv?.SwitchSubtitleTrack(item.TrackId) == true;
+            foreach (var t in _detectedSubtitleTracks) t.IsSelected = (t.TrackId == item.TrackId);
+            if (SubtitleTracksItemsList != null)
+            {
+                SubtitleTracksItemsList.ItemsSource = null;
+                SubtitleTracksItemsList.ItemsSource = _detectedSubtitleTracks;
+            }
+            if (SubtitleTrackBtnText != null) SubtitleTrackBtnText.Text = item.TrackId > 0 ? item.LangCode : "CC";
+            ShowOsdToast(item.TrackId <= 0 ? "Altyazı kapatıldı" : (ok ? $"Altyazı: {item.DisplayName}" : "Altyazı seçilemedi"), "GeoSubtitle");
+            if (SubtitleTracksFlyout != null) SubtitleTracksFlyout.Visibility = Visibility.Collapsed;
+        }
+
+        private void RefreshChannelSources(Channel channel)
+        {
+            _channelSources.Clear();
+            var urls = channel.GetUrlList();
+            int prefIdx = Math.Clamp(channel.PreferredUrlIndex, 0, Math.Max(0, urls.Count - 1));
+            for (int i = 0; i < urls.Count; i++)
+            {
+                string u = urls[i];
+                string host = u;
+                if (Uri.TryCreate(u, UriKind.Absolute, out var uri)) host = $"{uri.Host}{(uri.IsDefaultPort ? "" : $":{uri.Port}")}";
+                string tag = u.Contains("acestream", StringComparison.OrdinalIgnoreCase) ? "P2P"
+                    : (u.Contains(".m3u8", StringComparison.OrdinalIgnoreCase) ? "HLS" : "HTTP");
+                _channelSources.Add(new AudioTrackModel
+                {
+                    Index = i,
+                    TrackId = i,
+                    DisplayName = $"Kaynak {i + 1}{(i == prefIdx ? " (Aktif)" : "")}",
+                    Details = host,
+                    LangCode = tag,
+                    IsSelected = i == prefIdx
+                });
+            }
+
+            if (SourceBtn != null && SourceBtnText != null)
+            {
+                SourceBtn.Visibility = urls.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+                SourceBtnText.Text = $"{prefIdx + 1}/{Math.Max(1, urls.Count)}";
+            }
+
+            if (SourcesItemsList != null)
+            {
+                SourcesItemsList.ItemsSource = null;
+                SourcesItemsList.ItemsSource = _channelSources;
+            }
+        }
+
+        private void SourceBtn_Click(object sender, RoutedEventArgs e)
+        {
+            ShowOsdTemporary();
+            if (AudioTracksFlyout != null) AudioTracksFlyout.Visibility = Visibility.Collapsed;
+            if (SubtitleTracksFlyout != null) SubtitleTracksFlyout.Visibility = Visibility.Collapsed;
+            if (SourcesFlyout == null) return;
+            SourcesFlyout.Visibility = SourcesFlyout.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        private void CloseSourcesFlyout_Click(object sender, RoutedEventArgs e)
+        {
+            if (SourcesFlyout != null) SourcesFlyout.Visibility = Visibility.Collapsed;
+        }
+
+        private void SourceItem_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not System.Windows.Controls.Button btn || btn.Tag is not AudioTrackModel item) return;
+            var ch = ViewModel.CurrentChannel;
+            if (ch == null) return;
+            ch.PreferredUrlIndex = item.Index;
+            _ = _db.SaveChannelAsync(ch, notifyUpdated: false);
+            if (SourcesFlyout != null) SourcesFlyout.Visibility = Visibility.Collapsed;
+            ShowOsdToast($"Kaynak {item.Index + 1} yükleniyor...", "GeoSources");
+            LoadChannel(ch);
+        }
+
+        private void UpdateStreamStatsBadge()
+        {
+            if (_mpv == null || OsdStatsBadge == null || OsdStatsText == null) return;
+            int h = _mpv.VideoHeight;
+            int w = _mpv.VideoWidth;
+            string res = h >= 2160 ? "4K UHD" : h >= 1080 ? "1080p" : h >= 720 ? "720p" : (h > 0 ? $"{w}x{h}" : "");
+            string vc = string.IsNullOrWhiteSpace(_mpv.VideoCodec) ? "" : _mpv.VideoCodec.ToUpperInvariant();
+            string ac = string.IsNullOrWhiteSpace(_mpv.AudioCodec) ? "" : _mpv.AudioCodec.ToUpperInvariant();
+            string codecs = (!string.IsNullOrEmpty(vc) && !string.IsNullOrEmpty(ac)) ? $"{vc}/{ac}" : (vc + ac);
+
+            string stats = !string.IsNullOrEmpty(res) && !string.IsNullOrEmpty(codecs)
+                ? $"{res} • {codecs}"
+                : (!string.IsNullOrEmpty(res) ? res : codecs);
+
+            if (string.IsNullOrEmpty(stats))
+            {
+                if (OsdStatsBadge.Visibility != Visibility.Collapsed) OsdStatsBadge.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            if (_lastStatsText != stats)
+            {
+                _lastStatsText = stats;
+                OsdStatsText.Text = stats;
+            }
+            if (OsdStatsBadge.Visibility != Visibility.Visible) OsdStatsBadge.Visibility = Visibility.Visible;
+        }
+
+        private void ShowPlaybackErrorBanner(Channel channel, string detail)
+        {
+            if (PlaybackErrorBanner == null) return;
+            if (PlaybackErrorTitle != null) PlaybackErrorTitle.Text = $"{channel.PrimaryName} Açılmadı";
+            if (PlaybackErrorDetail != null) PlaybackErrorDetail.Text = detail;
+            if (NextSourceRetryBtn != null)
+                NextSourceRetryBtn.Visibility = channel.SourcesCount > 1 ? Visibility.Visible : Visibility.Collapsed;
+            PlaybackErrorBanner.Visibility = Visibility.Visible;
+        }
+
+        private void RetryStream_Click(object sender, RoutedEventArgs e)
+        {
+            var ch = ViewModel.CurrentChannel;
+            if (ch != null) LoadChannel(ch);
+        }
+
+        private void NextSourceRetry_Click(object sender, RoutedEventArgs e)
+        {
+            var ch = ViewModel.CurrentChannel;
+            if (ch == null || ch.SourcesCount <= 1) return;
+            ch.PreferredUrlIndex = (ch.PreferredUrlIndex + 1) % ch.SourcesCount;
+            _ = _db.SaveChannelAsync(ch, notifyUpdated: false);
+            LoadChannel(ch);
+        }
+
+        private void PrevChannel_Click(object sender, RoutedEventArgs e) => UI.Windows.MainWindow.Instance?.ZapChannel(-1);
+        private void NextChannel_Click(object sender, RoutedEventArgs e) => UI.Windows.MainWindow.Instance?.ZapChannel(1);
+        private void PipBtn_Click(object sender, RoutedEventArgs e) => UI.Windows.MainWindow.Instance?.ToggleMiniPlayer();
+
+        private void SnapshotBtn_Click(object sender, RoutedEventArgs e)
+        {
+            if (_mpv == null || ViewModel.CurrentChannel == null)
+            {
+                ShowOsdToast("Ekran görüntüsü alınamadı: Aktif video yok", "GeoCamera");
+                return;
+            }
+
+            try
+            {
+                string snapDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "StreamMesh Snapshots");
+                Directory.CreateDirectory(snapDir);
+
+                string chName = ViewModel.CurrentChannel.PrimaryName;
+                foreach (var c in Path.GetInvalidFileNameChars()) chName = chName.Replace(c, '_');
+                string fileName = $"{chName}_{DateTime.Now:yyyyMMdd_HHmmss}.png";
+                string fullPath = Path.Combine(snapDir, fileName);
+
+                bool ok = _mpv.TakeSnapshot(fullPath);
+                ShowOsdToast(ok ? $"📸 Kaydedildi: Resimler\\StreamMesh Snapshots\\{fileName}" : "Ekran görüntüsü alınamadı", "GeoCamera");
+                ShowOsdTemporary();
+            }
+            catch (Exception ex)
+            {
+                ShowOsdToast($"Ekran görüntüsü hatası: {ex.Message}", "GeoCamera");
+            }
         }
 
         private static (string name, string code) ParseLanguageInfo(string? lang, string? title, int index)
@@ -1785,7 +2246,6 @@ namespace StreamMesh.UI.Views
             _isAudioNormEnabled = !_isAudioNormEnabled;
             string val = _isAudioNormEnabled ? "true" : "false";
             _db.SetSetting("AudioNormEnabled", val);
-            _db.SetSetting("FlyleafAudioNorm", val);
             UpdateAudioNormButtonUI();
             _mpv?.SetAudioNormalization(_isAudioNormEnabled);
             ShowOsdToast(_isAudioNormEnabled ? "🔊 Ses Normalizasyonu: AÇIK (Kesintisiz)" : "🔇 Ses Normalizasyonu: KAPALI", "GeoSoundWave");
@@ -1797,7 +2257,6 @@ namespace StreamMesh.UI.Views
             _isVideoEnhanceEnabled = !_isVideoEnhanceEnabled;
             string val = _isVideoEnhanceEnabled ? "true" : "false";
             _db.SetSetting("VideoEnhanceEnabled", val);
-            _db.SetSetting("FlyleafSharpen", val);
             UpdateVideoEnhanceButtonUI();
             _mpv?.SetVideoEnhancement(_isVideoEnhanceEnabled);
             ShowOsdToast(_isVideoEnhanceEnabled ? "✨ Görüntü Netleştirici: AÇIK (Kesintisiz)" : "📺 Görüntü Netleştirici: KAPALI", "GeoSparkle");

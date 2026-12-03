@@ -35,10 +35,10 @@
         </nav>
 
         <div class="header-actions">
-            <button class="action-link" onclick="openEpgGuideModal()">📅 TV Rehberi</button>
-            <button class="action-link" style="background:rgba(2, 132, 199, 0.25); border-color:var(--primary-glow); color:#fff;" onclick="openPluginsModal()">🧩 Eklentiler &amp; Ayarlar</button>
-            <a class="action-link" href="/playlist.m3u" download="StreamMesh.m3u">📥 M3U İndir</a>
-            <button class="action-link" onclick="toggleFullscreen()">⛶ Tam Ekran</button>
+            <button class="action-link" onclick="openEpgGuideModal()">TV Rehberi</button>
+            <button class="action-link" style="background:rgba(37, 99, 235, 0.25); border-color:var(--primary-glow); color:#fff;" onclick="openPluginsModal()">Eklentiler &amp; Ayarlar</button>
+            <a class="action-link" href="/playlist.m3u" download="StreamMesh.m3u">M3U İndir</a>
+            <button class="action-link" onclick="toggleFullscreen()">Tam Ekran</button>
         </div>
     </header>
 
@@ -149,7 +149,7 @@
             <div class="player-osd-card">
                 <div class="osd-media-row">
                     <div class="osd-meta-left">
-                        <img id="activeLogo" class="osd-logo" referrerpolicy="no-referrer" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0NCIgaGVpZ2h0PSI0NCIgdmlld0JveD0iMCAwIDQ0IDQ0Ij48cmVjdCB3aWR0aD0iNDQiIGhlaWdodD0iNDQiIGZpbGw9IiMxNTFhMjQiIHJ4PSI4Ii8+PHRleHQgeD0iMjIiIHk9IjI3IiBmb250LXNpemU9IjE0IiBmb250LXdlaWdodD0iODAwIiBmaWxsPSIjMzhiZGY4IiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5TTTwvdGV4dD48L3N2Zz4=" alt="Logo">
+                        <img id="activeLogo" class="osd-logo" referrerpolicy="no-referrer" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0NCIgaGVpZ2h0PSI0NCIgdmlld0JveD0iMCAwIDQ0IDQ0Ij48cmVjdCB3aWR0aD0iNDQiIGhlaWdodD0iNDQiIGZpbGw9IiMxQTIwMkUiIHJ4PSI4Ii8+PHRleHQgeD0iMjIiIHk9IjI3IiBmb250LXNpemU9IjE0IiBmb250LXdlaWdodD0iODAwIiBmaWxsPSIjM0I4MkY2IiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5TTTwvdGV4dD48L3N2Zz4=" alt="Logo">
                         <div class="osd-titles">
                             <h2 id="activeTitle">Kanal Seçimi Bekleniyor</h2>
                             <p id="activeSub">Kategori: <strong>Genel</strong> • Akıllı StreamMesh Yönlendirici Hazır</p>
@@ -222,7 +222,6 @@
                 <button class="btn-launch" onclick="playManualStream()">Hemen Oynat &amp; Proxy Başlat</button>
                 <div class="sample-chips">
                     <span style="font-size:11px; color:var(--text-muted); align-self:center;">Hızlı Örnekler:</span>
-                    <button class="sample-btn" onclick="loadSampleAce('d80e1a3f6b9c5d2e1a3f6b9c5d2e1a3f6b9c5d2e')">⚡ Ace Canlı Maç</button>
                     <button class="sample-btn" onclick="loadSampleUrl('https://tv-trt1.medya.trt.com.tr/master.m3u8')">📡 TRT 1 HLS</button>
                     <button class="sample-btn" onclick="loadSampleUrl('https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4')">🎬 Big Buck Bunny MP4</button>
                 </div>
@@ -250,7 +249,7 @@
             <span style="margin-left:8px;"><kbd>M</kbd> Sessiz</span>
             <span style="margin-left:8px;"><kbd>Esc</kbd> Kapat / Geri</span>
         </div>
-        <div>StreamMesh Yerel Ağ Medya Merkezi <span id="appVersionLabel">v0.1.20</span> • Açık Yayın</div>
+        <div>StreamMesh Yerel Ağ Medya Merkezi <span id="appVersionLabel">v0.1.25</span> • Açık Yayın</div>
     </footer>
 
     <script type="module" src="/Web/js/app.js"></script>

@@ -21,6 +21,7 @@ namespace StreamMesh.UI.Controls
         private bool _disposed;
         private System.Drawing.Point _lastCursorScreenPos;
         private bool _hasLastCursorScreenPos;
+        private long _lastLayoutSyncTickMs;
         private const int MouseMovementThresholdPx = 6;
 
         public static readonly DependencyProperty OverlayContentProperty =
@@ -48,6 +49,7 @@ namespace StreamMesh.UI.Controls
 
         public event EventHandler? VideoMouseActivity;
         public event EventHandler? VideoDoubleClick;
+        public event EventHandler<int>? VideoMouseWheel;
 
         public MpvVideoHost()
         {
@@ -62,6 +64,7 @@ namespace StreamMesh.UI.Controls
             _videoPanel.MouseMove += (_, _) => HandleMouseMoveActivity();
             _videoPanel.MouseDown += (_, _) => HandleMouseClickActivity();
             _videoPanel.DoubleClick += (_, _) => VideoDoubleClick?.Invoke(this, EventArgs.Empty);
+            _videoPanel.MouseWheel += (_, e) => VideoMouseWheel?.Invoke(this, e.Delta);
 
             _wfHost = new WindowsFormsHost
             {
@@ -76,7 +79,16 @@ namespace StreamMesh.UI.Controls
             Unloaded += OnUnloaded;
             SizeChanged += (_, _) => SyncOverlayBounds();
             IsVisibleChanged += (_, _) => SyncOverlayBounds();
-            LayoutUpdated += (_, _) => SyncOverlayBounds();
+            LayoutUpdated += (_, _) => OnLayoutUpdatedThrottled();
+        }
+
+        private void OnLayoutUpdatedThrottled()
+        {
+            if (_disposed || !IsVisible || _overlayWindow == null) return;
+            long now = Environment.TickCount64;
+            if (now - _lastLayoutSyncTickMs < 80) return;
+            _lastLayoutSyncTickMs = now;
+            SyncOverlayBounds();
         }
 
         private void SnapshotCursorPosition()
@@ -200,6 +212,7 @@ namespace StreamMesh.UI.Controls
             };
 
             _overlayWindow.MouseMove += (_, _) => HandleMouseMoveActivity();
+            _overlayWindow.MouseWheel += (_, wheelArgs) => VideoMouseWheel?.Invoke(this, wheelArgs.Delta);
             _overlayWindow.MouseLeftButtonDown += (_, mouseArgs) =>
             {
                 HandleMouseClickActivity();

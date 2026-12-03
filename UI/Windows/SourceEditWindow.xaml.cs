@@ -180,27 +180,77 @@ namespace StreamMesh.UI.Windows
 
             foreach (var ch in targets)
             {
-                ch.Notes = "⏳ Test ediliyor...";
+                ch.ValidationStatusDisplay = "⏳ Test ediliyor...";
                 try
                 {
                     var sw = Stopwatch.StartNew();
-                    string testUrl = (ch.Url ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)[0].Trim();
+                    string testUrl = (ch.GetOrderedUrlList().FirstOrDefault() ?? ch.Url ?? "").Trim();
+                    if (string.IsNullOrWhiteSpace(testUrl))
+                    {
+                        ch.ValidationStatusDisplay = "❌ URL Boş";
+                        continue;
+                    }
+
+                    if (testUrl.StartsWith("acestream://", StringComparison.OrdinalIgnoreCase) ||
+                        System.Text.RegularExpressions.Regex.IsMatch(testUrl, "^[a-fA-F0-9]{40}$"))
+                    {
+                        ch.ValidationStatusDisplay = "✅ P2P (AceStream)";
+                        continue;
+                    }
+
+                    if (testUrl.StartsWith("stalker://", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ch.ValidationStatusDisplay = "✅ Stalker Portal";
+                        continue;
+                    }
+
+                    if (testUrl.StartsWith("rtmp://", StringComparison.OrdinalIgnoreCase) ||
+                        testUrl.StartsWith("rtsp://", StringComparison.OrdinalIgnoreCase) ||
+                        testUrl.StartsWith("udp://", StringComparison.OrdinalIgnoreCase) ||
+                        testUrl.StartsWith("mms://", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ch.ValidationStatusDisplay = "✅ Canlı Protokol";
+                        continue;
+                    }
+
                     using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(5));
-                    using var req = new HttpRequestMessage(HttpMethod.Head, testUrl);
-                    req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+                    string checkUrl = testUrl;
+                    bool isYouTube = testUrl.Contains("youtube.com", StringComparison.OrdinalIgnoreCase) ||
+                                     testUrl.Contains("youtu.be", StringComparison.OrdinalIgnoreCase);
+                    if (isYouTube)
+                    {
+                        checkUrl = $"https://www.youtube.com/oembed?url={Uri.EscapeDataString(testUrl)}&format=json";
+                    }
+
+                    using var req = new HttpRequestMessage(HttpMethod.Get, checkUrl);
+                    string ua = !string.IsNullOrWhiteSpace(ch.HttpUserAgent) ? ch.HttpUserAgent : "VLC/3.0.20 LibVLC/3.0.20";
+                    req.Headers.TryAddWithoutValidation("User-Agent", ua);
+                    req.Headers.TryAddWithoutValidation("Accept", "*/*");
+                    if (!string.IsNullOrWhiteSpace(ch.HttpReferer)) req.Headers.TryAddWithoutValidation("Referer", ch.HttpReferer);
+                    if (!string.IsNullOrWhiteSpace(ch.HttpCookie)) req.Headers.TryAddWithoutValidation("Cookie", ch.HttpCookie);
+                    if (!string.IsNullOrWhiteSpace(ch.HttpOrigin)) req.Headers.TryAddWithoutValidation("Origin", ch.HttpOrigin);
+
                     using var response = await MediaHttpClient.Client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
                     sw.Stop();
 
-                    if (response.IsSuccessStatusCode) ch.Notes = $"✅ {sw.ElapsedMilliseconds}ms";
-                    else ch.Notes = $"❌ Hata: {(int)response.StatusCode}";
+                    if (response.IsSuccessStatusCode)
+                    {
+                        ch.ValidationStatusDisplay = isYouTube ? $"✅ YouTube ({sw.ElapsedMilliseconds}ms)" : $"✅ {sw.ElapsedMilliseconds}ms";
+                    }
+                    else
+                    {
+                        ch.ValidationStatusDisplay = $"❌ Hata: {(int)response.StatusCode}";
+                    }
                 }
-                catch { ch.Notes = "💀 Kapalı"; }
+                catch { ch.ValidationStatusDisplay = "💀 Kapalı"; }
             }
         }
 
-        private void DeleteDead_Click(object sender, RoutedEventArgs e)
+        private async void DeleteDead_Click(object sender, RoutedEventArgs e)
         {
-            var dead = _allChannels.Where(c => c.Notes.Contains("💀") || c.Notes.Contains("Hata")).ToList();
+            var dead = _allChannels.Where(c =>
+                (c.ValidationStatusDisplay ?? "").Contains("💀") ||
+                (c.ValidationStatusDisplay ?? "").Contains("❌")).ToList();
             if (dead.Count == 0)
             {
                 System.Windows.MessageBox.Show("Test edilmiş ölü link bulunamadı. Önce 'Linkleri Test Et' butonunu çalıştırabilirsiniz.", "Bilgi", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -209,18 +259,15 @@ namespace StreamMesh.UI.Windows
 
             if (System.Windows.MessageBox.Show($"{dead.Count} adet çalışmayan kanal kütüphaneden silinecek. Emin misiniz?", "Ölü Link Temizliği", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
             {
-                foreach (var d in dead)
-                {
-                    _db.ExecuteRawNonQuery($"DELETE FROM Channels WHERE Id='{d.Id}'");
-                    _allChannels.Remove(d);
-                }
+                var ids = dead.Select(d => d.Id).Where(id => !string.IsNullOrEmpty(id)).ToList();
+                await _db.DeleteChannelsAsync(ids);
+                foreach (var d in dead) _allChannels.Remove(d);
                 ApplyFilter();
                 UpdateSelectionCount();
-                DatabaseEngine.NotifyDatabaseUpdated();
             }
         }
 
-        private void DeleteSelected_Click(object sender, RoutedEventArgs e)
+        private async void DeleteSelected_Click(object sender, RoutedEventArgs e)
         {
             var selected = _allChannels.Where(c => c.IsSelected).ToList();
             if (selected.Count == 0)
@@ -231,14 +278,11 @@ namespace StreamMesh.UI.Windows
 
             if (System.Windows.MessageBox.Show($"Seçili {selected.Count} kanal kalıcı olarak silinecek. Emin misiniz?", "Seçilenleri Sil", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
             {
-                foreach (var s in selected)
-                {
-                    _db.ExecuteRawNonQuery($"DELETE FROM Channels WHERE Id='{s.Id}'");
-                    _allChannels.Remove(s);
-                }
+                var ids = selected.Select(s => s.Id).Where(id => !string.IsNullOrEmpty(id)).ToList();
+                await _db.DeleteChannelsAsync(ids);
+                foreach (var s in selected) _allChannels.Remove(s);
                 ApplyFilter();
                 UpdateSelectionCount();
-                DatabaseEngine.NotifyDatabaseUpdated();
             }
         }
 
@@ -246,11 +290,14 @@ namespace StreamMesh.UI.Windows
         {
             try
             {
-                foreach (var ch in _allChannels)
+                if (_allChannels.Count > 0)
                 {
-                    await _db.SaveChannelAsync(ch);
+                    await _db.SaveChannelsBatchAsync(_allChannels, clearFirst: false, notifyUpdated: true);
                 }
-                DatabaseEngine.NotifyDatabaseUpdated();
+                else
+                {
+                    DatabaseEngine.NotifyDatabaseUpdated();
+                }
                 System.Windows.MessageBox.Show("Tüm kanal ve grup değişiklikleri başarıyla kaydedildi.", "Başarılı", MessageBoxButton.OK, MessageBoxImage.Information);
                 this.Close();
             }

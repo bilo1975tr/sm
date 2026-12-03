@@ -170,7 +170,7 @@ namespace StreamMesh.Core.Media
             try
             {
                 var db = DatabaseEngine.Instance;
-                var allChannels = await db.GetAllChannelsAsync().ConfigureAwait(false);
+                var allChannels = await db.GetLightweightChannelsAsync().ConfigureAwait(false);
                 var matchedInDb = allChannels.Where(c =>
                     !string.IsNullOrWhiteSpace(c.LogoUrl) &&
                     MetadataEngine.IsLikelyLiveTv(c) &&

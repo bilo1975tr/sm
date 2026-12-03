@@ -10,12 +10,13 @@ namespace StreamMesh.Core.Network
     public static class MediaHttpClient
     {
         private static readonly HttpClient _client;
+        private static readonly HttpClient _relaxedSslClient;
 
         static MediaHttpClient()
         {
             var handler = new HttpClientHandler
             {
-                AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate,
+                AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate | System.Net.DecompressionMethods.Brotli,
                 AllowAutoRedirect = true,
                 MaxConnectionsPerServer = 50
             };
@@ -24,9 +25,23 @@ namespace StreamMesh.Core.Network
             _client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36");
             _client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("*/*"));
             _client.Timeout = TimeSpan.FromSeconds(15);
+
+            var relaxedHandler = new HttpClientHandler
+            {
+                AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate | System.Net.DecompressionMethods.Brotli,
+                AllowAutoRedirect = true,
+                MaxConnectionsPerServer = 50,
+                ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+            };
+
+            _relaxedSslClient = new HttpClient(relaxedHandler);
+            _relaxedSslClient.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36");
+            _relaxedSslClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("*/*"));
+            _relaxedSslClient.Timeout = TimeSpan.FromSeconds(15);
         }
 
         public static HttpClient Client => _client;
+        public static HttpClient RelaxedSslClient => _relaxedSslClient;
 
         public static async Task<string> GetStringAsync(string url, int timeoutSec = 15, CancellationToken ct = default)
         {

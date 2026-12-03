@@ -47,7 +47,7 @@ namespace StreamMesh.Core.Utils
                 LogService.LogError("UpdateService: GetCurrentVersion error", ex);
             }
 
-            return "0.1.0";
+            return "0.1.25";
         }
 
         public async Task<(bool HasUpdate, string RemoteVersion)> CheckForUpdateAsync()

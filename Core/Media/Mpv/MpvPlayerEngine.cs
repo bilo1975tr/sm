@@ -152,6 +152,7 @@ namespace StreamMesh.Core.Media.Mpv
             MpvNative.mpv_observe_property(_handle, 8, "video-codec", MpvFormat.String);
             MpvNative.mpv_observe_property(_handle, 9, "audio-codec-name", MpvFormat.String);
             MpvNative.mpv_observe_property(_handle, 10, "paused-for-cache", MpvFormat.Flag);
+            MpvNative.mpv_observe_property(_handle, 11, "sid", MpvFormat.String);
 
             _eventThread = new Thread(EventLoop)
             {
@@ -321,6 +322,7 @@ namespace StreamMesh.Core.Media.Mpv
 
                 case "track-list":
                 case "aid":
+                case "sid":
                     TracksChanged?.Invoke();
                     break;
 
@@ -562,6 +564,60 @@ namespace StreamMesh.Core.Media.Mpv
             {
                 return MpvNative.Command(_handle, "screenshot-to-file", filePath, "video") >= 0;
             }
+        }
+
+        public bool SetStreamRecord(string? outputPath)
+        {
+            if (_handle == IntPtr.Zero || _disposed) return false;
+            lock (_cmdLock)
+            {
+                return MpvNative.mpv_set_property_string(_handle, "stream-record", outputPath ?? "") >= 0;
+            }
+        }
+
+        public bool SwitchSubtitleTrack(int trackId)
+        {
+            if (_handle == IntPtr.Zero || _disposed) return false;
+            lock (_cmdLock)
+            {
+                string val = trackId <= 0 ? "no" : trackId.ToString(CultureInfo.InvariantCulture);
+                return MpvNative.mpv_set_property_string(_handle, "sid", val) >= 0;
+            }
+        }
+
+        public List<MpvTrackInfo> GetSubtitleTracks()
+        {
+            var result = new List<MpvTrackInfo>();
+            if (_handle == IntPtr.Zero || _disposed) return result;
+
+            try
+            {
+                string? json = MpvNative.GetPropertyString(_handle, "track-list");
+                if (string.IsNullOrWhiteSpace(json)) return result;
+
+                var arr = JArray.Parse(json);
+                foreach (var item in arr)
+                {
+                    string type = item["type"]?.ToString() ?? "";
+                    if (!string.Equals(type, "sub", StringComparison.OrdinalIgnoreCase)) continue;
+
+                    result.Add(new MpvTrackInfo
+                    {
+                        Id = item["id"]?.Value<int>() ?? 0,
+                        Type = type,
+                        Lang = item["lang"]?.ToString() ?? "",
+                        Title = item["title"]?.ToString() ?? "",
+                        Codec = item["codec"]?.ToString() ?? "SUB",
+                        Selected = item["selected"]?.Value<bool?>() ?? false
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                LogService.LogWarning($"[MPV] Subtitle track list parse hatası: {ex.Message}");
+            }
+
+            return result;
         }
 
         public List<MpvTrackInfo> GetAudioTracks()

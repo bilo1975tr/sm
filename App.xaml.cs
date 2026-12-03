@@ -309,8 +309,10 @@ namespace StreamMesh
                 // Shutdown AceStream motor process completely on exit
                 AceEngine.Instance.ShutdownEngine();
 
-                // Stop HLS Local Proxy Server and pollers
+                // Stop HLS Local Proxy Server, MediaServer and SSDP
                 HlsProxyEngine.Instance.Stop();
+                try { Ssdp?.Stop(); } catch { }
+                try { Server?.Stop(); } catch { }
 
                 // Flush and shutdown logger
                 LogService.Shutdown();

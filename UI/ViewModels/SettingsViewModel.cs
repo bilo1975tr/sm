@@ -119,7 +119,7 @@ namespace StreamMesh.UI.ViewModels
         public int TotalPluginsCount => PluginManager.Instance.Plugins.Count;
         public int ActivePluginsCount => PluginManager.Instance.Plugins.Count(p => p.IsEnabled);
 
-        private string _serverPort = "8080";
+        private string _serverPort = "8088";
         public string ServerPort { get => _serverPort; set { _serverPort = value; OnPropertyChanged(); } }
 
         private int _syncProgress;
@@ -153,7 +153,7 @@ namespace StreamMesh.UI.ViewModels
             {
                 try
                 {
-                    string serverPort = _db.GetSetting("ServerPort", "8080");
+                    string serverPort = _db.GetSetting("ServerPort", "8088");
 
                     var sourcesList = LoadSourcesInternal();
                     var accountsList = LoadIptvAccountsInternal();
@@ -366,16 +366,9 @@ namespace StreamMesh.UI.ViewModels
             try
             {
                 var raw = _db.GetAllIptvAccounts();
-                foreach (var a in raw)
+                if (raw != null)
                 {
-                    if (a.Status != null && (a.Status.Contains("Başarısız") || a.Status.Contains("Hata") || a.Status.Contains("Bağlanılamadı")))
-                    {
-                        _db.RemoveIptvAccount(a.Id);
-                    }
-                    else
-                    {
-                        result.Add(a);
-                    }
+                    result.AddRange(raw);
                 }
             }
             catch (Exception ex)

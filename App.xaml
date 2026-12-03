@@ -10,6 +10,8 @@
 
         <!-- Vector Geometries for Command & Navigation Icons -->
         <Geometry x:Key="GeoHome">M 10,20 L 10,14 L 14,14 L 14,20 L 19,20 L 19,12 L 22,12 L 12,3 L 2,12 L 5,12 L 5,20 Z</Geometry>
+        <Geometry x:Key="GeoAntenna">M 12,5 C 13.66,5 15,6.34 15,8 C 15,9.31 14.17,10.42 13,10.83 L 13,21 L 11,21 L 11,10.83 C 9.83,10.42 9,9.31 9,8 C 9,6.34 10.34,5 12,5 Z M 7.76,16.24 L 6.34,17.66 C 4.28,15.6 3,12.75 3,9.5 C 3,6.25 4.28,3.4 6.34,1.34 L 7.76,2.76 C 6.06,4.46 5,6.85 5,9.5 C 5,12.15 6.06,14.54 7.76,16.24 Z M 17.66,1.34 C 19.72,3.4 21,6.25 21,9.5 C 21,12.75 19.72,15.6 17.66,17.66 L 16.24,16.24 C 17.94,14.54 19,12.15 19,9.5 C 19,6.85 17.94,4.46 16.24,2.76 L 17.66,1.34 Z</Geometry>
+        <Geometry x:Key="GeoMovie">M 18,4 L 20,8 L 17,8 L 15,4 L 13,4 L 15,8 L 12,8 L 10,4 L 8,4 L 10,8 L 7,8 L 5,4 L 4,4 C 2.9,4 2,4.9 2,6 L 2,18 C 2,19.1 2.9,20 4,20 L 20,20 C 21.1,20 22,19.1 22,18 L 22,4 L 18,4 Z</Geometry>
         <Geometry x:Key="GeoSearch">M 15.5,14 L 14.71,14 L 14.43,13.73 C 15.41,12.59 16,11.11 16,9.5 C 16,5.91 13.09,3 9.5,3 C 5.91,3 3,5.91 3,9.5 C 3,13.09 5.91,16 9.5,16 C 11.11,16 12.59,15.41 13.73,14.43 L 14,14.71 L 14,15.5 L 19,20.49 L 20.49,19 L 15.5,14 Z M 9.5,14 C 7.01,14 5,11.99 5,9.5 C 5,7.01 7.01,5 9.5,5 C 11.99,5 14,7.01 14,9.5 C 14,11.99 11.99,14 9.5,14 Z</Geometry>
         <Geometry x:Key="GeoPlay">M 8,5 L 19,12 L 8,19 Z</Geometry>
         <Geometry x:Key="GeoPause">M 6,19 L 10,19 L 10,5 L 6,5 Z M 14,5 L 14,19 L 18,19 L 18,5 Z</Geometry>
@@ -26,56 +28,60 @@
         <Geometry x:Key="GeoSoundWave">M 3,9 L 3,15 L 5,15 L 5,9 Z M 7,5 L 7,19 L 9,19 L 9,5 Z M 11,2 L 11,22 L 13,22 L 13,2 Z M 15,5 L 15,19 L 17,19 L 17,5 Z M 19,9 L 19,15 L 21,15 L 21,9 Z</Geometry>
         <Geometry x:Key="GeoSparkle">M 12,2 L 14.5,9.5 L 22,12 L 14.5,14.5 L 12,22 L 9.5,14.5 L 2,12 L 9.5,9.5 Z M 19,2 L 20,5 L 23,6 L 20,7 L 19,10 L 18,7 L 15,6 L 18,5 Z</Geometry>
         <Geometry x:Key="GeoCheck">M 9,16.17 L 4.83,12 L 3.41,13.41 L 9,19 L 21,7 L 19.59,5.59 Z</Geometry>
-        <Geometry x:Key="GeoGuide">M 19,3 L 18,3 L 18,1 L 16,1 L 16,3 L 8,3 L 8,1 L 6,1 L 6,3 L 5,3 C 3.89,3 3,3.9 3,5 L 3,19 C 3,20.1 3.89,21 5,21 L 19,21 C 20.1,21 21,20.1 21,19 L 21,5 C 21,3.9 20.1,3 19,3 Z M 19,19 L 5,19 L 5,8 L 19,8 Z M 7,10 L 12,10 L 12,15 L 7,15 Z</Geometry>
         <Geometry x:Key="GeoRecord">M 12,2 C 6.48,2 2,6.48 2,12 C 2,17.52 6.48,22 12,22 C 17.52,22 22,17.52 22,12 C 22,6.48 17.52,2 12,2 Z M 12,16 C 9.79,16 8,14.21 8,12 C 8,9.79 9.79,8 12,8 C 14.21,8 16,9.79 16,12 C 16,14.21 14.21,16 12,16 Z</Geometry>
         <Geometry x:Key="GeoPip">M 19,7 L 11,7 L 11,13 L 19,13 L 19,7 Z M 21,3 L 3,3 C 1.9,3 1,3.9 1,5 L 1,19 C 1,20.1 1.9,21 3,21 L 21,21 C 22.1,21 23,20.1 23,19 L 23,5 C 23,3.9 22.1,3 21,3 Z M 21,19 L 3,19 L 3,5 L 21,5 L 21,19 Z</Geometry>
         <Geometry x:Key="GeoMultiView">M 3,3 L 11,3 L 11,11 L 3,11 Z M 13,3 L 21,3 L 21,11 L 13,11 Z M 3,13 L 11,13 L 11,21 L 3,21 Z M 13,13 L 21,13 L 21,21 L 13,21 Z</Geometry>
         <Geometry x:Key="GeoTrash">M 6,19 C 6,20.1 6.9,21 8,21 L 16,21 C 17.1,21 18,20.1 18,19 L 18,7 L 6,7 L 6,19 Z M 19,4 L 15.5,4 L 14.5,3 L 9.5,3 L 8.5,4 L 5,4 L 5,6 L 19,6 L 19,4 Z</Geometry>
+        <Geometry x:Key="GeoExit">M 10.09,15.59 L 11.5,17 L 16.5,12 L 11.5,7 L 10.09,8.41 L 12.67,11 L 3,11 L 3,13 L 12.67,13 L 10.09,15.59 Z M 19,3 L 5,3 C 3.89,3 3,3.9 3,5 L 3,9 L 5,9 L 5,5 L 19,5 L 19,19 L 5,19 L 5,15 L 3,15 L 3,19 C 3,20.1 3.89,21 5,21 L 19,21 C 20.1,21 21,20.1 21,19 L 21,5 C 21,3.9 20.1,3 19,3 Z</Geometry>
+        <Geometry x:Key="GeoRefresh">M 17.65,6.35 C 16.2,4.9 14.21,4 12,4 C 7.58,4 4.01,7.58 4.01,12 C 4.01,16.42 7.58,20 12,20 C 15.73,20 18.84,17.45 19.73,14 L 17.65,14 C 16.83,16.33 14.61,18 12,18 C 8.69,18 6,15.31 6,12 C 6,8.69 8.69,6 12,6 C 13.66,6 15.14,6.69 16.22,7.78 L 13,11 L 20,11 L 20,4 L 17.65,6.35 Z</Geometry>
+        <Geometry x:Key="GeoBack">M 20,11 L 7.83,11 L 13.42,5.41 L 12,4 L 4,12 L 12,20 L 13.41,18.59 L 7.83,13 L 20,13 L 20,11 Z</Geometry>
+        <Geometry x:Key="GeoPrev">M 6,6 L 8,6 L 8,18 L 6,18 Z M 9.5,12 L 18,18 L 18,6 Z</Geometry>
+        <Geometry x:Key="GeoNext">M 6,18 L 14.5,12 L 6,6 Z M 16,6 L 16,18 L 18,18 L 18,6 Z</Geometry>
+        <Geometry x:Key="GeoCamera">M 9,2 L 7.17,4 L 4,4 C 2.9,4 2,4.9 2,6 L 2,18 C 2,19.1 2.9,20 4,20 L 20,20 C 21.1,20 22,19.1 22,18 L 22,6 C 22,4.9 21.1,4 20,4 L 16.83,4 L 15,2 Z M 12,17 C 9.24,17 7,14.76 7,12 C 7,9.24 9.24,7 12,7 C 14.76,7 17,9.24 17,12 C 17,14.76 14.76,17 12,17 Z</Geometry>
+        <Geometry x:Key="GeoSubtitle">M 19,4 L 5,4 C 3.89,4 3,4.9 3,6 L 3,18 C 3,19.1 3.89,20 5,20 L 19,20 C 20.1,20 21,19.1 21,18 L 21,6 C 21,4.9 20.1,4 19,4 Z M 11,11 L 9.5,11 L 9.5,10.5 L 7.5,10.5 L 7.5,13.5 L 9.5,13.5 L 9.5,13 L 11,13 L 11,14 C 11,14.55 10.55,15 10,15 L 7,15 C 6.45,15 6,14.55 6,14 L 6,10 C 6,9.45 6.45,9 7,9 L 10,9 C 10.55,9 11,9.45 11,10 Z M 18,11 L 16.5,11 L 16.5,10.5 L 14.5,10.5 L 14.5,13.5 L 16.5,13.5 L 16.5,13 L 18,13 L 18,14 C 18,14.55 17.55,15 17,15 L 14,15 C 13.45,15 13,14.55 13,14 L 13,10 C 13,9.45 13.45,9 14,9 L 17,9 C 17.55,9 18,9.45 18,10 Z</Geometry>
+        <Geometry x:Key="GeoSources">M 11.99,18.54 L 4.62,12.81 L 3,14.07 L 12,21.07 L 21,14.07 L 19.37,12.8 Z M 12,16 L 19.36,10.27 L 21,9 L 12,2 L 3,9 L 4.63,10.27 Z</Geometry>
 
-        <!-- Renkler -->
-        <SolidColorBrush x:Key="BgDark" Color="#0f172a" />
-        <SolidColorBrush x:Key="BgPanel" Color="#1e293b" />
-        <SolidColorBrush x:Key="BorderColor" Color="#334155" />
-        <SolidColorBrush x:Key="TextLight" Color="#f8fafc" />
-        <SolidColorBrush x:Key="TextMuted" Color="#FFFFFF" />
-        <SolidColorBrush x:Key="AccentColor" Color="#38bdf8" />
+        <!-- neTV-Inspired Deep Slate-Navy Palette -->
+        <SolidColorBrush x:Key="BgDark" Color="#0F131C" />
+        <SolidColorBrush x:Key="BgSurface" Color="#141925" />
+        <SolidColorBrush x:Key="BgPanel" Color="#1A202E" />
+        <SolidColorBrush x:Key="BgHover" Color="#22293B" />
+        <SolidColorBrush x:Key="BorderColor" Color="#2B3447" />
+        <SolidColorBrush x:Key="TextLight" Color="#F1F5F9" />
+        <SolidColorBrush x:Key="TextMuted" Color="#94A3B8" />
+        <SolidColorBrush x:Key="AccentColor" Color="#3B82F6" />
+        <SolidColorBrush x:Key="AccentPrimary" Color="#2563EB" />
 
         <LinearGradientBrush x:Key="PrimaryGradient" StartPoint="0,0" EndPoint="1,0">
-            <GradientStop Color="#0284c7" Offset="0"/>
-            <GradientStop Color="#38bdf8" Offset="1"/>
+            <GradientStop Color="#2563EB" Offset="0"/>
+            <GradientStop Color="#2563EB" Offset="1"/>
         </LinearGradientBrush>
 
-        <LinearGradientBrush x:Key="PrimaryGradientHover" StartPoint="0,0" EndPoint="1,0">
-            <GradientStop Color="#0369a1" Offset="0"/>
-            <GradientStop Color="#0ea5e9" Offset="1"/>
-        </LinearGradientBrush>
-
-        <!-- Sidebar Buton Tasarımı -->
+        <!-- Narrow Left Rail Nav Button Style (neTV Compact Blue Square Pill) -->
         <Style x:Key="NavButtonStyle" TargetType="RadioButton">
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="{StaticResource TextMuted}"/>
+            <Setter Property="Foreground" Value="#94A3B8"/>
             <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Height" Value="55"/>
-            <Setter Property="Width" Value="55"/>
-            <Setter Property="Margin" Value="8,12"/>
-            <Setter Property="FontSize" Value="24"/>
+            <Setter Property="Height" Value="40"/>
+            <Setter Property="Width" Value="40"/>
+            <Setter Property="Margin" Value="0,4"/>
+            <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="HorizontalContentAlignment" Value="Center"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border Background="{TemplateBinding Background}" CornerRadius="12" BorderThickness="3,0,0,0" BorderBrush="Transparent" x:Name="border">
+                        <Border Background="{TemplateBinding Background}" CornerRadius="8" BorderThickness="0" x:Name="border">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#334155"/>
-                                <Setter Property="Foreground" Value="{StaticResource TextLight}"/>
+                                <Setter TargetName="border" Property="Background" Value="#1E2636"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#0f172a"/>
-                                <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource AccentColor}"/>
-                                <Setter Property="Foreground" Value="{StaticResource AccentColor}"/>
+                                <Setter TargetName="border" Property="Background" Value="#2563EB"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -83,26 +89,29 @@
             </Setter>
         </Style>
 
-        <!-- Primary Button Stili -->
+        <!-- Primary Button Style (Crisp Blue) -->
         <Style x:Key="PrimaryButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="{StaticResource PrimaryGradient}"/>
             <Setter Property="Foreground" Value="White"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Padding" Value="20,10"/>
+            <Setter Property="Padding" Value="14,7"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}" CornerRadius="12" x:Name="border">
+                        <Border Background="{TemplateBinding Background}" CornerRadius="6" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" x:Name="border">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="{StaticResource PrimaryGradientHover}"/>
+                                <Setter TargetName="border" Property="Opacity" Value="0.92"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="{StaticResource BgDark}"/>
+                                <Setter TargetName="border" Property="Opacity" Value="0.80"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="border" Property="Opacity" Value="0.5"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -110,23 +119,57 @@
             </Setter>
         </Style>
 
-        <!-- Standart TextBox Stili -->
+        <!-- Secondary Slate Button Style -->
+        <Style x:Key="SecondaryButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#22293B"/>
+            <Setter Property="Foreground" Value="#E2E8F0"/>
+            <Setter Property="BorderBrush" Value="#2F394E"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}" CornerRadius="6" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" x:Name="border">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#2D364D"/>
+                                <Setter TargetName="border" Property="BorderBrush" Value="#3B82F6"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="border" Property="Background" Value="#1A202E"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="border" Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Standard TextBox Style -->
         <Style TargetType="TextBox">
-            <Setter Property="Background" Value="{StaticResource BgPanel}"/>
+            <Setter Property="Background" Value="#151A25"/>
             <Setter Property="Foreground" Value="{StaticResource TextLight}"/>
             <Setter Property="BorderBrush" Value="{StaticResource BorderColor}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="10,8"/>
+            <Setter Property="CaretBrush" Value="#3B82F6"/>
+            <Setter Property="Padding" Value="10,7"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="TextBox">
-                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="12" x:Name="border">
+                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" x:Name="border">
                             <ScrollViewer x:Name="PART_ContentHost" Margin="0"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsFocused" Value="True">
-                                <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource AccentColor}"/>
-                                <Setter TargetName="border" Property="Background" Value="{StaticResource BgDark}"/>
+                                <Setter TargetName="border" Property="BorderBrush" Value="#3B82F6"/>
+                                <Setter TargetName="border" Property="Background" Value="#111621"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -138,19 +181,19 @@
         <DrawingImage x:Key="AppIconImage">
             <DrawingImage.Drawing>
                 <DrawingGroup>
-                    <GeometryDrawing Brush="#0A0C10">
+                    <GeometryDrawing Brush="#0F131C">
                         <GeometryDrawing.Geometry>
                             <RectangleGeometry Rect="0,0,256,256" RadiusX="60" RadiusY="60"/>
                         </GeometryDrawing.Geometry>
                     </GeometryDrawing>
                     <GeometryDrawing>
                         <GeometryDrawing.Pen>
-                            <Pen Brush="#38BDF8" Thickness="4" />
+                            <Pen Brush="#3B82F6" Thickness="4" />
                         </GeometryDrawing.Pen>
                         <GeometryDrawing.Brush>
                             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                <GradientStop Color="#0284C7" Offset="0"/>
-                                <GradientStop Color="#0F172A" Offset="1"/>
+                                <GradientStop Color="#2563EB" Offset="0"/>
+                                <GradientStop Color="#0F131C" Offset="1"/>
                             </LinearGradientBrush>
                         </GeometryDrawing.Brush>
                         <GeometryDrawing.Geometry>
@@ -162,27 +205,27 @@
                             <PathGeometry Figures="M 110,95 L 110,161 L 160,128 Z"/>
                         </GeometryDrawing.Geometry>
                     </GeometryDrawing>
-                    <GeometryDrawing Brush="#38BDF8">
+                    <GeometryDrawing Brush="#3B82F6">
                         <GeometryDrawing.Geometry>
                             <EllipseGeometry Center="60,60" RadiusX="15" RadiusY="15"/>
                         </GeometryDrawing.Geometry>
                     </GeometryDrawing>
                     <GeometryDrawing>
                         <GeometryDrawing.Pen>
-                            <Pen Brush="#38BDF8" Thickness="4" />
+                            <Pen Brush="#3B82F6" Thickness="4" />
                         </GeometryDrawing.Pen>
                         <GeometryDrawing.Geometry>
                             <LineGeometry StartPoint="60,60" EndPoint="90,90"/>
                         </GeometryDrawing.Geometry>
                     </GeometryDrawing>
-                    <GeometryDrawing Brush="#6366F1">
+                    <GeometryDrawing Brush="#60A5FA">
                         <GeometryDrawing.Geometry>
                             <EllipseGeometry Center="196,60" RadiusX="15" RadiusY="15"/>
                         </GeometryDrawing.Geometry>
                     </GeometryDrawing>
                     <GeometryDrawing>
                         <GeometryDrawing.Pen>
-                            <Pen Brush="#6366F1" Thickness="4" />
+                            <Pen Brush="#60A5FA" Thickness="4" />
                         </GeometryDrawing.Pen>
                         <GeometryDrawing.Geometry>
                             <LineGeometry StartPoint="196,60" EndPoint="166,90"/>
@@ -199,12 +242,12 @@
 
         <!-- Custom Dark Theme ComboBox Style -->
         <Style TargetType="ComboBox">
-            <Setter Property="Background" Value="#1e293b"/>
-            <Setter Property="Foreground" Value="#ffffff"/>
-            <Setter Property="BorderBrush" Value="#334155"/>
+            <Setter Property="Background" Value="#1A202E"/>
+            <Setter Property="Foreground" Value="#F1F5F9"/>
+            <Setter Property="BorderBrush" Value="#2B3447"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="12,0,10,0"/>
-            <Setter Property="MinHeight" Value="42"/>
+            <Setter Property="Padding" Value="10,0,8,0"/>
+            <Setter Property="MinHeight" Value="36"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="HorizontalContentAlignment" Value="Left"/>
             <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
@@ -215,7 +258,7 @@
                         <Grid x:Name="MainGrid" SnapsToDevicePixels="True">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="32"/>
+                                <ColumnDefinition Width="28"/>
                             </Grid.ColumnDefinitions>
 
                             <ToggleButton x:Name="ToggleButton" 
@@ -229,24 +272,24 @@
                                                 Background="{Binding Background, RelativeSource={RelativeSource AncestorType=ComboBox}}" 
                                                 BorderBrush="{Binding BorderBrush, RelativeSource={RelativeSource AncestorType=ComboBox}}" 
                                                 BorderThickness="{Binding BorderThickness, RelativeSource={RelativeSource AncestorType=ComboBox}}" 
-                                                CornerRadius="10">
+                                                CornerRadius="6">
                                             <Border x:Name="splitBorder" 
-                                                    Width="32" 
+                                                    Width="28" 
                                                     HorizontalAlignment="Right" 
                                                     BorderThickness="0" 
                                                     Background="Transparent">
                                                 <Path x:Name="arrow" 
                                                       Data="F1 M 0,0 L 4.5,5 L 9,0 L 0,0" 
-                                                      Fill="#94a3b8" 
+                                                      Fill="#94A3B8" 
                                                       HorizontalAlignment="Center" 
                                                       VerticalAlignment="Center"/>
                                             </Border>
                                         </Border>
                                         <ControlTemplate.Triggers>
                                             <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="templateRoot" Property="Background" Value="#334155"/>
-                                                <Setter TargetName="templateRoot" Property="BorderBrush" Value="#38bdf8"/>
-                                                <Setter TargetName="arrow" Property="Fill" Value="#ffffff"/>
+                                                <Setter TargetName="templateRoot" Property="Background" Value="#22293B"/>
+                                                <Setter TargetName="templateRoot" Property="BorderBrush" Value="#3B82F6"/>
+                                                <Setter TargetName="arrow" Property="Fill" Value="#FFFFFF"/>
                                             </Trigger>
                                         </ControlTemplate.Triggers>
                                     </ControlTemplate>
@@ -269,10 +312,10 @@
                                    Placement="Bottom" 
                                    PopupAnimation="Slide">
                                 <Border x:Name="dropDownBorder" 
-                                        Background="#1e293b" 
-                                        BorderBrush="#38bdf8" 
+                                        Background="#1A202E" 
+                                        BorderBrush="#3B82F6" 
                                         BorderThickness="1" 
-                                        CornerRadius="10" 
+                                        CornerRadius="6" 
                                         Margin="0,4,0,0" 
                                         MinHeight="40" 
                                         MaxHeight="280"
@@ -280,7 +323,7 @@
                                     <ScrollViewer x:Name="DropDownScrollViewer" SnapsToDevicePixels="True">
                                         <Grid x:Name="grid" RenderOptions.ClearTypeHint="Enabled">
                                             <Canvas x:Name="canvas" HorizontalAlignment="Left" Height="0" VerticalAlignment="Top" Width="0">
-                                                <Rectangle x:Name="opaqueRect" Fill="#1e293b" Height="{Binding ActualHeight, ElementName=dropDownBorder}" Width="{Binding ActualWidth, ElementName=dropDownBorder}"/>
+                                                <Rectangle x:Name="opaqueRect" Fill="#1A202E" Height="{Binding ActualHeight, ElementName=dropDownBorder}" Width="{Binding ActualWidth, ElementName=dropDownBorder}"/>
                                             </Canvas>
                                             <ItemsPresenter x:Name="ItemsPresenter" KeyboardNavigation.DirectionalNavigation="Contained" SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
                                         </Grid>
@@ -293,7 +336,7 @@
                                 <Setter TargetName="dropDownBorder" Property="Height" Value="95"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter Property="Foreground" Value="#64748b"/>
+                                <Setter Property="Foreground" Value="#64748B"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -303,10 +346,10 @@
 
         <!-- Custom Dark Theme ComboBoxItem Style -->
         <Style TargetType="ComboBoxItem">
-            <Setter Property="Background" Value="#1e293b"/>
-            <Setter Property="Foreground" Value="#ffffff"/>
-            <Setter Property="Padding" Value="12,10"/>
-            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Background" Value="#1A202E"/>
+            <Setter Property="Foreground" Value="#F1F5F9"/>
+            <Setter Property="Padding" Value="10,8"/>
+            <Setter Property="FontSize" Value="12.5"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ComboBoxItem">
@@ -314,19 +357,19 @@
                                 Background="{TemplateBinding Background}" 
                                 BorderThickness="0" 
                                 Padding="{TemplateBinding Padding}" 
-                                CornerRadius="6" 
+                                CornerRadius="4" 
                                 Margin="2">
                             <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="#0284c7"/>
-                                <Setter Property="Foreground" Value="#ffffff"/>
+                                <Setter TargetName="bd" Property="Background" Value="#2563EB"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="bd" Property="Background" Value="#38bdf8"/>
-                                <Setter Property="Foreground" Value="#0f172a"/>
-                                <Setter Property="FontWeight" Value="Bold"/>
+                                <Setter TargetName="bd" Property="Background" Value="#3B82F6"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>

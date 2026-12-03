@@ -64,8 +64,16 @@ namespace StreamMesh.Core.Database
                     PreferredUrlIndex INTEGER DEFAULT 0,
                     PreferredLogoIndex INTEGER DEFAULT 0,
                     PreferredEpgIndex INTEGER DEFAULT 0,
+                    IsEpgLocked INTEGER DEFAULT 0,
+                    LastPositionMs INTEGER DEFAULT 0,
                     M3uLineNumber INTEGER DEFAULT 0,
-                    RawM3uBlock TEXT DEFAULT ''
+                    RawM3uBlock TEXT DEFAULT '',
+                    HttpUserAgent TEXT DEFAULT '',
+                    HttpReferer TEXT DEFAULT '',
+                    HttpCookie TEXT DEFAULT '',
+                    HttpOrigin TEXT DEFAULT '',
+                    ImdbRating TEXT DEFAULT '',
+                    ReleaseYear TEXT DEFAULT ''
                 );
                 CREATE TABLE IF NOT EXISTS EpgPrograms (
                     Id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -176,7 +184,13 @@ namespace StreamMesh.Core.Database
                 ("IsEpgLocked", "ALTER TABLE Channels ADD COLUMN IsEpgLocked INTEGER DEFAULT 0"),
                 ("LastPositionMs", "ALTER TABLE Channels ADD COLUMN LastPositionMs INTEGER DEFAULT 0"),
                 ("M3uLineNumber", "ALTER TABLE Channels ADD COLUMN M3uLineNumber INTEGER DEFAULT 0"),
-                ("RawM3uBlock", "ALTER TABLE Channels ADD COLUMN RawM3uBlock TEXT DEFAULT ''")
+                ("RawM3uBlock", "ALTER TABLE Channels ADD COLUMN RawM3uBlock TEXT DEFAULT ''"),
+                ("HttpUserAgent", "ALTER TABLE Channels ADD COLUMN HttpUserAgent TEXT DEFAULT ''"),
+                ("HttpReferer", "ALTER TABLE Channels ADD COLUMN HttpReferer TEXT DEFAULT ''"),
+                ("HttpCookie", "ALTER TABLE Channels ADD COLUMN HttpCookie TEXT DEFAULT ''"),
+                ("HttpOrigin", "ALTER TABLE Channels ADD COLUMN HttpOrigin TEXT DEFAULT ''"),
+                ("ImdbRating", "ALTER TABLE Channels ADD COLUMN ImdbRating TEXT DEFAULT ''"),
+                ("ReleaseYear", "ALTER TABLE Channels ADD COLUMN ReleaseYear TEXT DEFAULT ''")
             };
 
             foreach (var (col, sql) in channelAlterCols)

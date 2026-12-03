@@ -64,12 +64,44 @@ namespace StreamMesh.UI.Views
                 }
             };
             this.Loaded += (s, e) => {
+                DatabaseEngine.OnDatabaseUpdated -= OnExternalDatabaseUpdated;
+                DatabaseEngine.OnDatabaseUpdated += OnExternalDatabaseUpdated;
+                GitHubSyncEngine.OnSyncCompleted -= OnExternalSyncCompleted;
+                GitHubSyncEngine.OnSyncCompleted += OnExternalSyncCompleted;
+
                 if (!_isLoadedOnce)
                 {
                     _isLoadedOnce = true;
                     _ = LoadSettingsAsync();
                 }
+                else
+                {
+                    RefreshIptvList();
+                    RefreshSourcesList();
+                }
             };
+            this.Unloaded += (s, e) => {
+                DatabaseEngine.OnDatabaseUpdated -= OnExternalDatabaseUpdated;
+                GitHubSyncEngine.OnSyncCompleted -= OnExternalSyncCompleted;
+            };
+        }
+
+        private void OnExternalDatabaseUpdated(object? sender, EventArgs e)
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                RefreshIptvList();
+                RefreshSourcesList();
+            });
+        }
+
+        private void OnExternalSyncCompleted()
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                RefreshIptvList();
+                RefreshSourcesList();
+            });
         }
 
         private async Task LoadSettingsAsync()
@@ -79,11 +111,11 @@ namespace StreamMesh.UI.Views
 
             // 2. Asynchronously load additional player & UI settings
             await Task.Run(() => {
-                string cache = _db.GetSetting("FlyleafCache", "3500");
-                bool hw = _db.GetSetting("FlyleafHwAccel", "true") == "true";
-                bool audioNorm = _db.GetSetting("FlyleafAudioNorm", "false") == "true";
-                bool sharpen = _db.GetSetting("FlyleafSharpen", "false") == "true";
-                string userAgent = _db.GetSetting("FlyleafUserAgent", "");
+                string cache = _db.GetSetting("MpvCache", _db.GetSetting("FlyleafCache", "3500"));
+                bool hw = _db.GetSetting("MpvHwAccel", _db.GetSetting("FlyleafHwAccel", "true")) == "true";
+                bool audioNorm = _db.GetSetting("AudioNormEnabled", _db.GetSetting("FlyleafAudioNorm", "false")) == "true";
+                bool sharpen = _db.GetSetting("VideoEnhanceEnabled", _db.GetSetting("FlyleafSharpen", "false")) == "true";
+                string userAgent = _db.GetSetting("MpvUserAgent", _db.GetSetting("FlyleafUserAgent", ""));
                 bool tvMode = _db.GetSetting("TvMode", "false") == "true";
                 var epgs = _db.GetEpgSourceItems();
 
@@ -344,13 +376,71 @@ namespace StreamMesh.UI.Views
             }
         }
 
+        private async void DiscoverIptvAccounts_Click(object sender, RoutedEventArgs e)
+        {
+            var btn = sender as Button;
+            if (btn != null)
+            {
+                btn.IsEnabled = false;
+                btn.Content = "Taranıyor...";
+            }
+
+            try
+            {
+                int beforeCount = _db.GetAllIptvAccounts().Count;
+                var accounts = await Task.Run(() => _db.DiscoverAndSyncAccountsFromChannelsAsync((msg, _) =>
+                {
+                    Dispatcher.InvokeAsync(() =>
+                    {
+                        if (btn != null && !btn.IsEnabled)
+                        {
+                            btn.Content = msg.Length > 34 ? msg.Substring(0, 34) + "..." : msg;
+                        }
+                    });
+                }));
+
+                RefreshIptvList();
+                int afterCount = accounts?.Count ?? _db.GetAllIptvAccounts().Count;
+                int newlyFound = Math.Max(0, afterCount - beforeCount);
+
+                if (afterCount > 0)
+                {
+                    System.Windows.MessageBox.Show(
+                        $"Tarama tamamlandı!\nYeni doğrulanan hesap: {newlyFound}\nToplam aktif IPTV hesabı: {afterCount}",
+                        "IPTV Hesap Keşfi",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                }
+                else
+                {
+                    System.Windows.MessageBox.Show(
+                        "Kütüphanedeki yayınlar arasında şu an yanıt veren aktif bir Xtream IPTV hesabı bulunamadı.",
+                        "IPTV Hesap Keşfi",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Windows.MessageBox.Show($"Keşif sırasında hata: {ex.Message}", "Hata", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                if (btn != null)
+                {
+                    btn.IsEnabled = true;
+                    btn.Content = "Kütüphaneden Hesap Keşfet";
+                }
+            }
+        }
+
         private async void RefreshIptvStats_Click(object sender, RoutedEventArgs e)
         {
             var btn = sender as Button;
             if (btn != null)
             {
                 btn.IsEnabled = false;
-                btn.Content = "⏳ Güncelleniyor...";
+                btn.Content = "Güncelleniyor...";
             }
 
             try
@@ -372,7 +462,7 @@ namespace StreamMesh.UI.Views
                 if (btn != null)
                 {
                     btn.IsEnabled = true;
-                    btn.Content = "🔄 Bilgileri ve İstatistikleri Güncelle";
+                    btn.Content = "Bilgileri ve İstatistikleri Güncelle";
                 }
             }
         }
@@ -381,7 +471,7 @@ namespace StreamMesh.UI.Views
         {
             if (!_isServerRunning)
             {
-                int port = int.TryParse(ServerPortBox.Text, out int p) ? p : 8080;
+                int port = int.TryParse(ServerPortBox.Text, out int p) ? p : 8088;
                 ViewModel.ServerPort = port.ToString();
                 _db.SetSetting("ServerPort", port.ToString());
 
@@ -404,7 +494,7 @@ namespace StreamMesh.UI.Views
 
         private void RepairNetwork_Click(object sender, RoutedEventArgs e)
         {
-            int currentPort = StreamMesh.App.Server?.Port ?? (int.TryParse(ServerPortBox?.Text, out int p) ? p : 8080);
+            int currentPort = StreamMesh.App.Server?.Port ?? (int.TryParse(ServerPortBox?.Text, out int p) ? p : 8088);
             
             bool result = StreamMesh.Core.Network.MediaServer.RepairNetworkAclAndFirewall(currentPort);
 
@@ -439,7 +529,7 @@ namespace StreamMesh.UI.Views
 
             ServerControlBtn.Content = _isServerRunning ? "Sunucuyu Durdur" : "Sunucuyu Başlat";
 
-            int currentPort = StreamMesh.App.Server?.Port ?? (int.TryParse(ServerPortBox?.Text, out int p) ? p : 8080);
+            int currentPort = StreamMesh.App.Server?.Port ?? (int.TryParse(ServerPortBox?.Text, out int p) ? p : 8088);
             string portStr = currentPort.ToString();
 
             if (ServerPortBox != null && ServerPortBox.Text != portStr)
@@ -661,14 +751,14 @@ namespace StreamMesh.UI.Views
             ViewModel.SaveSettings();
             string audioNorm = AudioNormCheck.IsChecked == true ? "true" : "false";
             string sharpen = VideoSharpenCheck.IsChecked == true ? "true" : "false";
-            _db.SetSetting("FlyleafCache", CachingBox.Text ?? "2500");
-            _db.SetSetting("FlyleafHwAccel", HwAccelCheck.IsChecked == true ? "true" : "false");
-            _db.SetSetting("FlyleafAudioNorm", audioNorm);
+            bool tvMode = TvModeCheck.IsChecked == true;
+            _db.SetSetting("MpvCache", CachingBox.Text ?? "3500");
+            _db.SetSetting("MpvHwAccel", HwAccelCheck.IsChecked == true ? "true" : "false");
             _db.SetSetting("AudioNormEnabled", audioNorm);
-            _db.SetSetting("FlyleafSharpen", sharpen);
             _db.SetSetting("VideoEnhanceEnabled", sharpen);
-            _db.SetSetting("FlyleafUserAgent", UserAgentBox.Text ?? "");
-            _db.SetSetting("TvMode", TvModeCheck.IsChecked == true ? "true" : "false");
+            _db.SetSetting("MpvUserAgent", UserAgentBox.Text ?? "");
+            _db.SetSetting("TvMode", tvMode ? "true" : "false");
+            MainWindow.Instance?.ApplyTvModeSetting(tvMode);
             System.Windows.MessageBox.Show("Ayarlar kaydedildi. Değişiklikler sonraki kanal açılışında uygulanacaktır.");
         }
 

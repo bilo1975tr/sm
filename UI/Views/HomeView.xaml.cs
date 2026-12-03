@@ -38,9 +38,11 @@ namespace StreamMesh.UI.Views
             DataContext = _vm;
         }
 
+        public Channel? GetAdjacentChannel(Channel? current, int offset) => _vm.GetAdjacentChannel(current, offset);
+
         private void Card_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
         {
-            if (!_vm.ShowVodHero && sender is FrameworkElement fe && fe.DataContext is Channel item)
+            if (sender is FrameworkElement fe && fe.DataContext is Channel item)
             {
                 _vm.CurrentBackdrop = !string.IsNullOrEmpty(item.BackdropUrl) ? item.BackdropUrl : item.PrimaryLogoUrl;
             }
@@ -48,17 +50,7 @@ namespace StreamMesh.UI.Views
 
         private void OpenVodItem(Channel item)
         {
-            if (item is SeriesGroup series)
-            {
-                var seriesWin = new SeriesDetailsWindow(series);
-                seriesWin.Owner = Window.GetWindow(this);
-                seriesWin.ShowDialog();
-                return;
-            }
-
-            var details = new MediaDetailsWindow(item);
-            details.Owner = Window.GetWindow(this);
-            details.Show();
+            MainWindow.Instance?.OpenVodDetails(item);
         }
 
         private void Card_Click(object sender, MouseButtonEventArgs e)
@@ -75,7 +67,7 @@ namespace StreamMesh.UI.Views
                 {
                     if (item.IsVodMedia)
                     {
-                        _vm.SelectHeroItem(item, enrichIfMissing: true);
+                        OpenVodItem(item);
                         return;
                     }
 
@@ -89,24 +81,10 @@ namespace StreamMesh.UI.Views
             }
         }
 
-        // Drag & Drop Merge Logic (Live TV) + Double-click Detection (VOD)
+        // Drag & Drop Merge Logic (Live TV)
         private void Card_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             _dragStartPoint = e.GetPosition(null);
-
-            if (e.ClickCount >= 2 && sender is FrameworkElement fe && fe.DataContext is Channel item && item.IsVodMedia)
-            {
-                _suppressNextMouseUp = true;
-                e.Handled = true;
-                try
-                {
-                    OpenVodItem(item);
-                }
-                catch (Exception ex)
-                {
-                    LogService.LogError("HomeView.DoubleClick open VOD error", ex);
-                }
-            }
         }
 
         private void Card_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
@@ -138,56 +116,34 @@ namespace StreamMesh.UI.Views
             }
         }
 
-        private void HeroPlay_Click(object sender, RoutedEventArgs e)
-        {
-            var item = _vm.SelectedHeroItem;
-            if (item == null) return;
-
-            if (item is SeriesGroup series)
-            {
-                var seriesWin = new SeriesDetailsWindow(series);
-                seriesWin.Owner = Window.GetWindow(this);
-                seriesWin.ShowDialog();
-                return;
-            }
-
-            MainWindow.Instance?.LoadChannelToPlayer(item);
-        }
-
-        private void HeroDetails_Click(object sender, RoutedEventArgs e)
-        {
-            var item = _vm.SelectedHeroItem;
-            if (item == null) return;
-            OpenVodItem(item);
-        }
-
-        private async void HeroFav_Click(object sender, RoutedEventArgs e)
-        {
-            var item = _vm.SelectedHeroItem;
-            if (item == null) return;
-            await _vm.ToggleFavoriteAsync(item);
-        }
-
         private void ToggleSidebar_Click(object sender, RoutedEventArgs e)
         {
             _vm.ToggleGroupSidebar();
+        }
+
+        public void SelectCategory(string tag)
+        {
+            var inactiveBg = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#22293B"));
+            var activeBg = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#2563EB"));
+
+            foreach (var child in CategoryPanel.Children)
+            {
+                if (child is System.Windows.Controls.Button b)
+                {
+                    bool isMatch = string.Equals(b.Tag as string, tag, StringComparison.OrdinalIgnoreCase);
+                    b.Background = isMatch ? activeBg : inactiveBg;
+                    b.Foreground = System.Windows.Media.Brushes.White;
+                }
+            }
+
+            _vm.SetCategory(tag);
         }
 
         private void Category_Click(object sender, RoutedEventArgs e)
         {
             if (sender is System.Windows.Controls.Button btn && btn.Tag is string tag)
             {
-                foreach (var child in CategoryPanel.Children)
-                {
-                    if (child is System.Windows.Controls.Button b)
-                    {
-                        b.Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#334155"));
-                        b.Foreground = System.Windows.Media.Brushes.White;
-                    }
-                }
-                btn.Background = new SolidColorBrush((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#38bdf8"));
-                btn.Foreground = System.Windows.Media.Brushes.Black;
-                _vm.SetCategory(tag);
+                SelectCategory(tag);
             }
         }
 
@@ -244,9 +200,7 @@ namespace StreamMesh.UI.Views
             {
                 if (channel is SeriesGroup series)
                 {
-                    var seriesWin = new SeriesDetailsWindow(series);
-                    seriesWin.Owner = Window.GetWindow(this);
-                    seriesWin.ShowDialog();
+                    OpenVodItem(series);
                     return;
                 }
                 MainWindow.Instance?.LoadChannelToPlayer(channel);

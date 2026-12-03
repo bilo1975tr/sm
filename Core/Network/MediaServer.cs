@@ -24,7 +24,7 @@ namespace StreamMesh.Core.Network
         private HttpListener? _listener;
         private readonly DatabaseEngine _db = DatabaseEngine.Instance;
         private bool _isRunning = false;
-        private int _port = 8080;
+        private int _port = 8088;
 
         // Shared HttpClient for proxying and smart routing to prevent socket exhaustion
         private static readonly HttpClient _proxyClient = new HttpClient(new HttpClientHandler
@@ -420,7 +420,7 @@ namespace StreamMesh.Core.Network
                 {
                     await ServeChannelsJson(res);
                 }
-                else if (path == "/proxy")
+                else if (path == "/proxy" || path == "/api/proxy")
                 {
                     await ServeProxyStream(req, res);
                 }
@@ -538,26 +538,47 @@ namespace StreamMesh.Core.Network
 
             using var cts = new CancellationTokenSource();
 
-            // Unified routing via StreamResolverRegistry
-            try
-            {
-                string resolvedUrl = await StreamResolverRegistry.Instance.ResolveStreamAsync(ch.Url, ch, cts.Token);
-                if (!string.IsNullOrEmpty(resolvedUrl))
-                {
-                    if (resolvedUrl.Contains(":6878/ace/"))
-                    {
-                        var ace = new AceEngine();
-                        AceStreamService.Instance.RegisterSession(ace.ExtractAceId(ch.Url));
-                    }
+            // Resolve special sources (AceStream, YouTube, Stalker, or already-proxied loopback URLs)
+            // Never redirect a LAN client to 127.0.0.1/localhost; relay it through MediaServer instead.
+            bool isSpecialSource =
+                string.Equals(ch.SourceType, "ACESTREAM", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(ch.SourceType, "YOUTUBE", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(ch.SourceType, "STALKER", StringComparison.OrdinalIgnoreCase) ||
+                AceEngine.Instance.IsAceStreamUrl(ch.Url) ||
+                ch.Url.Contains("youtube.com", StringComparison.OrdinalIgnoreCase) ||
+                ch.Url.Contains("youtu.be", StringComparison.OrdinalIgnoreCase) ||
+                ch.Url.StartsWith("stalker://", StringComparison.OrdinalIgnoreCase) ||
+                ch.Url.Contains("127.0.0.1:48931", StringComparison.OrdinalIgnoreCase) ||
+                ch.Url.Contains("127.0.0.1:6878", StringComparison.OrdinalIgnoreCase);
 
-                    res.Redirect(resolvedUrl);
-                    res.StatusCode = (int)HttpStatusCode.Redirect;
-                    return;
-                }
-            }
-            catch (Exception ex)
+            if (isSpecialSource)
             {
-                LogService.LogError($"SmartRouter: Route error for {ch.PrimaryName}", ex);
+                try
+                {
+                    string resolvedUrl = await StreamResolverRegistry.Instance.ResolveStreamAsync(ch.Url, ch, cts.Token);
+                    if (!string.IsNullOrEmpty(resolvedUrl))
+                    {
+                        if (resolvedUrl.Contains(":6878/ace/"))
+                        {
+                            var ace = new AceEngine();
+                            AceStreamService.Instance.RegisterSession(ace.ExtractAceId(ch.Url));
+                        }
+
+                        if (resolvedUrl.Contains("127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+                            resolvedUrl.Contains("localhost", StringComparison.OrdinalIgnoreCase))
+                        {
+                            await ProxyDirectUrlAsync(resolvedUrl, req, res);
+                            return;
+                        }
+
+                        await ProxyDirectUrlAsync(resolvedUrl, req, res);
+                        return;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogService.LogError($"SmartRouter: Route error for {ch.PrimaryName}", ex);
+                }
             }
 
             // 3. MULTI-SOURCE & DIRECT IPTV ROUTE (With Failover & Custom Headers)
@@ -762,7 +783,7 @@ namespace StreamMesh.Core.Network
 
         private async Task ProxyDirectUrlAsync(string targetUrl, HttpListenerRequest req, HttpListenerResponse res)
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var headerCts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             try
             {
                 var request = new HttpRequestMessage(HttpMethod.Get, targetUrl);
@@ -773,8 +794,9 @@ namespace StreamMesh.Core.Network
                     request.Headers.TryAddWithoutValidation("Range", req.Headers["Range"]);
                 }
 
-                using var response = await _proxyClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-                await RelayHttpResponseAsync(response, targetUrl, req, res, cts.Token);
+                // Timeout only bounds connection/headers; ongoing live/VOD stream copy runs until client closes or upstream ends.
+                using var response = await _proxyClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headerCts.Token);
+                await RelayHttpResponseAsync(response, targetUrl, req, res, CancellationToken.None);
             }
             catch (Exception ex)
             {
@@ -832,7 +854,7 @@ namespace StreamMesh.Core.Network
 
         private async Task ServeM3u(HttpListenerRequest req, HttpListenerResponse res, bool isDirect = false)
         {
-            var channels = await _db.GetAllChannelsAsync();
+            var channels = await _db.GetLightweightChannelsAsync();
             string? reqHost = req.Headers["Host"];
             string lanIp = GetPrimaryLocalIPv4Address();
             string host = !string.IsNullOrWhiteSpace(reqHost) ? reqHost : $"{lanIp}:{_port}";
@@ -886,7 +908,7 @@ namespace StreamMesh.Core.Network
 
         private async Task ServeChannelsJson(HttpListenerResponse res)
         {
-            var channels = await _db.GetAllChannelsAsync();
+            var channels = await _db.GetLightweightChannelsAsync();
             var payload = channels.Select(c => new
             {
                 c.Id,
@@ -1193,7 +1215,7 @@ namespace StreamMesh.Core.Network
 
         private async Task ServeApiEpgBatch(HttpListenerRequest req, HttpListenerResponse res)
         {
-            var channels = await _db.GetAllChannelsAsync();
+            var channels = await _db.GetLightweightChannelsAsync();
             var epgService = new EpgService();
             var epgDict = await epgService.GetCurrentEpgsAsync(channels);
 
@@ -1228,7 +1250,7 @@ namespace StreamMesh.Core.Network
                 return;
             }
 
-            var channels = (await _db.GetAllChannelsAsync())
+            var channels = (await _db.GetLightweightChannelsAsync())
                 .Where(c => string.Equals(c.Category, "TV", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(c.Category))
                 .Take(200)
                 .ToList();

@@ -21,10 +21,15 @@ namespace StreamMesh.Core.Media
         public static void MarkAccountFailed(IptvAccountInfo account, bool markHostFailed = false) =>
             IptvHostFilter.MarkAccountFailed(account, markHostFailed);
 
-        public static Task<bool> FastCheckHostIsIptvAsync(IptvAccountInfo account, int timeoutMs = 1500) =>
+        public static void ClearTransientFailureCaches() => IptvHostFilter.ClearTransientFailureCaches();
+
+        public static Task<AccountProbeResult> ProbeHostAndVerifyAsync(IptvAccountInfo account, int timeoutMs = 3200) =>
+            IptvAccountVerifier.ProbeHostAndVerifyAsync(account, timeoutMs);
+
+        public static Task<bool> FastCheckHostIsIptvAsync(IptvAccountInfo account, int timeoutMs = 3000) =>
             IptvAccountVerifier.FastCheckHostIsIptvAsync(account, timeoutMs);
 
-        public static Task<bool> FastVerifyAccountAsync(IptvAccountInfo account, int timeoutMs = 1500) =>
+        public static Task<bool> FastVerifyAccountAsync(IptvAccountInfo account, int timeoutMs = 3200) =>
             IptvAccountVerifier.FastVerifyAccountAsync(account, timeoutMs);
 
         public static IptvAccountInfo? ParseAccountFromUrl(string url) => IptvUrlParser.ParseAccountFromUrl(url);

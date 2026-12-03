@@ -107,6 +107,22 @@ namespace StreamMesh.Core.Database
 
             if (GetSetting("InitialStartupMaintenanceV2Done", "false") == "true")
             {
+                if (GetSetting("IptvDiscoveryV5Done", "false") != "true")
+                {
+                    await Task.Delay(12000).ConfigureAwait(false);
+                    try
+                    {
+                        await DiscoverAndSyncAccountsFromChannelsAsync().ConfigureAwait(false);
+                        SetSetting("IptvDiscoveryV2Done", "true");
+                        SetSetting("IptvDiscoveryV3Done", "true");
+                        SetSetting("IptvDiscoveryV4Done", "true");
+                        SetSetting("IptvDiscoveryV5Done", "true");
+                    }
+                    catch (Exception ex)
+                    {
+                        LogService.LogWarning($"DatabaseEngine: Startup IPTV discovery V5 warning: {ex.Message}");
+                    }
+                }
                 return; // Bakım daha önce yapılmış, her açılışta sistemi yorma
             }
 
@@ -165,11 +181,15 @@ namespace StreamMesh.Core.Database
                     SetSetting("InitialDeduplicationDone", "true");
                 }
 
-                // 4. Discover IPTV Accounts (Only once)
-                if (GetSetting("InitialIptvDiscoveryDone", "false") != "true")
+                // 4. Discover IPTV Accounts (Re-run if V5 hasn't run yet or if no accounts have been discovered yet)
+                if (GetSetting("IptvDiscoveryV5Done", "false") != "true" || GetAllIptvAccounts().Count == 0)
                 {
                     await DiscoverAndSyncAccountsFromChannelsAsync().ConfigureAwait(false);
                     SetSetting("InitialIptvDiscoveryDone", "true");
+                    SetSetting("IptvDiscoveryV2Done", "true");
+                    SetSetting("IptvDiscoveryV3Done", "true");
+                    SetSetting("IptvDiscoveryV4Done", "true");
+                    SetSetting("IptvDiscoveryV5Done", "true");
                 }
 
                 SetSetting("InitialStartupMaintenanceV2Done", "true");
@@ -273,6 +293,7 @@ namespace StreamMesh.Core.Database
             try
             {
                 CleanupDuplicateIptvAccounts();
+                IptvAccountHelper.ClearTransientFailureCaches();
 
                 progressCallback?.Invoke("Kayıtlı IPTV hesapları kontrol ediliyor...", 95.0);
 
@@ -293,81 +314,156 @@ namespace StreamMesh.Core.Database
                 var existingAccs = GetAllIptvAccounts();
                 var existingKeys = new HashSet<string>(existingAccs.Select(a => $"{a.Username?.Trim()}@{IptvAccountHelper.ExtractHostAndPort(a.ServerUrl)}".ToLowerInvariant()), StringComparer.OrdinalIgnoreCase);
 
-                progressCallback?.Invoke("Veritabanındaki IPTV sağlayıcı adresleri taranıyor...", 95.2);
-                var urlList = await _channels.GetAllStreamUrlsForDiscoveryAsync();
-                
-                // 1. Host bazlı gruplama (Host-First Deduplication)
-                // 60.000 link yerine benzersiz sağlayıcı host adresleri altında aday hesapları topla
-                var hostCandidates = new Dictionary<string, List<IptvAccountInfo>>(StringComparer.OrdinalIgnoreCase);
+                progressCallback?.Invoke("Veritabanındaki Xtream IPTV adayları ayrıştırılıyor...", 95.2);
+                var discoveryEntries = await _channels.GetStreamDiscoveryEntriesAsync().ConfigureAwait(false);
 
-                foreach (var u in urlList)
+                // 1. Host bazlı gruplama, tekrar sayısı takibi ve sıfır-istek Xtream sınıflandırması
+                var hostCandidates = new Dictionary<string, Dictionary<string, (IptvAccountInfo Account, int Count)>>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var entry in discoveryEntries)
                 {
-                    if (string.IsNullOrWhiteSpace(u)) continue;
-                    var split = u.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
-                    foreach (var raw in split)
+                    string hintUa = "";
+                    if (!string.IsNullOrWhiteSpace(entry.RawM3uBlock))
                     {
-                        var acc = IptvAccountHelper.ParseAccountFromUrl(raw);
-                        if (acc == null || string.IsNullOrWhiteSpace(acc.Username)) continue;
+                        var uaAttr = System.Text.RegularExpressions.Regex.Match(entry.RawM3uBlock, @"(?:tvg-agent|http-user-agent|user-agent)=[""']([^""']+)[""']", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                        if (uaAttr.Success) hintUa = uaAttr.Groups[1].Value.Trim();
+                    }
 
-                        string hostKey = IptvAccountHelper.ExtractHostAndPort(acc.HostWithPort).ToLowerInvariant();
-                        if (string.IsNullOrWhiteSpace(hostKey) || IptvAccountHelper.IsIgnoredHost(hostKey)) continue;
-
-                        string checkKey = $"{acc.Username?.Trim()}@{hostKey}".ToLowerInvariant();
-                        if (existingKeys.Contains(checkKey)) continue;
-
-                        if (!hostCandidates.TryGetValue(hostKey, out var accList))
+                    var sourceStrings = new[] { entry.Url, entry.PlaylistUrl };
+                    foreach (var u in sourceStrings)
+                    {
+                        if (string.IsNullOrWhiteSpace(u)) continue;
+                        var split = u.Split(new[] { "||", ",", ";", "\r", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+                        foreach (var raw in split)
                         {
-                            accList = new List<IptvAccountInfo>();
-                            hostCandidates[hostKey] = accList;
-                        }
+                            var acc = IptvAccountHelper.ParseAccountFromUrl(raw);
+                            if (acc == null || string.IsNullOrWhiteSpace(acc.Username)) continue;
 
-                        if (!accList.Any(x => x.SignatureKey == acc.SignatureKey) && accList.Count < 3)
-                        {
-                            accList.Add(acc);
+                            if (string.IsNullOrWhiteSpace(acc.PreferredUserAgent) && !string.IsNullOrWhiteSpace(hintUa))
+                            {
+                                acc.PreferredUserAgent = hintUa;
+                            }
+
+                            string hostKey = IptvAccountHelper.ExtractHostAndPort(acc.HostWithPort).ToLowerInvariant();
+                            if (string.IsNullOrWhiteSpace(hostKey) || IptvAccountHelper.IsIgnoredHost(hostKey)) continue;
+
+                            string checkKey = $"{acc.Username.Trim()}@{hostKey}".ToLowerInvariant();
+                            if (existingKeys.Contains(checkKey)) continue;
+
+                            if (!hostCandidates.TryGetValue(hostKey, out var credMap))
+                            {
+                                credMap = new Dictionary<string, (IptvAccountInfo Account, int Count)>(StringComparer.OrdinalIgnoreCase);
+                                hostCandidates[hostKey] = credMap;
+                            }
+
+                            if (credMap.TryGetValue(acc.SignatureKey, out var existingEntry))
+                            {
+                                if (acc.ConfidenceScore > existingEntry.Account.ConfidenceScore)
+                                    existingEntry.Account.ConfidenceScore = acc.ConfidenceScore;
+                                if (string.IsNullOrWhiteSpace(existingEntry.Account.PreferredUserAgent) && !string.IsNullOrWhiteSpace(acc.PreferredUserAgent))
+                                    existingEntry.Account.PreferredUserAgent = acc.PreferredUserAgent;
+                                credMap[acc.SignatureKey] = (existingEntry.Account, existingEntry.Count + 1);
+                            }
+                            else if (credMap.Count < 500)
+                            {
+                                credMap[acc.SignatureKey] = (acc, 1);
+                            }
                         }
                     }
                 }
 
                 bool addedAny = false;
+                var newlySavedAccounts = new List<IptvAccount>();
 
                 if (hostCandidates.Count > 0)
                 {
-                    var candidatesToTest = hostCandidates.Take(15).ToList();
-                    progressCallback?.Invoke($"Keşfedilen {candidatesToTest.Count} sağlayıcı sunucusu test ediliyor...", 95.5);
+                    // Skor + kanal tekrar sayısına göre sırala (prefix-less :80 sağlayıcıları asla elenmez)
+                    var candidatesToTest = hostCandidates
+                        .Select(kvp =>
+                        {
+                            int maxScore = kvp.Value.Values.Max(x => x.Account.ConfidenceScore);
+                            int totalOcc = kvp.Value.Values.Sum(x => x.Count);
+                            int occBonus = totalOcc >= 20 ? 18 : (totalOcc >= 5 ? 12 : (totalOcc >= 2 ? 6 : 0));
+                            return new
+                            {
+                                Host = kvp.Key,
+                                Priority = maxScore + occBonus,
+                                TotalOccurrences = totalOcc,
+                                Credentials = kvp.Value.Values
+                                    .OrderByDescending(x => x.Count)
+                                    .ThenByDescending(x => x.Account.ConfidenceScore)
+                                    .Take(25)
+                                    .Select(x => x.Account)
+                                    .ToList()
+                            };
+                        })
+                        .OrderByDescending(x => x.Priority)
+                        .ThenByDescending(x => x.TotalOccurrences)
+                        .Take(2000)
+                        .ToList();
+
+                    LogService.LogInfo($"[DatabaseEngine] {candidatesToTest.Count} adet Xtream adayı sunucu tespit edildi (Toplam {discoveryEntries.Count} kayıt içinden filtrelendi). Doğrulama başlatılıyor...");
+                    progressCallback?.Invoke($"Filtrelenen {candidatesToTest.Count} Xtream adayı sunucu test ediliyor...", 95.5);
 
                     var verifiedAccounts = new System.Collections.Concurrent.ConcurrentBag<IptvAccountInfo>();
                     int hostIndex = 0;
-                    using var sem = new System.Threading.SemaphoreSlim(5);
+                    int totalHosts = candidatesToTest.Count;
+                    int cntVerified = 0, cntExpiredXtream = 0, cntNotXtream = 0, cntUnreachable = 0;
+                    using var sem = new System.Threading.SemaphoreSlim(12);
 
-                    var testTasks = candidatesToTest.Select(async kvp =>
+                    var testTasks = candidatesToTest.Select(async entry =>
                     {
                         await sem.WaitAsync().ConfigureAwait(false);
                         try
                         {
                             int idx = System.Threading.Interlocked.Increment(ref hostIndex);
-                            string host = kvp.Key;
-                            var accs = kvp.Value;
-                            double pct = 95.5 + ((double)idx / candidatesToTest.Count) * 1.5;
+                            var accs = entry.Credentials;
+                            double pct = 95.5 + ((double)idx / totalHosts) * 2.5;
 
-                            var firstAcc = accs[0];
-                            progressCallback?.Invoke($"Sağlayıcı doğrulanıyor ({idx}/{candidatesToTest.Count}): {firstAcc.HostWithPort}...", pct);
+                            progressCallback?.Invoke($"Xtream sunucusu doğrulanıyor ({idx}/{totalHosts}): {accs[0].HostWithPort}...", pct);
 
-                            bool isRealIptvHost = await IptvAccountHelper.FastCheckHostIsIptvAsync(firstAcc, 1200).ConfigureAwait(false);
-                            if (isRealIptvHost)
+                            bool foundValid = false;
+                            Core.Media.Iptv.HostProbeOutcome lastOutcome = Core.Media.Iptv.HostProbeOutcome.UnreachableOrTimeout;
+                            int testedCount = 0;
+
+                            foreach (var acc in accs)
                             {
-                                foreach (var acc in accs)
+                                testedCount++;
+                                var probe = await IptvAccountHelper.ProbeHostAndVerifyAsync(acc, 4500).ConfigureAwait(false);
+                                lastOutcome = probe.HostOutcome;
+
+                                if (probe.HostOutcome == Core.Media.Iptv.HostProbeOutcome.ConfirmedNotXtream ||
+                                    probe.HostOutcome == Core.Media.Iptv.HostProbeOutcome.UnreachableOrTimeout)
                                 {
-                                    bool isValid = await IptvAccountHelper.FastVerifyAccountAsync(acc, 1500).ConfigureAwait(false);
-                                    if (isValid)
-                                    {
-                                        verifiedAccounts.Add(acc);
-                                        break;
-                                    }
+                                    // Sunucu Xtream değil veya şu an erişilemiyor -> diğer kimliklerle vakit kaybetme
+                                    break;
                                 }
+
+                                if (probe.IsValidAccount)
+                                {
+                                    verifiedAccounts.Add(acc);
+                                    foundValid = true;
+                                    break;
+                                }
+                            }
+
+                            if (foundValid)
+                            {
+                                System.Threading.Interlocked.Increment(ref cntVerified);
+                            }
+                            else if (lastOutcome == Core.Media.Iptv.HostProbeOutcome.ConfirmedXtreamHost)
+                            {
+                                System.Threading.Interlocked.Increment(ref cntExpiredXtream);
+                                LogService.LogInfo($"[XtreamDiscovery] {entry.Host} Xtream sunucusu ancak tüm test edilen kimlikler ({testedCount}/{accs.Count}) süresi dolmuş/geçersiz.");
+                            }
+                            else if (lastOutcome == Core.Media.Iptv.HostProbeOutcome.ConfirmedNotXtream)
+                            {
+                                System.Threading.Interlocked.Increment(ref cntNotXtream);
                             }
                             else
                             {
-                                IptvAccountHelper.MarkAccountFailed(firstAcc, markHostFailed: true);
+                                System.Threading.Interlocked.Increment(ref cntUnreachable);
+                                LogService.LogInfo($"[XtreamDiscovery] {entry.Host} erişilemedi veya zaman aşımı (denenen kimlik: {testedCount}).");
                             }
                         }
                         catch { }
@@ -375,22 +471,26 @@ namespace StreamMesh.Core.Database
                     });
 
                     await Task.WhenAll(testTasks).ConfigureAwait(false);
+                    LogService.LogInfo($"[XtreamDiscovery] Tarama Özeti -> Doğrulanan: {cntVerified}, Süresi Dolmuş/Geçersiz Xtream: {cntExpiredXtream}, Xtream Değil: {cntNotXtream}, Erişilemedi/Timeout: {cntUnreachable}");
 
-                    // Doğrulanan IPTV hesaplarını hızlıca IptvAccounts tablosuna kaydet (Kütüphanede Sağlayıcı Sekmesi oluşsun)
+                    // Doğrulanan IPTV hesaplarını IptvAccounts tablosuna kaydet
                     foreach (var acc in verifiedAccounts)
                     {
                         string hostOnly = IptvAccountHelper.ExtractHostAndPort(acc.HostWithPort);
-                        string checkKey = $"{acc.Username?.Trim()}@{hostOnly}".ToLowerInvariant();
+                        string checkKey = $"{acc.Username.Trim()}@{hostOnly}".ToLowerInvariant();
 
                         if (!existingKeys.Contains(checkKey))
                         {
-                            string scheme = acc.HostWithPort.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || 
-                                            acc.HostWithPort.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "" : "http://";
-                            string serverUrl = $"{scheme}{acc.HostWithPort.TrimEnd('/')}";
+                            string schemePrefix = string.Equals(acc.Scheme, "https", StringComparison.OrdinalIgnoreCase) ? "https://" : "http://";
+                            string serverUrl = (acc.HostWithPort.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                                                acc.HostWithPort.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                                ? acc.HostWithPort.TrimEnd('/')
+                                : $"{schemePrefix}{hostOnly}";
+
                             var newAcc = new IptvAccount
                             {
                                 Id = Guid.NewGuid().ToString(),
-                                Name = $"{acc.Username} ({acc.HostWithPort})",
+                                Name = $"{acc.Username} ({hostOnly})",
                                 ServerUrl = serverUrl,
                                 Username = acc.Username ?? "",
                                 Password = acc.Password ?? "",
@@ -399,10 +499,25 @@ namespace StreamMesh.Core.Database
                             };
                             SaveIptvAccount(newAcc);
                             existingKeys.Add(checkKey);
+                            newlySavedAccounts.Add(newAcc);
                             addedAny = true;
                             LogService.LogInfo($"[DatabaseEngine] IPTV hesabı doğrulandı ve IptvAccounts tablosuna kaydedildi: {newAcc.Name}");
                         }
                     }
+                }
+
+                // Yeni keşfedilen hesapların kalan gün / kanal sayısı / VOD bilgilerini çek (hata durumunda hesabı silme)
+                if (newlySavedAccounts.Count > 0)
+                {
+                    try
+                    {
+                        var xtream = new XtreamService();
+                        foreach (var acc in newlySavedAccounts)
+                        {
+                            try { await xtream.SyncAccountAsync(acc, removeIfInvalid: false).ConfigureAwait(false); } catch { }
+                        }
+                    }
+                    catch { }
                 }
 
                 if (addedAny && !SuppressEvents)
@@ -428,6 +543,7 @@ namespace StreamMesh.Core.Database
         // Channel delegators
         public async Task<List<Channel>> GetSeriesEpisodesAsync(string seriesBaseName) => await _channels.GetSeriesEpisodesAsync(seriesBaseName);
         public async Task<List<Channel>> GetAllChannelsAsync() => await _channels.GetAllChannelsAsync();
+        public async Task<List<Channel>> GetLightweightChannelsAsync() => await _channels.GetLightweightChannelsAsync();
         public async Task<Channel?> GetChannelByIdAsync(string id) => await _channels.GetChannelByIdAsync(id);
         public async Task<List<Channel>> GetPendingMetadataChannelsAsync(int limit = 50) => await _channels.GetPendingMetadataChannelsAsync(limit);
         public async Task SaveChannelAsync(Channel ch, bool notifyUpdated = true) => await _channels.SaveChannelAsync(ch, notifyUpdated);

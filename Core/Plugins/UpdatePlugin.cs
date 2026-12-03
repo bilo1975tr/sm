@@ -15,7 +15,7 @@ namespace StreamMesh.Core.Plugins
         public override string Version => "1.4.0";
         public override string Icon => "🆙";
 
-        private string _lastCheckedVersion = "0.1.0";
+        private string _lastCheckedVersion = UpdateService.GetCurrentVersion();
         private bool _isUpdateAvailable = false;
 
         public UpdatePlugin()
@@ -59,8 +59,10 @@ namespace StreamMesh.Core.Plugins
                     else
                     {
                         _isUpdateAvailable = false;
+                        string currentVer = UpdateService.GetCurrentVersion();
+                        _lastCheckedVersion = currentVer;
                         SetStatus("Aktif", "En güncel sürümdesiniz.");
-                        return "✅ Tebrikler! StreamMesh'in en güncel sürümünü (v0.1.0) kullanıyorsunuz.";
+                        return $"✅ Tebrikler! StreamMesh'in en güncel sürümünü (v{currentVer}) kullanıyorsunuz.";
                     }
                 }
                 catch (Exception ex)

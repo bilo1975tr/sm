@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -16,21 +17,62 @@ namespace StreamMesh.Converters
 {
     public class LogoCacheConverter : IValueConverter
     {
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, BitmapImage> _memoryBitmapCache =
-            new(StringComparer.OrdinalIgnoreCase);
-        private const int MaxMemoryBitmapCacheEntries = 256;
+        private const int MaxMemoryBitmapCacheEntries = 512;
+        private static readonly object _lruLock = new();
+        private static readonly Dictionary<string, LinkedListNode<(string Key, BitmapImage Value)>> _lruMap = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly LinkedList<(string Key, BitmapImage Value)> _lruList = new();
+        private static readonly SemaphoreSlim _downloadThrottle = new(8, 8);
 
         private static string CacheDirectory =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StreamMesh", "logos", "cache");
 
+        public static BitmapImage? TryGetMemoryCached(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            var candidates = raw.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                                .Select(s => s.Trim())
+                                .Where(s => !string.IsNullOrEmpty(s));
+
+            lock (_lruLock)
+            {
+                foreach (var key in candidates)
+                {
+                    if (_lruMap.TryGetValue(key, out var node))
+                    {
+                        _lruList.Remove(node);
+                        _lruList.AddFirst(node);
+                        return node.Value.Value;
+                    }
+                }
+            }
+            return null;
+        }
+
         private static void CacheBitmapInMemory(string key, BitmapImage bmp)
         {
             if (string.IsNullOrWhiteSpace(key) || bmp == null || !bmp.IsFrozen) return;
-            if (_memoryBitmapCache.Count >= MaxMemoryBitmapCacheEntries)
+
+            lock (_lruLock)
             {
-                _memoryBitmapCache.Clear();
+                if (_lruMap.TryGetValue(key, out var existingNode))
+                {
+                    _lruList.Remove(existingNode);
+                    existingNode.Value = (key, bmp);
+                    _lruList.AddFirst(existingNode);
+                    return;
+                }
+
+                while (_lruMap.Count >= MaxMemoryBitmapCacheEntries && _lruList.Last != null)
+                {
+                    var last = _lruList.Last;
+                    _lruList.RemoveLast();
+                    _lruMap.Remove(last.Value.Key);
+                }
+
+                var newNode = new LinkedListNode<(string Key, BitmapImage Value)>((key, bmp));
+                _lruList.AddFirst(newNode);
+                _lruMap[key] = newNode;
             }
-            _memoryBitmapCache[key] = bmp;
         }
 
         public static string GetDiskCachePath(string url)
@@ -62,8 +104,8 @@ namespace StreamMesh.Converters
         {
             try
             {
-                if (_memoryBitmapCache.TryGetValue(pathOrUrl, out var memCached))
-                    return memCached;
+                var memCached = TryGetMemoryCached(pathOrUrl);
+                if (memCached != null) return memCached;
 
                 if (Uri.TryCreate(pathOrUrl, UriKind.Absolute, out var uriResult) &&
                     (uriResult.Scheme == Uri.UriSchemeHttp || uriResult.Scheme == Uri.UriSchemeHttps))
@@ -85,36 +127,47 @@ namespace StreamMesh.Converters
                         }
                     }
 
-                    using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(5000));
-                    using var req = new HttpRequestMessage(HttpMethod.Get, uriResult);
-                    req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) StreamMesh/1.0");
-                    using var resp = await MediaHttpClient.Client.SendAsync(req, HttpCompletionOption.ResponseContentRead, cts.Token).ConfigureAwait(false);
-                    if (!resp.IsSuccessStatusCode) return null;
-
-                    string contentType = resp.Content.Headers.ContentType?.MediaType ?? "";
-                    if (contentType.Contains("svg", StringComparison.OrdinalIgnoreCase) ||
-                        contentType.Contains("html", StringComparison.OrdinalIgnoreCase) ||
-                        contentType.Contains("text", StringComparison.OrdinalIgnoreCase))
+                    await _downloadThrottle.WaitAsync().ConfigureAwait(false);
+                    try
                     {
+                        var secondCheck = TryGetMemoryCached(pathOrUrl);
+                        if (secondCheck != null) return secondCheck;
+
+                        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(5000));
+                        using var req = new HttpRequestMessage(HttpMethod.Get, uriResult);
+                        req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) StreamMesh/1.0");
+                        using var resp = await MediaHttpClient.Client.SendAsync(req, HttpCompletionOption.ResponseContentRead, cts.Token).ConfigureAwait(false);
+                        if (!resp.IsSuccessStatusCode) return null;
+
+                        string contentType = resp.Content.Headers.ContentType?.MediaType ?? "";
+                        if (contentType.Contains("svg", StringComparison.OrdinalIgnoreCase) ||
+                            contentType.Contains("html", StringComparison.OrdinalIgnoreCase) ||
+                            contentType.Contains("text", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return null;
+                        }
+
+                        byte[] bytes = await resp.Content.ReadAsByteArrayAsync(cts.Token).ConfigureAwait(false);
+                        if (bytes == null || bytes.Length < 32 || bytes.Length > 8 * 1024 * 1024) return null;
+
+                        var bitmap = DecodeBytesFrozen(bytes);
+                        if (bitmap != null)
+                        {
+                            try
+                            {
+                                Directory.CreateDirectory(CacheDirectory);
+                                await File.WriteAllBytesAsync(cacheFile, bytes).ConfigureAwait(false);
+                            }
+                            catch { }
+                            CacheBitmapInMemory(pathOrUrl, bitmap);
+                            return bitmap;
+                        }
                         return null;
                     }
-
-                    byte[] bytes = await resp.Content.ReadAsByteArrayAsync(cts.Token).ConfigureAwait(false);
-                    if (bytes == null || bytes.Length < 32) return null;
-
-                    var bitmap = DecodeBytesFrozen(bytes);
-                    if (bitmap != null)
+                    finally
                     {
-                        try
-                        {
-                            Directory.CreateDirectory(CacheDirectory);
-                            await File.WriteAllBytesAsync(cacheFile, bytes).ConfigureAwait(false);
-                        }
-                        catch { }
-                        CacheBitmapInMemory(pathOrUrl, bitmap);
-                        return bitmap;
+                        _downloadThrottle.Release();
                     }
-                    return null;
                 }
 
                 // Local / file / pack fallback (already frozen)
@@ -137,6 +190,7 @@ namespace StreamMesh.Converters
                 var bitmap = new BitmapImage();
                 bitmap.BeginInit();
                 bitmap.StreamSource = ms;
+                bitmap.DecodePixelWidth = 360;
                 bitmap.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
                 bitmap.CacheOption = BitmapCacheOption.OnLoad;
                 bitmap.EndInit();
@@ -188,6 +242,7 @@ namespace StreamMesh.Converters
                         var bitmap = new BitmapImage();
                         bitmap.BeginInit();
                         bitmap.UriSource = uriResult;
+                        bitmap.DecodePixelWidth = 360;
                         bitmap.CacheOption = BitmapCacheOption.OnLoad;
                         bitmap.EndInit();
                         if (bitmap.CanFreeze) bitmap.Freeze();
@@ -200,6 +255,7 @@ namespace StreamMesh.Converters
                     var bitmap = new BitmapImage();
                     bitmap.BeginInit();
                     bitmap.UriSource = new Uri(Path.GetFullPath(pathOrUrl), UriKind.Absolute);
+                    bitmap.DecodePixelWidth = 360;
                     bitmap.CacheOption = BitmapCacheOption.OnLoad;
                     bitmap.EndInit();
                     if (bitmap.CanFreeze) bitmap.Freeze();
@@ -213,6 +269,7 @@ namespace StreamMesh.Converters
                     var bitmap = new BitmapImage();
                     bitmap.BeginInit();
                     bitmap.UriSource = new Uri(localBasePath, UriKind.Absolute);
+                    bitmap.DecodePixelWidth = 360;
                     bitmap.CacheOption = BitmapCacheOption.OnLoad;
                     bitmap.EndInit();
                     if (bitmap.CanFreeze) bitmap.Freeze();
@@ -225,6 +282,7 @@ namespace StreamMesh.Converters
                     var bitmap = new BitmapImage();
                     bitmap.BeginInit();
                     bitmap.UriSource = new Uri(appDataLogoPath, UriKind.Absolute);
+                    bitmap.DecodePixelWidth = 360;
                     bitmap.CacheOption = BitmapCacheOption.OnLoad;
                     bitmap.EndInit();
                     if (bitmap.CanFreeze) bitmap.Freeze();
@@ -239,37 +297,42 @@ namespace StreamMesh.Converters
         {
             try
             {
-                if (_memoryBitmapCache.TryGetValue(pathOrUrl, out var memCached))
-                    return memCached;
+                var memCached = TryGetMemoryCached(pathOrUrl);
+                if (memCached != null) return memCached;
 
                 if (Uri.TryCreate(pathOrUrl, UriKind.Absolute, out var uriResult) &&
                     (uriResult.Scheme == Uri.UriSchemeHttp || uriResult.Scheme == Uri.UriSchemeHttps))
                 {
                     if (pathOrUrl.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)) return null;
 
-                    // Serve immediately from disk cache if available
                     string cacheFile = GetDiskCachePath(pathOrUrl);
                     if (File.Exists(cacheFile))
                     {
                         var info = new FileInfo(cacheFile);
                         if (info.Length > 32 && (DateTime.Now - info.LastWriteTime).TotalDays < 30)
                         {
-                            var cached = DecodeBytesFrozen(File.ReadAllBytes(cacheFile));
-                            if (cached != null)
-                            {
-                                CacheBitmapInMemory(pathOrUrl, cached);
-                                return cached;
-                            }
+                            var bitmap = new BitmapImage();
+                            bitmap.BeginInit();
+                            bitmap.UriSource = new Uri(cacheFile, UriKind.Absolute);
+                            bitmap.DecodePixelWidth = 360;
+                            bitmap.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+                            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                            bitmap.EndInit();
+                            if (bitmap.CanFreeze) bitmap.Freeze();
+                            CacheBitmapInMemory(pathOrUrl, bitmap);
+                            return bitmap;
                         }
                     }
 
-                    var bitmap = new BitmapImage();
-                    bitmap.BeginInit();
-                    bitmap.UriSource = uriResult;
-                    bitmap.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-                    bitmap.CacheOption = BitmapCacheOption.Default;
-                    bitmap.EndInit();
-                    return bitmap;
+                    // Non-blocking fallback for direct Convert() callers: kick off background cache download
+                    _ = TryLoadFrozenBitmapAsync(pathOrUrl);
+                    var netBmp = new BitmapImage();
+                    netBmp.BeginInit();
+                    netBmp.UriSource = uriResult;
+                    netBmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+                    netBmp.CacheOption = BitmapCacheOption.Default;
+                    netBmp.EndInit();
+                    return netBmp;
                 }
 
                 var localBmp = TryLoadLocalOnlyBitmap(pathOrUrl);

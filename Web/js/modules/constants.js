@@ -141,21 +141,6 @@ export const DEFAULT_CATALOG = [
         isLive: true
     },
     {
-        id: "acestream_sample_1",
-        name: "AceStream P2P Canlı Spor",
-        category: "TV",
-        group: "Spor",
-        sourceType: "ACESTREAM",
-        quality: "720p HD",
-        logo: "https://upload.wikimedia.org/wikipedia/commons/thumb/1/1a/TRT_Spor_logo_2021.svg/320px-TRT_Spor_logo_2021.svg.png",
-        url: "http://127.0.0.1:6878/ace/getstream?infohash=d80e1a3f6b9c5d2e1a3f6b9c5d2e1a3f6b9c5d2e",
-        streamUrl: "/stream/acestream_sample_1",
-        epg: "Süper Lig P2P Canlı Yayın",
-        epgTime: "20:00 - 22:30",
-        nextEpg: "Maç Sonu Röportajlar",
-        isLive: true
-    },
-    {
         id: "big_buck_bunny",
         name: "Big Buck Bunny (Animasyon)",
         category: "Filmler",

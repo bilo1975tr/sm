@@ -1,20 +1,20 @@
         :root {
-            --bg-base: #07090e;
-            --bg-surface: #0e121a;
-            --bg-card: #151a24;
-            --bg-card-hover: #1f2635;
-            --primary: #0284c7;
-            --primary-glow: #38bdf8;
-            --accent: #6366f1;
-            --text-main: #f8fafc;
-            --text-muted: #94a3b8;
-            --border: rgba(255, 255, 255, 0.08);
-            --border-focus: #38bdf8;
-            --live-red: #ef4444;
-            --success: #10b981;
-            --warning: #f59e0b;
-            --fav-gold: #fbbf24;
-            --radius-lg: 12px;
+            --bg-base: #0F131C;
+            --bg-surface: #141925;
+            --bg-card: #1A202E;
+            --bg-card-hover: #22293B;
+            --primary: #2563EB;
+            --primary-glow: #3B82F6;
+            --accent: #3B82F6;
+            --text-main: #F1F5F9;
+            --text-muted: #94A3B8;
+            --border: #2B3447;
+            --border-focus: #3B82F6;
+            --live-red: #EF4444;
+            --success: #10B981;
+            --warning: #F59E0B;
+            --fav-gold: #F59E0B;
+            --radius-lg: 10px;
             --radius-md: 8px;
             --radius-sm: 6px;
         }
@@ -64,16 +64,15 @@
         .brand-icon {
             width: 36px;
             height: 36px;
-            background: linear-gradient(135deg, #0284c7, #1e1b4b);
+            background: var(--primary);
             border-radius: var(--radius-md);
             display: flex;
             align-items: center;
             justify-content: center;
-            border: 1px solid rgba(56, 189, 248, 0.4);
+            border: 1px solid var(--primary-glow);
             color: #fff;
             font-weight: 800;
             font-size: 15px;
-            box-shadow: 0 4px 12px rgba(2, 132, 199, 0.3);
         }
 
         .brand-title {
@@ -137,20 +136,19 @@
         .tab-btn:hover {
             color: #fff;
             background: var(--bg-card-hover);
-            border-color: rgba(56, 189, 248, 0.4);
+            border-color: var(--primary-glow);
         }
 
         .tab-btn.active {
             background: var(--primary);
             color: #fff;
             border-color: var(--primary-glow);
-            box-shadow: 0 2px 10px rgba(2, 132, 199, 0.4);
         }
 
         .tab-btn.fav-tab.active {
-            background: linear-gradient(135deg, #d97706, #f59e0b);
-            border-color: var(--fav-gold);
-            color: #000;
+            background: #D97706;
+            border-color: #F59E0B;
+            color: #fff;
         }
 
         /* Top Action Buttons */
@@ -534,9 +532,9 @@
         }
 
         .sub-pill:hover, .sub-pill.active {
-            background: rgba(56, 189, 248, 0.15);
+            background: rgba(37, 99, 235, 0.18);
             border-color: var(--primary-glow);
-            color: var(--primary-glow);
+            color: #93C5FD;
         }
 
         .panel-meta-row {
@@ -576,12 +574,12 @@
 
         .media-card:hover {
             background: var(--bg-card-hover);
-            border-color: rgba(56, 189, 248, 0.4);
+            border-color: rgba(59, 130, 246, 0.55);
             transform: translateY(-1px);
         }
 
         .media-card.active {
-            background: rgba(2, 132, 199, 0.18);
+            background: rgba(37, 99, 235, 0.18);
             border-color: var(--primary-glow);
             box-shadow: inset 0 0 0 1px var(--primary-glow);
         }
@@ -591,7 +589,6 @@
             outline: 2px solid var(--primary-glow);
             border-color: var(--primary-glow);
             background: var(--bg-card-hover);
-            box-shadow: 0 0 14px rgba(56, 189, 248, 0.5);
         }
 
         .card-thumb-wrap {
@@ -739,17 +736,17 @@
         }
 
         .btn-launch {
-            background: linear-gradient(135deg, var(--primary), var(--accent));
+            background: var(--primary);
             color: #fff;
-            border: none;
+            border: 1px solid var(--primary-glow);
             padding: 11px;
             border-radius: var(--radius-md);
             font-size: 13px;
             font-weight: 700;
             cursor: pointer;
-            transition: opacity 0.15s;
+            transition: background 0.15s;
         }
-        .btn-launch:hover { opacity: 0.9; }
+        .btn-launch:hover { background: var(--primary-glow); }
 
         .sample-chips {
             display: flex;
@@ -831,8 +828,8 @@
         }
 
         .plugins-modal-content {
-            background: #0e121a;
-            border: 1px solid rgba(255, 255, 255, 0.12);
+            background: var(--bg-surface);
+            border: 1px solid var(--border);
             border-radius: var(--radius-lg);
             width: 95%;
             max-width: 960px;
@@ -840,7 +837,7 @@
             display: flex;
             flex-direction: column;
             overflow: hidden;
-            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.6);
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.65);
         }
 
         .plugins-modal-header {
@@ -849,7 +846,7 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
-            background: rgba(14, 18, 26, 0.9);
+            background: var(--bg-base);
         }
 
         .modal-close-btn {
@@ -1017,7 +1014,7 @@
             flex-direction: column;
             gap: 10px;
             max-height: calc(88vh - 135px);
-            background: #090d16;
+            background: var(--bg-base);
         }
 
         .epg-guide-row {
@@ -1050,7 +1047,7 @@
             height: 36px;
             border-radius: 6px;
             object-fit: contain;
-            background: #0f172a;
+            background: #0F131C;
             padding: 3px;
             flex-shrink: 0;
         }
@@ -1080,9 +1077,9 @@
         }
 
         .epg-guide-time {
-            background: rgba(2, 132, 199, 0.18);
-            border: 1px solid rgba(56, 189, 248, 0.35);
-            color: var(--primary-glow);
+            background: rgba(37, 99, 235, 0.2);
+            border: 1px solid rgba(59, 130, 246, 0.45);
+            color: #93C5FD;
             padding: 4px 10px;
             border-radius: var(--radius-sm);
             font-size: 11px;

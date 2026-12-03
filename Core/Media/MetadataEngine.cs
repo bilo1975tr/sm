@@ -351,6 +351,13 @@ namespace StreamMesh.Core.Media
             if (!string.IsNullOrWhiteSpace(source.PosterUrl) && (string.IsNullOrWhiteSpace(target.LogoUrl) || target.LogoUrl.Contains("resimlink"))) target.LogoUrl = source.PosterUrl;
             if (!string.IsNullOrWhiteSpace(source.ImdbId) && string.IsNullOrWhiteSpace(target.ImdbId)) target.ImdbId = source.ImdbId;
             if (!string.IsNullOrWhiteSpace(source.Cast) && string.IsNullOrWhiteSpace(target.Cast)) target.Cast = source.Cast;
+            if (source.VoteAverage > 0 && string.IsNullOrWhiteSpace(target.ImdbRatingValue))
+                target.ImdbRatingValue = source.VoteAverage.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+            if (!string.IsNullOrWhiteSpace(source.ReleaseDate) && string.IsNullOrWhiteSpace(target.ReleaseYear))
+            {
+                var yrMatch = Regex.Match(source.ReleaseDate, @"\b(19\d{2}|20\d{2})\b");
+                if (yrMatch.Success) target.ReleaseYear = yrMatch.Groups[1].Value;
+            }
         }
     }
 }

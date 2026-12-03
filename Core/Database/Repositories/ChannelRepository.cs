@@ -21,7 +21,14 @@ namespace StreamMesh.Core.Database.Repositories
             _dbLock = dbLock;
         }
 
-        public async Task<List<Channel>> GetAllChannelsAsync()
+        private const string FullChannelSelectColumns = "Id, Name, Url, LogoUrl, GroupTitle, Category, Language, IsFavorite, AddedDate, SourceType, PlaylistUrl, ImdbId, Overview, BackdropUrl, [Cast], PersonalWatchCount, ViewersCount, EpgId, EpgUrl, UrlSpeeds, PreferredNameIndex, PreferredUrlIndex, PreferredLogoIndex, PreferredEpgIndex, IsWatched, IsVerified, LastPositionMs, IsEpgLocked, M3uLineNumber, RawM3uBlock, IsLocked, Notes, IsPremium, HttpUserAgent, HttpReferer, HttpCookie, HttpOrigin, ImdbRating, ReleaseYear";
+        private const string LightweightChannelSelectColumns = "Id, Name, Url, LogoUrl, GroupTitle, Category, Language, IsFavorite, AddedDate, SourceType, PlaylistUrl, ImdbId, Overview, BackdropUrl, [Cast], PersonalWatchCount, ViewersCount, EpgId, EpgUrl, UrlSpeeds, PreferredNameIndex, PreferredUrlIndex, PreferredLogoIndex, PreferredEpgIndex, IsWatched, IsVerified, LastPositionMs, IsEpgLocked, M3uLineNumber, '' AS RawM3uBlock, IsLocked, Notes, IsPremium, HttpUserAgent, HttpReferer, HttpCookie, HttpOrigin, ImdbRating, ReleaseYear";
+
+        public Task<List<Channel>> GetAllChannelsAsync() => GetChannelsInternalAsync(lightweight: false);
+
+        public Task<List<Channel>> GetLightweightChannelsAsync() => GetChannelsInternalAsync(lightweight: true);
+
+        private async Task<List<Channel>> GetChannelsInternalAsync(bool lightweight)
         {
             var list = new List<Channel>();
             try
@@ -30,7 +37,8 @@ namespace StreamMesh.Core.Database.Repositories
                 {
                     await connection.OpenAsync();
                     var cmd = connection.CreateCommand();
-                    cmd.CommandText = "SELECT Id, Name, Url, LogoUrl, GroupTitle, Category, Language, IsFavorite, AddedDate, SourceType, PlaylistUrl, ImdbId, Overview, BackdropUrl, [Cast], PersonalWatchCount, ViewersCount, EpgId, EpgUrl, UrlSpeeds, PreferredNameIndex, PreferredUrlIndex, PreferredLogoIndex, PreferredEpgIndex, IsWatched, IsVerified, LastPositionMs, IsEpgLocked, M3uLineNumber, RawM3uBlock FROM Channels ORDER BY PersonalWatchCount DESC, AddedDate DESC";
+                    string cols = lightweight ? LightweightChannelSelectColumns : FullChannelSelectColumns;
+                    cmd.CommandText = $"SELECT {cols} FROM Channels ORDER BY PersonalWatchCount DESC, AddedDate DESC";
 
                     using var reader = await cmd.ExecuteReaderAsync();
                     while (await reader.ReadAsync())
@@ -63,7 +71,7 @@ namespace StreamMesh.Core.Database.Repositories
                 {
                     await connection.OpenAsync();
                     var cmd = connection.CreateCommand();
-                    cmd.CommandText = "SELECT Id, Name, Url, LogoUrl, GroupTitle, Category, Language, IsFavorite, AddedDate, SourceType, PlaylistUrl, ImdbId, Overview, BackdropUrl, [Cast], PersonalWatchCount, ViewersCount, EpgId, EpgUrl, UrlSpeeds, PreferredNameIndex, PreferredUrlIndex, PreferredLogoIndex, PreferredEpgIndex, IsWatched, IsVerified, LastPositionMs, IsEpgLocked, M3uLineNumber, RawM3uBlock FROM Channels WHERE Id = @Id LIMIT 1";
+                    cmd.CommandText = $"SELECT {FullChannelSelectColumns} FROM Channels WHERE Id = @Id LIMIT 1";
                     cmd.Parameters.AddWithValue("@Id", id);
 
                     using var reader = await cmd.ExecuteReaderAsync();
@@ -89,11 +97,8 @@ namespace StreamMesh.Core.Database.Repositories
                 using var connection = new SqliteConnection(_connectionString);
                 await connection.OpenAsync().ConfigureAwait(false);
                 var cmd = connection.CreateCommand();
-                cmd.CommandText = @"
-                    SELECT Id, Name, Url, LogoUrl, GroupTitle, Category, Language, IsFavorite, AddedDate, SourceType, PlaylistUrl,
-                           ImdbId, Overview, BackdropUrl, [Cast], PersonalWatchCount, ViewersCount, EpgId, EpgUrl, UrlSpeeds,
-                           PreferredNameIndex, PreferredUrlIndex, PreferredLogoIndex, PreferredEpgIndex, IsWatched, IsVerified,
-                           LastPositionMs, IsEpgLocked, M3uLineNumber, RawM3uBlock
+                cmd.CommandText = $@"
+                    SELECT {FullChannelSelectColumns}
                     FROM Channels
                     WHERE (Overview IS NULL OR trim(Overview) = '')
                       AND (
@@ -132,7 +137,7 @@ namespace StreamMesh.Core.Database.Repositories
                 {
                     await connection.OpenAsync();
                     var cmd = connection.CreateCommand();
-                    cmd.CommandText = "INSERT INTO Channels (Id, Name, Url, LogoUrl, GroupTitle, Category, Language, IsFavorite, AddedDate, SourceType, PlaylistUrl, ImdbId, Overview, BackdropUrl, [Cast], PersonalWatchCount, ViewersCount, EpgId, EpgUrl, UrlSpeeds, PreferredNameIndex, PreferredUrlIndex, PreferredLogoIndex, PreferredEpgIndex, IsWatched, IsVerified, LastPositionMs, IsEpgLocked, M3uLineNumber, RawM3uBlock) VALUES (@Id, @Name, @Url, @Logo, @Group, @Cat, @Lang, @Fav, @Date, @Src, @Playlist, @Imdb, @Overview, @Backdrop, @Cast, @Pwc, @Vc, @EpgId, @EpgUrl, @Us, @Pni, @Pui, @Pli, @Pei, @Watched, @Verified, @Lp, @EpgL, @M3uLine, @RawM3u) ON CONFLICT(Id) DO UPDATE SET Name=excluded.Name, Url=excluded.Url, LogoUrl=excluded.LogoUrl, GroupTitle=excluded.GroupTitle, Category=excluded.Category, Language=excluded.Language, IsFavorite=excluded.IsFavorite, ImdbId=excluded.ImdbId, Overview=excluded.Overview, BackdropUrl=excluded.BackdropUrl, [Cast]=excluded.Cast, PersonalWatchCount=excluded.PersonalWatchCount, ViewersCount=excluded.ViewersCount, EpgId=excluded.EpgId, EpgUrl=excluded.EpgUrl, UrlSpeeds=excluded.UrlSpeeds, PreferredNameIndex=excluded.PreferredNameIndex, PreferredUrlIndex=excluded.PreferredUrlIndex, PreferredLogoIndex=excluded.PreferredLogoIndex, PreferredEpgIndex=excluded.PreferredEpgIndex, IsWatched=excluded.IsWatched, IsVerified=excluded.IsVerified, LastPositionMs=excluded.LastPositionMs, IsEpgLocked=excluded.IsEpgLocked, M3uLineNumber=excluded.M3uLineNumber, RawM3uBlock=excluded.RawM3uBlock";
+                    cmd.CommandText = "INSERT INTO Channels (Id, Name, Url, LogoUrl, GroupTitle, Category, Language, IsFavorite, AddedDate, SourceType, PlaylistUrl, ImdbId, Overview, BackdropUrl, [Cast], PersonalWatchCount, ViewersCount, EpgId, EpgUrl, UrlSpeeds, PreferredNameIndex, PreferredUrlIndex, PreferredLogoIndex, PreferredEpgIndex, IsWatched, IsVerified, LastPositionMs, IsEpgLocked, M3uLineNumber, RawM3uBlock, IsLocked, Notes, IsPremium, HttpUserAgent, HttpReferer, HttpCookie, HttpOrigin, ImdbRating, ReleaseYear) VALUES (@Id, @Name, @Url, @Logo, @Group, @Cat, @Lang, @Fav, @Date, @Src, @Playlist, @Imdb, @Overview, @Backdrop, @Cast, @Pwc, @Vc, @EpgId, @EpgUrl, @Us, @Pni, @Pui, @Pli, @Pei, @Watched, @Verified, @Lp, @EpgL, @M3uLine, @RawM3u, @Locked, @Notes, @Premium, @Ua, @Ref, @Cookie, @Origin, @Rating, @Year) ON CONFLICT(Id) DO UPDATE SET Name=excluded.Name, Url=excluded.Url, LogoUrl=excluded.LogoUrl, GroupTitle=excluded.GroupTitle, Category=excluded.Category, Language=excluded.Language, IsFavorite=excluded.IsFavorite, ImdbId=excluded.ImdbId, Overview=excluded.Overview, BackdropUrl=excluded.BackdropUrl, [Cast]=excluded.Cast, PersonalWatchCount=excluded.PersonalWatchCount, ViewersCount=excluded.ViewersCount, EpgId=excluded.EpgId, EpgUrl=excluded.EpgUrl, UrlSpeeds=excluded.UrlSpeeds, PreferredNameIndex=excluded.PreferredNameIndex, PreferredUrlIndex=excluded.PreferredUrlIndex, PreferredLogoIndex=excluded.PreferredLogoIndex, PreferredEpgIndex=excluded.PreferredEpgIndex, IsWatched=excluded.IsWatched, IsVerified=excluded.IsVerified, LastPositionMs=excluded.LastPositionMs, IsEpgLocked=excluded.IsEpgLocked, M3uLineNumber=excluded.M3uLineNumber, RawM3uBlock=excluded.RawM3uBlock, IsLocked=excluded.IsLocked, Notes=excluded.Notes, IsPremium=excluded.IsPremium, HttpUserAgent=excluded.HttpUserAgent, HttpReferer=excluded.HttpReferer, HttpCookie=excluded.HttpCookie, HttpOrigin=excluded.HttpOrigin, ImdbRating=excluded.ImdbRating, ReleaseYear=excluded.ReleaseYear";
 
                     AddChannelParameters(cmd, ch);
                     await cmd.ExecuteNonQueryAsync();
@@ -171,7 +176,7 @@ namespace StreamMesh.Core.Database.Repositories
 
                     var cmd = connection.CreateCommand();
                     cmd.Transaction = tx;
-                    cmd.CommandText = "INSERT INTO Channels (Id, Name, Url, LogoUrl, GroupTitle, Category, Language, IsFavorite, AddedDate, SourceType, PlaylistUrl, ImdbId, Overview, BackdropUrl, [Cast], PersonalWatchCount, ViewersCount, EpgId, EpgUrl, UrlSpeeds, PreferredNameIndex, PreferredUrlIndex, PreferredLogoIndex, PreferredEpgIndex, IsWatched, IsVerified, LastPositionMs, IsEpgLocked, M3uLineNumber, RawM3uBlock) VALUES (@Id, @Name, @Url, @Logo, @Group, @Cat, @Lang, @Fav, @Date, @Src, @Playlist, @Imdb, @Overview, @Backdrop, @Cast, @Pwc, @Vc, @EpgId, @EpgUrl, @Us, @Pni, @Pui, @Pli, @Pei, @Watched, @Verified, @Lp, @EpgL, @M3uLine, @RawM3u) ON CONFLICT(Id) DO UPDATE SET Name=excluded.Name, Url=excluded.Url, LogoUrl=excluded.LogoUrl, GroupTitle=excluded.GroupTitle, Category=excluded.Category, Language=excluded.Language, IsFavorite=excluded.IsFavorite, ImdbId=excluded.ImdbId, Overview=excluded.Overview, BackdropUrl=excluded.BackdropUrl, [Cast]=excluded.Cast, PersonalWatchCount=excluded.PersonalWatchCount, ViewersCount=excluded.ViewersCount, EpgId=excluded.EpgId, EpgUrl=excluded.EpgUrl, UrlSpeeds=excluded.UrlSpeeds, PreferredNameIndex=excluded.PreferredNameIndex, PreferredUrlIndex=excluded.PreferredUrlIndex, PreferredLogoIndex=excluded.PreferredLogoIndex, PreferredEpgIndex=excluded.PreferredEpgIndex, IsWatched=excluded.IsWatched, IsVerified=excluded.IsVerified, LastPositionMs=excluded.LastPositionMs, IsEpgLocked=excluded.IsEpgLocked, M3uLineNumber=excluded.M3uLineNumber, RawM3uBlock=excluded.RawM3uBlock";
+                    cmd.CommandText = "INSERT INTO Channels (Id, Name, Url, LogoUrl, GroupTitle, Category, Language, IsFavorite, AddedDate, SourceType, PlaylistUrl, ImdbId, Overview, BackdropUrl, [Cast], PersonalWatchCount, ViewersCount, EpgId, EpgUrl, UrlSpeeds, PreferredNameIndex, PreferredUrlIndex, PreferredLogoIndex, PreferredEpgIndex, IsWatched, IsVerified, LastPositionMs, IsEpgLocked, M3uLineNumber, RawM3uBlock, IsLocked, Notes, IsPremium, HttpUserAgent, HttpReferer, HttpCookie, HttpOrigin, ImdbRating, ReleaseYear) VALUES (@Id, @Name, @Url, @Logo, @Group, @Cat, @Lang, @Fav, @Date, @Src, @Playlist, @Imdb, @Overview, @Backdrop, @Cast, @Pwc, @Vc, @EpgId, @EpgUrl, @Us, @Pni, @Pui, @Pli, @Pei, @Watched, @Verified, @Lp, @EpgL, @M3uLine, @RawM3u, @Locked, @Notes, @Premium, @Ua, @Ref, @Cookie, @Origin, @Rating, @Year) ON CONFLICT(Id) DO UPDATE SET Name=excluded.Name, Url=excluded.Url, LogoUrl=excluded.LogoUrl, GroupTitle=excluded.GroupTitle, Category=excluded.Category, Language=excluded.Language, IsFavorite=excluded.IsFavorite, ImdbId=excluded.ImdbId, Overview=excluded.Overview, BackdropUrl=excluded.BackdropUrl, [Cast]=excluded.Cast, PersonalWatchCount=excluded.PersonalWatchCount, ViewersCount=excluded.ViewersCount, EpgId=excluded.EpgId, EpgUrl=excluded.EpgUrl, UrlSpeeds=excluded.UrlSpeeds, PreferredNameIndex=excluded.PreferredNameIndex, PreferredUrlIndex=excluded.PreferredUrlIndex, PreferredLogoIndex=excluded.PreferredLogoIndex, PreferredEpgIndex=excluded.PreferredEpgIndex, IsWatched=excluded.IsWatched, IsVerified=excluded.IsVerified, LastPositionMs=excluded.LastPositionMs, IsEpgLocked=excluded.IsEpgLocked, M3uLineNumber=excluded.M3uLineNumber, RawM3uBlock=excluded.RawM3uBlock, IsLocked=excluded.IsLocked, Notes=excluded.Notes, IsPremium=excluded.IsPremium, HttpUserAgent=excluded.HttpUserAgent, HttpReferer=excluded.HttpReferer, HttpCookie=excluded.HttpCookie, HttpOrigin=excluded.HttpOrigin, ImdbRating=excluded.ImdbRating, ReleaseYear=excluded.ReleaseYear";
 
                     var pId = cmd.Parameters.Add("@Id", SqliteType.Text);
                     var pName = cmd.Parameters.Add("@Name", SqliteType.Text);
@@ -203,6 +208,15 @@ namespace StreamMesh.Core.Database.Repositories
                     var pEpgL = cmd.Parameters.Add("@EpgL", SqliteType.Integer);
                     var pM3uLine = cmd.Parameters.Add("@M3uLine", SqliteType.Integer);
                     var pRawM3u = cmd.Parameters.Add("@RawM3u", SqliteType.Text);
+                    var pLocked = cmd.Parameters.Add("@Locked", SqliteType.Integer);
+                    var pNotes = cmd.Parameters.Add("@Notes", SqliteType.Text);
+                    var pPremium = cmd.Parameters.Add("@Premium", SqliteType.Integer);
+                    var pUa = cmd.Parameters.Add("@Ua", SqliteType.Text);
+                    var pRef = cmd.Parameters.Add("@Ref", SqliteType.Text);
+                    var pCookie = cmd.Parameters.Add("@Cookie", SqliteType.Text);
+                    var pOrigin = cmd.Parameters.Add("@Origin", SqliteType.Text);
+                    var pRating = cmd.Parameters.Add("@Rating", SqliteType.Text);
+                    var pYear = cmd.Parameters.Add("@Year", SqliteType.Text);
 
                     int batchCounter = 0;
                     int totalChannels = channels.Count;
@@ -242,6 +256,15 @@ namespace StreamMesh.Core.Database.Repositories
                         pEpgL.Value = ch.IsEpgLocked ? 1 : 0;
                         pM3uLine.Value = ch.M3uLineNumber;
                         pRawM3u.Value = ch.RawM3uBlock ?? "";
+                        pLocked.Value = ch.IsLocked ? 1 : 0;
+                        pNotes.Value = ch.Notes ?? "";
+                        pPremium.Value = ch.IsPremium ? 1 : 0;
+                        pUa.Value = ch.HttpUserAgent ?? "";
+                        pRef.Value = ch.HttpReferer ?? "";
+                        pCookie.Value = ch.HttpCookie ?? "";
+                        pOrigin.Value = ch.HttpOrigin ?? "";
+                        pRating.Value = ch.ImdbRatingValue ?? "";
+                        pYear.Value = ch.ReleaseYear ?? "";
 
                         cmd.ExecuteNonQuery();
                         batchCounter++;
@@ -328,10 +351,17 @@ namespace StreamMesh.Core.Database.Repositories
                         if (match.IsWatched) inCh.IsWatched = true;
                         if (match.IsVerified) inCh.IsVerified = true;
                         if (match.IsLocked) inCh.IsLocked = true;
+                        if (match.IsPremium) inCh.IsPremium = true;
                         if (match.IsEpgLocked) inCh.IsEpgLocked = true;
                         if (match.PersonalWatchCount > inCh.PersonalWatchCount) inCh.PersonalWatchCount = match.PersonalWatchCount;
                         if (match.LastPositionMs > inCh.LastPositionMs) inCh.LastPositionMs = match.LastPositionMs;
                         if (!string.IsNullOrWhiteSpace(match.Notes) && string.IsNullOrWhiteSpace(inCh.Notes)) inCh.Notes = match.Notes;
+                        if (!string.IsNullOrWhiteSpace(match.HttpUserAgent) && string.IsNullOrWhiteSpace(inCh.HttpUserAgent)) inCh.HttpUserAgent = match.HttpUserAgent;
+                        if (!string.IsNullOrWhiteSpace(match.HttpReferer) && string.IsNullOrWhiteSpace(inCh.HttpReferer)) inCh.HttpReferer = match.HttpReferer;
+                        if (!string.IsNullOrWhiteSpace(match.HttpCookie) && string.IsNullOrWhiteSpace(inCh.HttpCookie)) inCh.HttpCookie = match.HttpCookie;
+                        if (!string.IsNullOrWhiteSpace(match.HttpOrigin) && string.IsNullOrWhiteSpace(inCh.HttpOrigin)) inCh.HttpOrigin = match.HttpOrigin;
+                        if (!string.IsNullOrWhiteSpace(match.ImdbRatingValue) && string.IsNullOrWhiteSpace(inCh.ImdbRatingValue)) inCh.ImdbRatingValue = match.ImdbRatingValue;
+                        if (!string.IsNullOrWhiteSpace(match.ReleaseYear) && string.IsNullOrWhiteSpace(inCh.ReleaseYear)) inCh.ReleaseYear = match.ReleaseYear;
                     }
                 }
 
@@ -378,7 +408,7 @@ namespace StreamMesh.Core.Database.Repositories
                 {
                     await connection.OpenAsync();
                     var cmd = connection.CreateCommand();
-                    cmd.CommandText = "SELECT Id, Name, Url, LogoUrl, GroupTitle, Category, Language, IsFavorite, AddedDate, SourceType, PlaylistUrl, ImdbId, Overview, BackdropUrl, [Cast], PersonalWatchCount, ViewersCount, EpgId, EpgUrl, UrlSpeeds, PreferredNameIndex, PreferredUrlIndex, PreferredLogoIndex, PreferredEpgIndex, IsWatched, IsVerified, LastPositionMs, IsEpgLocked, M3uLineNumber, RawM3uBlock FROM Channels WHERE Category='Dizi' AND (Name LIKE @q OR Name LIKE @q2)";
+                    cmd.CommandText = $"SELECT {FullChannelSelectColumns} FROM Channels WHERE Category='Dizi' AND (Name LIKE @q OR Name LIKE @q2)";
                     cmd.Parameters.AddWithValue("@q", seriesBaseName + "%");
                     cmd.Parameters.AddWithValue("@q2", "%" + seriesBaseName + "%");
 
@@ -475,7 +505,7 @@ namespace StreamMesh.Core.Database.Repositories
                 string fileName = System.IO.Path.GetFileName(trimmed.Split('?')[0]);
                 if (string.IsNullOrEmpty(fileName)) fileName = trimmed;
 
-                cmd.CommandText = @"SELECT Id, Name, Url, LogoUrl, Category, Language FROM Channels 
+                cmd.CommandText = $@"SELECT {FullChannelSelectColumns} FROM Channels 
                                     WHERE PlaylistUrl = @Url 
                                        OR PlaylistUrl LIKE @LikeUrl 
                                        OR PlaylistUrl LIKE @LikeFile";
@@ -485,12 +515,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using var reader = cmd.ExecuteReader();
                 while (reader.Read())
                 {
-                    list.Add(new Channel {
-                        Id = reader.GetString(0), Name = reader.GetString(1), Url = reader.GetString(2),
-                        LogoUrl = reader.IsDBNull(3) ? "" : reader.GetString(3),
-                        Category = reader.IsDBNull(4) ? "TV" : reader.GetString(4),
-                        Language = reader.IsDBNull(5) ? "und" : reader.GetString(5)
-                    });
+                    list.Add(MapReaderToChannel(reader));
                 }
             }
             return list;
@@ -636,7 +661,16 @@ namespace StreamMesh.Core.Database.Repositories
                 LastPositionMs = (reader.FieldCount > 26 && !reader.IsDBNull(26)) ? reader.GetInt64(26) : 0,
                 IsEpgLocked = (reader.FieldCount > 27 && !reader.IsDBNull(27)) && reader.GetInt32(27) == 1,
                 M3uLineNumber = (reader.FieldCount > 28 && !reader.IsDBNull(28)) ? reader.GetInt32(28) : 0,
-                RawM3uBlock = (reader.FieldCount > 29 && !reader.IsDBNull(29)) ? reader.GetString(29) : ""
+                RawM3uBlock = (reader.FieldCount > 29 && !reader.IsDBNull(29)) ? reader.GetString(29) : "",
+                IsLocked = (reader.FieldCount > 30 && !reader.IsDBNull(30)) && reader.GetInt32(30) == 1,
+                Notes = (reader.FieldCount > 31 && !reader.IsDBNull(31)) ? reader.GetString(31) : "",
+                IsPremium = (reader.FieldCount > 32 && !reader.IsDBNull(32)) && reader.GetInt32(32) == 1,
+                HttpUserAgent = (reader.FieldCount > 33 && !reader.IsDBNull(33)) ? reader.GetString(33) : "",
+                HttpReferer = (reader.FieldCount > 34 && !reader.IsDBNull(34)) ? reader.GetString(34) : "",
+                HttpCookie = (reader.FieldCount > 35 && !reader.IsDBNull(35)) ? reader.GetString(35) : "",
+                HttpOrigin = (reader.FieldCount > 36 && !reader.IsDBNull(36)) ? reader.GetString(36) : "",
+                ImdbRatingValue = (reader.FieldCount > 37 && !reader.IsDBNull(37)) ? reader.GetString(37) : "",
+                ReleaseYear = (reader.FieldCount > 38 && !reader.IsDBNull(38)) ? reader.GetString(38) : ""
             };
             if (!reader.IsDBNull(8)) { try { ch.CreatedAt = DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(8)).DateTime; } catch { } }
             return ch;
@@ -644,26 +678,127 @@ namespace StreamMesh.Core.Database.Repositories
 
         public async Task<List<string>> GetAllStreamUrlsForDiscoveryAsync()
         {
-            var list = new List<string>();
+            var uniqueUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try
             {
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync();
-                    var cmd = connection.CreateCommand();
-                    cmd.CommandText = "SELECT DISTINCT Url FROM Channels WHERE Url LIKE '%/%/%/%' OR Url LIKE '%get.php%' OR Url LIKE '%player_api%'";
-                    using var reader = await cmd.ExecuteReaderAsync();
-                    while (await reader.ReadAsync())
+
+                    using (var cmd = connection.CreateCommand())
                     {
-                        if (!reader.IsDBNull(0)) list.Add(reader.GetString(0));
+                        cmd.CommandText = @"
+                            SELECT DISTINCT Url, PlaylistUrl
+                            FROM Channels
+                            WHERE Url LIKE '%/%/%/%'
+                               OR Url LIKE '%get.php%'
+                               OR Url LIKE '%player_api%'
+                               OR Url LIKE '%panel_api%'
+                               OR Url LIKE '%xmltv.php%'
+                               OR Url LIKE '%username=%'
+                               OR PlaylistUrl LIKE '%get.php%'
+                               OR PlaylistUrl LIKE '%player_api%'
+                               OR PlaylistUrl LIKE '%panel_api%'
+                               OR PlaylistUrl LIKE '%username=%'";
+                        using var reader = await cmd.ExecuteReaderAsync();
+                        while (await reader.ReadAsync())
+                        {
+                            if (!reader.IsDBNull(0))
+                            {
+                                string u = reader.GetString(0);
+                                if (!string.IsNullOrWhiteSpace(u)) uniqueUrls.Add(u);
+                            }
+                            if (!reader.IsDBNull(1))
+                            {
+                                string pu = reader.GetString(1);
+                                if (!string.IsNullOrWhiteSpace(pu)) uniqueUrls.Add(pu);
+                            }
+                        }
                     }
+
+                    try
+                    {
+                        using var srcCmd = connection.CreateCommand();
+                        srcCmd.CommandText = "SELECT Url FROM M3uSources WHERE Url LIKE '%get.php%' OR Url LIKE '%player_api%' OR Url LIKE '%panel_api%' OR Url LIKE '%username=%'";
+                        using var srcReader = await srcCmd.ExecuteReaderAsync();
+                        while (await srcReader.ReadAsync())
+                        {
+                            if (!srcReader.IsDBNull(0))
+                            {
+                                string su = srcReader.GetString(0);
+                                if (!string.IsNullOrWhiteSpace(su)) uniqueUrls.Add(su);
+                            }
+                        }
+                    }
+                    catch { }
                 }
             }
             catch (Exception ex)
             {
                 LogService.LogError("ChannelRepository.GetAllStreamUrlsForDiscoveryAsync failed", ex);
             }
-            return list;
+            return uniqueUrls.ToList();
+        }
+
+        public async Task<List<(string Url, string PlaylistUrl, string RawM3uBlock)>> GetStreamDiscoveryEntriesAsync()
+        {
+            var entries = new List<(string Url, string PlaylistUrl, string RawM3uBlock)>();
+            try
+            {
+                using (var connection = new SqliteConnection(_connectionString))
+                {
+                    await connection.OpenAsync();
+
+                    using (var cmd = connection.CreateCommand())
+                    {
+                        cmd.CommandText = @"
+                            SELECT DISTINCT Url, PlaylistUrl, RawM3uBlock
+                            FROM Channels
+                            WHERE Url LIKE '%/%/%/%'
+                               OR Url LIKE '%get.php%'
+                               OR Url LIKE '%player_api%'
+                               OR Url LIKE '%panel_api%'
+                               OR Url LIKE '%xmltv.php%'
+                               OR Url LIKE '%username=%'
+                               OR PlaylistUrl LIKE '%get.php%'
+                               OR PlaylistUrl LIKE '%player_api%'
+                               OR PlaylistUrl LIKE '%panel_api%'
+                               OR PlaylistUrl LIKE '%username=%'";
+                        using var reader = await cmd.ExecuteReaderAsync();
+                        while (await reader.ReadAsync())
+                        {
+                            string u = reader.IsDBNull(0) ? "" : reader.GetString(0);
+                            string pu = reader.IsDBNull(1) ? "" : reader.GetString(1);
+                            string raw = reader.IsDBNull(2) ? "" : reader.GetString(2);
+                            if (!string.IsNullOrWhiteSpace(u) || !string.IsNullOrWhiteSpace(pu))
+                            {
+                                entries.Add((u, pu, raw));
+                            }
+                        }
+                    }
+
+                    try
+                    {
+                        using var srcCmd = connection.CreateCommand();
+                        srcCmd.CommandText = "SELECT Url FROM M3uSources WHERE Url LIKE '%get.php%' OR Url LIKE '%player_api%' OR Url LIKE '%panel_api%' OR Url LIKE '%username=%'";
+                        using var srcReader = await srcCmd.ExecuteReaderAsync();
+                        while (await srcReader.ReadAsync())
+                        {
+                            if (!srcReader.IsDBNull(0))
+                            {
+                                string su = srcReader.GetString(0);
+                                if (!string.IsNullOrWhiteSpace(su)) entries.Add((su, "", ""));
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch (Exception ex)
+            {
+                LogService.LogError("ChannelRepository.GetStreamDiscoveryEntriesAsync failed", ex);
+            }
+            return entries;
         }
 
         public async Task<int> CountChannelsByAccountAsync(string hostWithPort, string username)
@@ -697,7 +832,7 @@ namespace StreamMesh.Core.Database.Repositories
                 {
                     await connection.OpenAsync();
                     var cmd = connection.CreateCommand();
-                    cmd.CommandText = "SELECT Id, Name, Url, LogoUrl, GroupTitle, Category, Language, IsFavorite, AddedDate, SourceType, PlaylistUrl, ImdbId, Overview, BackdropUrl, [Cast], PersonalWatchCount, ViewersCount, EpgId, EpgUrl, UrlSpeeds, PreferredNameIndex, PreferredUrlIndex, PreferredLogoIndex, PreferredEpgIndex, IsWatched, IsVerified, LastPositionMs, IsEpgLocked, M3uLineNumber, RawM3uBlock FROM Channels WHERE (Url LIKE @Host OR PlaylistUrl LIKE @Host) AND (Url LIKE @User OR PlaylistUrl LIKE @User)";
+                    cmd.CommandText = $"SELECT {FullChannelSelectColumns} FROM Channels WHERE (Url LIKE @Host OR PlaylistUrl LIKE @Host) AND (Url LIKE @User OR PlaylistUrl LIKE @User)";
                     cmd.Parameters.AddWithValue("@Host", $"%{hostWithPort}%");
                     cmd.Parameters.AddWithValue("@User", $"%{username}%");
                     using var reader = await cmd.ExecuteReaderAsync();
@@ -738,6 +873,15 @@ namespace StreamMesh.Core.Database.Repositories
             cmd.Parameters.AddWithValue("@EpgL", ch.IsEpgLocked ? 1 : 0);
             cmd.Parameters.AddWithValue("@M3uLine", ch.M3uLineNumber);
             cmd.Parameters.AddWithValue("@RawM3u", ch.RawM3uBlock ?? "");
+            cmd.Parameters.AddWithValue("@Locked", ch.IsLocked ? 1 : 0);
+            cmd.Parameters.AddWithValue("@Notes", ch.Notes ?? "");
+            cmd.Parameters.AddWithValue("@Premium", ch.IsPremium ? 1 : 0);
+            cmd.Parameters.AddWithValue("@Ua", ch.HttpUserAgent ?? "");
+            cmd.Parameters.AddWithValue("@Ref", ch.HttpReferer ?? "");
+            cmd.Parameters.AddWithValue("@Cookie", ch.HttpCookie ?? "");
+            cmd.Parameters.AddWithValue("@Origin", ch.HttpOrigin ?? "");
+            cmd.Parameters.AddWithValue("@Rating", ch.ImdbRatingValue ?? "");
+            cmd.Parameters.AddWithValue("@Year", ch.ReleaseYear ?? "");
         }
     }
 }
