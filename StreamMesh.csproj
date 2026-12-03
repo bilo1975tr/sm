@@ -21,6 +21,19 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Remove="yedek\**" />
+    <Page Remove="yedek\**" />
+    <None Remove="yedek\**" />
+    <EmbeddedResource Remove="yedek\**" />
+    <Compile Remove="eski player\**" />
+    <Page Remove="eski player\**" />
+    <None Remove="eski player\**" />
+    <EmbeddedResource Remove="eski player\**" />
+    <Compile Remove="Core\Utils\FlyleafHelper.cs" />
+    <Compile Remove="UI\Windows\MediaDetailsWindow.xaml.cs" />
+    <Page Remove="UI\Windows\MediaDetailsWindow.xaml" />
+    <Compile Remove="UI\Windows\SeriesDetailsWindow.xaml.cs" />
+    <Page Remove="UI\Windows\SeriesDetailsWindow.xaml" />
     <None Remove="server.js" />
     <None Remove="src\**" />
     <None Remove="run.bat" />
