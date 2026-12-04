@@ -63,6 +63,13 @@ namespace StreamMesh.Core.Utils
                 return result;
             }
 
+            if (url.StartsWith("geil://", StringComparison.OrdinalIgnoreCase))
+            {
+                result.IsOnline = true;
+                result.Status = "GEIL.TO Protokolü";
+                return result;
+            }
+
             bool isYouTube = url.Contains("youtube.com", StringComparison.OrdinalIgnoreCase) ||
                              url.Contains("youtu.be", StringComparison.OrdinalIgnoreCase);
 

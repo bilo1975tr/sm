@@ -155,6 +155,39 @@ namespace StreamMesh.UI.ViewModels
             {
                 if (string.IsNullOrWhiteSpace(u)) continue;
                 string trimmed = u.Trim();
+
+                if (GeilToService.TryParseGeilUrl(trimmed, out var geilInfo) &&
+                    (geilInfo.Kind == GeilUrlKind.Movie || geilInfo.Kind == GeilUrlKind.SeriesEpisode))
+                {
+                    onStatusUpdate?.Invoke("GEIL.TO: VOD kaynak sunucuları taranıyor...");
+                    var vodSources = await GeilToService.Instance.GetVodSourcesAsync(
+                        geilInfo.MediaType,
+                        geilInfo.TmdbId,
+                        geilInfo.Kind == GeilUrlKind.SeriesEpisode ? geilInfo.Season : null,
+                        geilInfo.Kind == GeilUrlKind.SeriesEpisode ? geilInfo.Episode : null,
+                        token).ConfigureAwait(false);
+
+                    if (vodSources.Count > 0)
+                    {
+                        foreach (var src in vodSources)
+                        {
+                            string candidateUrl = GeilToService.BuildVodSourceCandidateUrl(
+                                src.EmbedUrl,
+                                src.DisplayLabel,
+                                src.PrimaryLanguage,
+                                src.Quality,
+                                geilInfo.MediaType,
+                                geilInfo.TmdbId,
+                                geilInfo.Kind == GeilUrlKind.SeriesEpisode ? geilInfo.Season : null,
+                                geilInfo.Kind == GeilUrlKind.SeriesEpisode ? geilInfo.Episode : null);
+
+                            if (!expandedUrls.Contains(candidateUrl, StringComparer.OrdinalIgnoreCase))
+                                expandedUrls.Add(candidateUrl);
+                        }
+                        continue;
+                    }
+                }
+
                 if (!expandedUrls.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
                 {
                     expandedUrls.Add(trimmed);
@@ -213,7 +246,8 @@ namespace StreamMesh.UI.ViewModels
             string cat = (channel.Category ?? "").ToLowerInvariant();
             if (cat.Contains("film") || cat.Contains("dizi") || cat.Contains("movie") || cat.Contains("series") || cat.Contains("vod") || cat == "catchup") return true;
             string url = (channel.Url ?? "").ToLowerInvariant();
-            return url.EndsWith(".mp4") || url.EndsWith(".mkv") || url.Contains("/movie/") || url.Contains("/series/");
+            return url.EndsWith(".mp4") || url.EndsWith(".mkv") || url.Contains("/movie/") || url.Contains("/series/") ||
+                   url.StartsWith("geil://movie/") || url.StartsWith("geil://series/") || url.StartsWith("geil://vodsrc");
         }
 
         public void SaveVodPosition(Channel channel, long positionMs)

@@ -544,10 +544,12 @@ namespace StreamMesh.Core.Network
                 string.Equals(ch.SourceType, "ACESTREAM", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(ch.SourceType, "YOUTUBE", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(ch.SourceType, "STALKER", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(ch.SourceType, "GEILTO", StringComparison.OrdinalIgnoreCase) ||
                 AceEngine.Instance.IsAceStreamUrl(ch.Url) ||
                 ch.Url.Contains("youtube.com", StringComparison.OrdinalIgnoreCase) ||
                 ch.Url.Contains("youtu.be", StringComparison.OrdinalIgnoreCase) ||
                 ch.Url.StartsWith("stalker://", StringComparison.OrdinalIgnoreCase) ||
+                ch.Url.StartsWith("geil://", StringComparison.OrdinalIgnoreCase) ||
                 ch.Url.Contains("127.0.0.1:48931", StringComparison.OrdinalIgnoreCase) ||
                 ch.Url.Contains("127.0.0.1:6878", StringComparison.OrdinalIgnoreCase);
 
@@ -567,11 +569,11 @@ namespace StreamMesh.Core.Network
                         if (resolvedUrl.Contains("127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
                             resolvedUrl.Contains("localhost", StringComparison.OrdinalIgnoreCase))
                         {
-                            await ProxyDirectUrlAsync(resolvedUrl, req, res);
+                            await ProxyDirectUrlAsync(resolvedUrl, req, res, ch);
                             return;
                         }
 
-                        await ProxyDirectUrlAsync(resolvedUrl, req, res);
+                        await ProxyDirectUrlAsync(resolvedUrl, req, res, ch);
                         return;
                     }
                 }
@@ -781,14 +783,21 @@ namespace StreamMesh.Core.Network
             await stream.CopyToAsync(res.OutputStream, ct);
         }
 
-        private async Task ProxyDirectUrlAsync(string targetUrl, HttpListenerRequest req, HttpListenerResponse res)
+        private async Task ProxyDirectUrlAsync(string targetUrl, HttpListenerRequest req, HttpListenerResponse res, Channel? ch = null)
         {
             using var headerCts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             try
             {
                 var request = new HttpRequestMessage(HttpMethod.Get, targetUrl);
-                string ua = req.Headers["User-Agent"] ?? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
-                request.Headers.TryAddWithoutValidation("User-Agent", ua);
+                if (ch != null)
+                {
+                    ApplyHeadersToRequest(request, ch, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+                }
+                else
+                {
+                    string ua = req.Headers["User-Agent"] ?? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
+                    request.Headers.TryAddWithoutValidation("User-Agent", ua);
+                }
                 if (!string.IsNullOrEmpty(req.Headers["Range"]))
                 {
                     request.Headers.TryAddWithoutValidation("Range", req.Headers["Range"]);

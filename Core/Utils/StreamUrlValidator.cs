@@ -29,6 +29,8 @@ namespace StreamMesh.Core.Utils
                 url.StartsWith("rtsp://", StringComparison.OrdinalIgnoreCase) ||
                 url.StartsWith("mms://", StringComparison.OrdinalIgnoreCase) ||
                 url.StartsWith("acestream://", StringComparison.OrdinalIgnoreCase) ||
+                url.StartsWith("geil://", StringComparison.OrdinalIgnoreCase) ||
+                url.StartsWith("stalker://", StringComparison.OrdinalIgnoreCase) ||
                 url.StartsWith("magnet:", StringComparison.OrdinalIgnoreCase) ||
                 url.StartsWith("udp://", StringComparison.OrdinalIgnoreCase) ||
                 url.StartsWith("file://", StringComparison.OrdinalIgnoreCase) ||

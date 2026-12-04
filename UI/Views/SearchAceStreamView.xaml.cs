@@ -107,6 +107,32 @@ namespace StreamMesh.UI.Views
             }
         }
 
+        private static Channel CreateChannelFromSearchResult(SearchResultItem item)
+        {
+            string sourceType = !string.IsNullOrWhiteSpace(item.SourceType)
+                ? item.SourceType
+                : (item.Source.Contains("AceStream") ? "ACESTREAM" : (item.Url.StartsWith("geil://", StringComparison.OrdinalIgnoreCase) ? "GEILTO" : "M3U"));
+
+            return new Channel
+            {
+                Id = Guid.NewGuid().ToString(),
+                Name = item.Name,
+                Url = item.Url,
+                SourceType = sourceType,
+                GroupTitle = string.IsNullOrEmpty(item.GroupTitle) ? item.Source : item.GroupTitle,
+                Category = string.IsNullOrEmpty(item.Category) ? "TV" : item.Category,
+                LogoUrl = item.LogoUrl,
+                BackdropUrl = item.BackdropUrl,
+                Overview = item.Overview,
+                ReleaseYear = item.ReleaseYear,
+                ImdbRatingValue = item.Rating,
+                ImdbId = item.ImdbId,
+                EpgId = item.EpgId,
+                Language = string.IsNullOrWhiteSpace(item.Language) ? "und" : item.Language,
+                PlaylistUrl = sourceType == "GEILTO" ? "geil://search" : ""
+            };
+        }
+
         private async void AddAllToLibrary_Click(object sender, RoutedEventArgs e)
         {
             if (ResultsList.ItemsSource is not IEnumerable<SearchResultItem> items) return;
@@ -119,7 +145,7 @@ namespace StreamMesh.UI.Views
             }
 
             BtnAddAllToLibrary.IsEnabled = false;
-            BtnAddAllToLibrary.Content = "⏳ Kanallar Ekleniyor...";
+            BtnAddAllToLibrary.Content = "⏳ İçerikler Ekleniyor...";
 
             try
             {
@@ -127,20 +153,27 @@ namespace StreamMesh.UI.Views
 
                 foreach (var item in unaddedList)
                 {
-                    var ch = new Channel
+                    if (string.Equals(item.SourceType, "GEILTO", StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(item.Category, "Dizi", StringComparison.OrdinalIgnoreCase) &&
+                        !string.IsNullOrWhiteSpace(item.TmdbId))
                     {
-                        Id = Guid.NewGuid().ToString(),
-                        Name = item.Name,
-                        Url = item.Url,
-                        SourceType = item.Source.Contains("AceStream") ? "ACESTREAM" : "M3U",
-                        GroupTitle = string.IsNullOrEmpty(item.GroupTitle) ? item.Source : item.GroupTitle,
-                        Category = string.IsNullOrEmpty(item.Category) ? "Canlı TV" : item.Category,
-                        LogoUrl = item.LogoUrl
-                    };
-                    channelsToAdd.Add(ch);
+                        try
+                        {
+                            var episodes = await GeilToService.Instance.GetSeriesEpisodeChannelsAsync(item.TmdbId);
+                            if (episodes.Count > 0)
+                            {
+                                channelsToAdd.AddRange(episodes);
+                                continue;
+                            }
+                        }
+                        catch { }
+                    }
+
+                    channelsToAdd.Add(CreateChannelFromSearchResult(item));
                 }
 
-                await _db.SaveChannelsBatchAsync(channelsToAdd, clearFirst: false, notifyUpdated: true);
+                await _db.SyncIncomingChannelsAsync(channelsToAdd);
+                StreamMesh.Core.Database.DatabaseEngine.NotifyDatabaseUpdated();
 
                 foreach (var item in unaddedList)
                 {
@@ -148,9 +181,9 @@ namespace StreamMesh.UI.Views
                     item.AddButtonText = "✔ Eklendi";
                 }
 
-                BtnAddAllToLibrary.Content = $"✔ Tümü Eklendi ({channelsToAdd.Count} Kanal)";
+                BtnAddAllToLibrary.Content = $"✔ Tümü Eklendi ({channelsToAdd.Count} İçerik)";
                 BtnAddAllToLibrary.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(16, 185, 129));
-                TxtResultCount.Text = $"{channelsToAdd.Count} yeni kanal başarıyla kütüphanenize eklendi!";
+                TxtResultCount.Text = $"{channelsToAdd.Count} yeni içerik başarıyla kütüphanenize eklendi!";
             }
             catch (Exception ex)
             {
@@ -200,20 +233,33 @@ namespace StreamMesh.UI.Views
             PlayResultItem_Click(sender, e);
         }
 
-        private void PlayResultItem_Click(object sender, RoutedEventArgs e)
+        private async void PlayResultItem_Click(object sender, RoutedEventArgs e)
         {
             if (sender is Button btn && btn.CommandParameter is SearchResultItem item)
             {
-                var channel = new Channel
+                if (string.Equals(item.SourceType, "GEILTO", StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(item.Category, "Dizi", StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(item.TmdbId))
                 {
-                    Name = item.Name,
-                    Url = item.Url,
-                    SourceType = item.Source.Contains("AceStream") ? "ACESTREAM" : "M3U",
-                    GroupTitle = string.IsNullOrEmpty(item.GroupTitle) ? item.Source : item.GroupTitle,
-                    Category = string.IsNullOrEmpty(item.Category) ? "TV" : item.Category,
-                    LogoUrl = item.LogoUrl
-                };
+                    btn.IsEnabled = false;
+                    try
+                    {
+                        var episodes = await GeilToService.Instance.GetSeriesEpisodeChannelsAsync(item.TmdbId);
+                        if (episodes.Count > 0)
+                        {
+                            var group = new SeriesGroup(item.Name, episodes);
+                            MainWindow.Instance?.OpenVodDetails(group);
+                            return;
+                        }
+                    }
+                    catch { }
+                    finally
+                    {
+                        btn.IsEnabled = true;
+                    }
+                }
 
+                var channel = CreateChannelFromSearchResult(item);
                 MainWindow.Instance?.LoadChannelToPlayer(channel);
             }
         }
@@ -226,17 +272,23 @@ namespace StreamMesh.UI.Views
 
                 try
                 {
-                    var channel = new Channel
+                    if (string.Equals(item.SourceType, "GEILTO", StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(item.Category, "Dizi", StringComparison.OrdinalIgnoreCase) &&
+                        !string.IsNullOrWhiteSpace(item.TmdbId))
                     {
-                        Id = Guid.NewGuid().ToString(),
-                        Name = item.Name,
-                        Url = item.Url,
-                        SourceType = item.Source.Contains("AceStream") ? "ACESTREAM" : "M3U",
-                        GroupTitle = string.IsNullOrEmpty(item.GroupTitle) ? item.Source : item.GroupTitle,
-                        Category = string.IsNullOrEmpty(item.Category) ? "TV" : item.Category,
-                        LogoUrl = item.LogoUrl
-                    };
+                        item.AddButtonText = "⏳ Bölümler çekiliyor...";
+                        var episodes = await GeilToService.Instance.GetSeriesEpisodeChannelsAsync(item.TmdbId);
+                        if (episodes.Count > 0)
+                        {
+                            await _db.SyncIncomingChannelsAsync(episodes);
+                            StreamMesh.Core.Database.DatabaseEngine.NotifyDatabaseUpdated();
+                            item.IsAdded = true;
+                            item.AddButtonText = $"✔ {episodes.Count} Bölüm Eklendi";
+                            return;
+                        }
+                    }
 
+                    var channel = CreateChannelFromSearchResult(item);
                     var db = StreamMesh.Core.Database.DatabaseEngine.Instance;
                     await db.SaveChannelAsync(channel);
 
@@ -245,6 +297,7 @@ namespace StreamMesh.UI.Views
                 }
                 catch (Exception ex)
                 {
+                    item.AddButtonText = "➕ Kütüphaneye Ekle";
                     MessageBox.Show($"Kütüphaneye eklenirken hata: {ex.Message}", "Hata", MessageBoxButton.OK, MessageBoxImage.Error);
                 }
             }

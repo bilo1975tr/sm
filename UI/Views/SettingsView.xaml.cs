@@ -1159,6 +1159,7 @@ namespace StreamMesh.UI.Views
                     "system_maintenance" => "RunMaintenance",
                     "user_auth" => "TestPin",
                     "global_search" => "TestSearch",
+                    "geil_to_provider" => "SyncAll",
                     _ => "Test"
                 };
                 await ViewModel.ExecuteSelectedPluginActionAsync(defaultAction);

@@ -40,6 +40,7 @@ namespace StreamMesh.Core.Plugins
             _plugins.Add(new MaintenancePlugin());
             _plugins.Add(new UserAuthPlugin());
             _plugins.Add(new GlobalSearchPlugin());
+            _plugins.Add(new GeilToPlugin());
         }
 
         public void LoadAllSettings()

@@ -722,7 +722,7 @@ namespace StreamMesh.Models
             foreach (var part in rawParts)
             {
                 string trimmed = part.Trim();
-                if (Regex.IsMatch(trimmed, @"^(https?://|acestream://|rtmp://|rtsp://|mms://|[a-fA-F0-9]{40}$)", RegexOptions.IgnoreCase))
+                if (Regex.IsMatch(trimmed, @"^(https?://|acestream://|geil://|stalker://|rtmp://|rtsp://|mms://|[a-fA-F0-9]{40}$)", RegexOptions.IgnoreCase))
                 {
                     if (!string.IsNullOrEmpty(current))
                     {

@@ -585,6 +585,18 @@ namespace StreamMesh.Core.Media.Mpv
             }
         }
 
+        public bool AddExternalSubtitle(string filePath, bool select = true, string? title = null, string? lang = null)
+        {
+            if (_handle == IntPtr.Zero || _disposed || string.IsNullOrWhiteSpace(filePath)) return false;
+            lock (_cmdLock)
+            {
+                string flag = select ? "select" : "cached";
+                string safeTitle = string.IsNullOrWhiteSpace(title) ? "Harici Altyazı" : title;
+                string safeLang = string.IsNullOrWhiteSpace(lang) ? "und" : lang;
+                return MpvNative.Command(_handle, "sub-add", filePath, flag, safeTitle, safeLang) >= 0;
+            }
+        }
+
         public List<MpvTrackInfo> GetSubtitleTracks()
         {
             var result = new List<MpvTrackInfo>();

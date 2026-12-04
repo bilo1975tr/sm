@@ -69,7 +69,7 @@ namespace StreamMesh.UI.ViewModels
             {
                 await Task.Delay(250, _searchCts.Token);
                 _currentPage = 1;
-                await ApplyFiltersAsync(rebuildGroups: false);
+                await ApplyFiltersAsync(rebuildGroups: true);
             }
             catch (TaskCanceledException) { }
         }
@@ -869,11 +869,16 @@ namespace StreamMesh.UI.ViewModels
 
                 var categoryList = filtered.ToList();
 
-                // 3. Rebuild group chips only when source/category/library changed
+                // Apply text search BEFORE building group sidebar so only matching groups appear during search
+                var searchMatchedList = string.IsNullOrWhiteSpace(searchText)
+                    ? categoryList
+                    : categoryList.Where(c => ChannelUtils.MatchesQueryFilter(c, searchText)).ToList();
+
+                // 3. Rebuild group chips when source/category/search/library changed
                 if (rebuildGroups)
                 {
                     var groupCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var ch in categoryList)
+                    foreach (var ch in searchMatchedList)
                     {
                         string grp = string.IsNullOrWhiteSpace(ch.GroupTitle) ? "Genel" : ch.GroupTitle.Trim();
                         groupCounts[grp] = groupCounts.TryGetValue(grp, out int cnt) ? cnt + 1 : 1;
@@ -890,7 +895,7 @@ namespace StreamMesh.UI.ViewModels
                         new GroupCategoryItem
                         {
                             Name = "All",
-                            Count = categoryList.Count,
+                            Count = searchMatchedList.Count,
                             IsSelected = string.Equals(selectedGroup, "All", StringComparison.OrdinalIgnoreCase)
                         }
                     };
@@ -923,8 +928,8 @@ namespace StreamMesh.UI.ViewModels
                     });
                 }
 
-                // 4. Group & search filter
-                IEnumerable<Channel> narrowed = categoryList;
+                // 4. Group filter
+                IEnumerable<Channel> narrowed = searchMatchedList;
                 if (!string.Equals(selectedGroup, "All", StringComparison.OrdinalIgnoreCase))
                 {
                     narrowed = narrowed.Where(c =>
@@ -932,11 +937,6 @@ namespace StreamMesh.UI.ViewModels
                         string g = string.IsNullOrWhiteSpace(c.GroupTitle) ? "Genel" : c.GroupTitle.Trim();
                         return string.Equals(g, selectedGroup, StringComparison.OrdinalIgnoreCase);
                     });
-                }
-
-                if (!string.IsNullOrWhiteSpace(searchText))
-                {
-                    narrowed = narrowed.Where(c => ChannelUtils.MatchesQueryFilter(c, searchText));
                 }
 
                 // 5. Group series episodes into SeriesGroup cards

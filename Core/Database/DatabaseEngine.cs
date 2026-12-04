@@ -477,7 +477,7 @@ namespace StreamMesh.Core.Database
                     foreach (var acc in verifiedAccounts)
                     {
                         string hostOnly = IptvAccountHelper.ExtractHostAndPort(acc.HostWithPort);
-                        string checkKey = $"{acc.Username.Trim()}@{hostOnly}".ToLowerInvariant();
+                        string checkKey = $"{(acc.Username ?? "").Trim()}@{hostOnly}".ToLowerInvariant();
 
                         if (!existingKeys.Contains(checkKey))
                         {

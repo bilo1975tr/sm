@@ -855,7 +855,7 @@
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Text="Eklenti Parametreleri &amp; Ayarları" Foreground="#F8FAFC" FontWeight="Bold" FontSize="14" VerticalAlignment="Center"/>
-                                            <Button Grid.Column="1" Content="Eklenti Testini Çalıştır" Height="32" Padding="12,0" Style="{StaticResource SecondaryButtonStyle}" Click="ExecuteSelectedPluginAction_Click"/>
+                                            <Button Grid.Column="1" Content="{Binding SelectedPluginActionLabel}" Height="32" Padding="12,0" Style="{StaticResource SecondaryButtonStyle}" Click="ExecuteSelectedPluginAction_Click"/>
                                         </Grid>
 
                                         <!-- Settings List -->

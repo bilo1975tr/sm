@@ -89,6 +89,8 @@ namespace StreamMesh.Core.Media
             bool runIptvCat = runAll || filter.Contains("IPTVCat");
             bool runFreeTux = runAll || filter.Contains("FreeTux");
             bool runFreeTv = runAll || filter.Contains("Free-TV");
+            bool runGeilTo = (runAll || filter.Contains("GEIL", StringComparison.OrdinalIgnoreCase)) &&
+                             GeilToService.Instance.IsGlobalSearchEnabled();
 
             var tasks = new List<Task>();
 
@@ -224,13 +226,31 @@ namespace StreamMesh.Core.Media
                 }));
             }
 
+            // 8. GEIL.TO (Canlı TV, Film & Dizi)
+            if (runGeilTo)
+            {
+                tasks.Add(Task.Run(async () =>
+                {
+                    try
+                    {
+                        var items = await GeilToService.Instance.SearchAsync(cleanQuery, runAll ? 40 : 80);
+                        foreach (var itm in items) results.Add(itm);
+                    }
+                    catch (Exception ex)
+                    {
+                        LogService.LogWarning($"[GlobalSearch] GEIL.TO Search hatası: {ex.Message}");
+                    }
+                }));
+            }
+
             // Tüm paralel harici aramaları bekle
             await Task.WhenAll(tasks);
 
             // Sonuçları temizle, doğrula ve ayıkla
             var finalResults = results
                 .Where(x => !string.IsNullOrWhiteSpace(x.Name) && !string.IsNullOrWhiteSpace(x.Url) && IsValidStreamUrl(x.Url))
-                .Where(x => ChannelUtils.MatchesQueryFilter(x.Name, x.Category, x.GroupTitle, x.Url, cleanQuery, sourceType: x.Source))
+                .Where(x => string.Equals(x.SourceType, "GEILTO", StringComparison.OrdinalIgnoreCase) ||
+                            ChannelUtils.MatchesQueryFilter(x.Name, x.Category, x.GroupTitle, x.Url, cleanQuery, sourceType: x.Source))
                 .ToList();
 
             // Dil filtresi uygulanmışsa
@@ -263,6 +283,7 @@ namespace StreamMesh.Core.Media
         {
             if (string.IsNullOrWhiteSpace(url)) return false;
             string u = url.Trim().ToLowerInvariant();
+            if (u.StartsWith("geil://")) return true;
             if (u.StartsWith("acestream://") || u.Contains(":6878/ace/") || u.Contains(":6878/content_id/"))
             {
                 return AceHexRegex.IsMatch(u);

@@ -152,6 +152,68 @@ namespace StreamMesh.Core.Media
         }
     }
 
+    public class GeilStreamResolver : IStreamResolver
+    {
+        public bool CanHandle(string url, Channel channel)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return false;
+            return GeilToService.IsGeilUrl(url);
+        }
+
+        public async Task<string> ResolveAsync(string url, Channel channel, CancellationToken token, Action<string>? onStatusUpdate = null)
+        {
+            if (GeilToService.TryParseGeilUrl(url, out var info))
+            {
+                string label = info.Kind switch
+                {
+                    GeilUrlKind.Live => $"GEIL.TO: Canlı yayın çözümleniyor ({info.LiveName})...",
+                    GeilUrlKind.VodSource when !string.IsNullOrWhiteSpace(info.SourceLabel) => $"GEIL.TO: {info.SourceLabel} çözümleniyor...",
+                    _ => "GEIL.TO: VOD akışı ve kaynak sunucu çözümleniyor..."
+                };
+                onStatusUpdate?.Invoke(label);
+            }
+            else
+            {
+                onStatusUpdate?.Invoke("GEIL.TO: Akış bağlantısı çözümleniyor...");
+            }
+
+            var resolved = await GeilToService.Instance.ResolveGeilUrlAsync(url, token).ConfigureAwait(false);
+            if (!resolved.Success || string.IsNullOrWhiteSpace(resolved.Url))
+            {
+                LogService.LogWarning($"[GeilStreamResolver] Çözümleme başarısız ({url}): {resolved.ErrorMessage}");
+                return "";
+            }
+
+            if (channel != null)
+            {
+                channel.HttpReferer = "";
+                channel.HttpOrigin = "";
+                channel.HttpCookie = "";
+                channel.CustomHeaders?.Clear();
+
+                foreach (var kv in resolved.Headers)
+                {
+                    if (string.Equals(kv.Key, "User-Agent", StringComparison.OrdinalIgnoreCase))
+                        channel.HttpUserAgent = kv.Value;
+                    else if (string.Equals(kv.Key, "Referer", StringComparison.OrdinalIgnoreCase))
+                        channel.HttpReferer = kv.Value;
+                    else if (string.Equals(kv.Key, "Origin", StringComparison.OrdinalIgnoreCase))
+                        channel.HttpOrigin = kv.Value;
+                    else if (string.Equals(kv.Key, "Cookie", StringComparison.OrdinalIgnoreCase))
+                        channel.HttpCookie = kv.Value;
+                    else
+                    {
+                        channel.CustomHeaders ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        channel.CustomHeaders[kv.Key] = kv.Value;
+                    }
+                }
+            }
+
+            LogService.LogInfo($"[GeilStreamResolver] Resolved '{url}' -> '{resolved.Url}'");
+            return resolved.Url;
+        }
+    }
+
     public class DirectHttpResolver : IStreamResolver
     {
         public bool CanHandle(string url, Channel channel) => true;
@@ -174,6 +236,7 @@ namespace StreamMesh.Core.Media
             new YouTubeResolver(),
             new HlsTimeshiftResolver(),
             new StalkerStreamResolver(),
+            new GeilStreamResolver(),
             new DirectHttpResolver()
         };
 
@@ -187,9 +250,11 @@ namespace StreamMesh.Core.Media
                 return true;
 
             string lower = url.ToLowerInvariant();
+            string chUrlLower = (channel?.Url ?? "").ToLowerInvariant();
             if (lower.Contains("127.0.0.1:48931") || lower.Contains("localhost:48931") ||
                 AceEngine.Instance.IsLocalAceHttpUrl(url) || lower.Contains("extension=ts") ||
-                lower.Contains("/movie/") || lower.Contains("/series/") || lower.Contains("/timeshift/"))
+                lower.Contains("/movie/") || lower.Contains("/series/") || lower.Contains("/timeshift/") ||
+                chUrlLower.StartsWith("geil://movie/") || chUrlLower.StartsWith("geil://series/") || chUrlLower.StartsWith("geil://vodsrc"))
                 return true;
 
             int qIdx = lower.IndexOf('?');

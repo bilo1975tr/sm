@@ -83,6 +83,9 @@ namespace StreamMesh.UI.Views
         private bool _hasReceivedFirstFrame;
         private string? _lastMpvInitError;
         private readonly object _mpvEnsureLock = new();
+        private string _activeGeilChannelId = "";
+        private List<string> _activeGeilCandidates = new();
+        private int _preferredGeilCandidateIndex = -1;
         private Task<bool>? _mpvEnsureTask;
 
         // UI deduplication caches
@@ -887,6 +890,12 @@ namespace StreamMesh.UI.Views
                 if (PlaybackErrorBanner != null) PlaybackErrorBanner.Visibility = Visibility.Collapsed;
                 if (OsdStatsBadge != null) OsdStatsBadge.Visibility = Visibility.Collapsed;
                 _lastStatsText = "";
+                if (_activeGeilChannelId != channel.Id)
+                {
+                    _activeGeilChannelId = channel.Id;
+                    _activeGeilCandidates.Clear();
+                    _preferredGeilCandidateIndex = -1;
+                }
                 RefreshChannelSources(channel);
                 ShowOsdTemporary();
                 UpdatePlayPauseIcon(true);
@@ -966,6 +975,30 @@ namespace StreamMesh.UI.Views
                         return;
                     }
 
+                    bool hasGeilVodCandidates = candidateUrls.Any(u => u.StartsWith("geil://vodsrc", StringComparison.OrdinalIgnoreCase));
+                    int activeGeilIdx = 0;
+                    if (hasGeilVodCandidates)
+                    {
+                        var displayOrder = new List<string>(candidateUrls);
+                        _activeGeilChannelId = channel.Id;
+                        _activeGeilCandidates = displayOrder;
+                        activeGeilIdx = (_preferredGeilCandidateIndex >= 0 && _preferredGeilCandidateIndex < displayOrder.Count)
+                            ? _preferredGeilCandidateIndex
+                            : 0;
+
+                        if (activeGeilIdx > 0)
+                        {
+                            var reordered = new List<string> { displayOrder[activeGeilIdx] };
+                            for (int idx = 0; idx < displayOrder.Count; idx++)
+                            {
+                                if (idx != activeGeilIdx) reordered.Add(displayOrder[idx]);
+                            }
+                            candidateUrls = reordered;
+                        }
+
+                        _ = Dispatcher.InvokeAsync(() => RefreshChannelSourcesFromList(displayOrder, activeGeilIdx));
+                    }
+
                     var resPlugin = PluginManager.Instance.GetPluginById("stream_resolution") as StreamResolutionPlugin;
                     bool allowFallback = resPlugin == null || !resPlugin.IsEnabled || resPlugin.GetBool("AutoFallbackOnFail");
                     int customTimeoutSec = resPlugin is { IsEnabled: true } ? Math.Clamp(resPlugin.GetInt("ConnectionTimeoutSeconds", 8), 5, 45) : 15;
@@ -973,6 +1006,7 @@ namespace StreamMesh.UI.Views
 
                     bool playbackSucceeded = false;
                     string successfulPreparedUrl = "";
+                    string successfulRawCandidate = "";
 
                     for (int i = 0; i < maxTries; i++)
                     {
@@ -1001,6 +1035,7 @@ namespace StreamMesh.UI.Views
                         {
                             playbackSucceeded = true;
                             successfulPreparedUrl = preparedUrl;
+                            successfulRawCandidate = rawCandidate;
                             resPlugin?.NotifyStreamResolved(preparedUrl, i > 0);
                             break;
                         }
@@ -1015,6 +1050,16 @@ namespace StreamMesh.UI.Views
                     {
                         _currentPlayingUrl = successfulPreparedUrl;
                         _activeProxySession = HlsProxyEngine.Instance.GetSession(successfulPreparedUrl) ?? HlsProxyEngine.Instance.GetSession(channel.Url ?? "");
+
+                        if (hasGeilVodCandidates && _activeGeilCandidates.Count > 0)
+                        {
+                            int usedDisplayIdx = _activeGeilCandidates.FindIndex(u => string.Equals(u, successfulRawCandidate, StringComparison.OrdinalIgnoreCase));
+                            if (usedDisplayIdx >= 0)
+                            {
+                                _preferredGeilCandidateIndex = usedDisplayIdx;
+                                _ = Dispatcher.InvokeAsync(() => RefreshChannelSourcesFromList(_activeGeilCandidates, usedDisplayIdx));
+                            }
+                        }
 
                         if (!(channel.Id?.StartsWith("catchup_", StringComparison.Ordinal) ?? false))
                         {
@@ -1037,6 +1082,22 @@ namespace StreamMesh.UI.Views
                             RefreshOsdPlaybackState();
                             ShowOsdTemporary();
                         });
+
+                        if (GeilToService.TryParseGeilUrl(successfulRawCandidate, out var subTarget) ||
+                            GeilToService.TryParseGeilUrl(channel.PrimaryUrl, out subTarget))
+                        {
+                            if (!string.IsNullOrWhiteSpace(subTarget.TmdbId) &&
+                                (subTarget.Kind == GeilUrlKind.Movie || subTarget.Kind == GeilUrlKind.SeriesEpisode || subTarget.Kind == GeilUrlKind.VodSource))
+                            {
+                                _ = LoadGeilSubtitlesAsync(
+                                    subTarget.MediaType,
+                                    subTarget.TmdbId,
+                                    subTarget.Season > 0 ? subTarget.Season : null,
+                                    subTarget.Episode > 0 ? subTarget.Episode : null,
+                                    token,
+                                    sessionId);
+                            }
+                        }
                     }
                     else
                     {
@@ -2027,24 +2088,122 @@ namespace StreamMesh.UI.Views
             if (SubtitleTracksFlyout != null) SubtitleTracksFlyout.Visibility = Visibility.Collapsed;
         }
 
+        private async Task LoadGeilSubtitlesAsync(string mediaType, string tmdbId, int? season, int? episode, CancellationToken token, long sessionId)
+        {
+            try
+            {
+                var subs = await GeilToService.Instance.GetSubtitlesAsync(mediaType, tmdbId, season, episode, token).ConfigureAwait(false);
+                if (subs.Count == 0 || token.IsCancellationRequested || sessionId != _playbackSessionId) return;
+
+                var selectedSubs = new List<GeilSubtitleItem>();
+                var turkishSubs = subs.Where(s => s.IsTurkish).Take(2).ToList();
+                selectedSubs.AddRange(turkishSubs);
+
+                var seenOtherLangs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var s in subs.Where(s => !s.IsTurkish))
+                {
+                    if (selectedSubs.Count >= 5) break;
+                    string langKey = string.IsNullOrWhiteSpace(s.Language) ? "und" : s.Language;
+                    if (seenOtherLangs.Add(langKey))
+                        selectedSubs.Add(s);
+                }
+
+                // Load non-Turkish first ("cached"), then Turkish last ("select") so TR becomes active if enabled
+                var nonTurkish = selectedSubs.Where(s => !s.IsTurkish).ToList();
+                var turkish = selectedSubs.Where(s => s.IsTurkish).ToList();
+                bool autoTr = GeilToService.Instance.IsAutoTurkishSubtitleEnabled();
+                bool anyLoaded = false;
+                bool turkishActivated = false;
+
+                foreach (var sub in nonTurkish)
+                {
+                    if (token.IsCancellationRequested || sessionId != _playbackSessionId) return;
+                    string? path = await GeilToService.Instance.DownloadSubtitleAsync(sub, token).ConfigureAwait(false);
+                    if (!string.IsNullOrEmpty(path) && _mpv != null && sessionId == _playbackSessionId)
+                    {
+                        if (_mpv.AddExternalSubtitle(path, select: false, sub.DisplayTitle, sub.Language))
+                            anyLoaded = true;
+                    }
+                }
+
+                for (int i = 0; i < turkish.Count; i++)
+                {
+                    if (token.IsCancellationRequested || sessionId != _playbackSessionId) return;
+                    var sub = turkish[i];
+                    string? path = await GeilToService.Instance.DownloadSubtitleAsync(sub, token).ConfigureAwait(false);
+                    if (!string.IsNullOrEmpty(path) && _mpv != null && sessionId == _playbackSessionId)
+                    {
+                        bool selectThis = autoTr && i == 0;
+                        if (_mpv.AddExternalSubtitle(path, select: selectThis, sub.DisplayTitle, "tr"))
+                        {
+                            anyLoaded = true;
+                            if (selectThis) turkishActivated = true;
+                        }
+                    }
+                }
+
+                if (anyLoaded && !token.IsCancellationRequested && sessionId == _playbackSessionId)
+                {
+                    _ = Dispatcher.InvokeAsync(() =>
+                    {
+                        RefreshSubtitleTracksCore();
+                        if (turkishActivated)
+                        {
+                            ShowOsdToast("🇹🇷 Türkçe altyazı yüklendi", "GeoSubtitle");
+                        }
+                    });
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                LogService.LogWarning($"[PlayerView] GEIL.TO subtitle load skipped: {ex.Message}");
+            }
+        }
+
         private void RefreshChannelSources(Channel channel)
         {
-            _channelSources.Clear();
             var urls = channel.GetUrlList();
             int prefIdx = Math.Clamp(channel.PreferredUrlIndex, 0, Math.Max(0, urls.Count - 1));
+            RefreshChannelSourcesFromList(urls, prefIdx);
+        }
+
+        private void RefreshChannelSourcesFromList(List<string> urls, int prefIdx)
+        {
+            _channelSources.Clear();
+            prefIdx = Math.Clamp(prefIdx, 0, Math.Max(0, urls.Count - 1));
             for (int i = 0; i < urls.Count; i++)
             {
                 string u = urls[i];
-                string host = u;
-                if (Uri.TryCreate(u, UriKind.Absolute, out var uri)) host = $"{uri.Host}{(uri.IsDefaultPort ? "" : $":{uri.Port}")}";
+                if (GeilToService.TryParseGeilUrl(u, out var geilInfo) && geilInfo.Kind == GeilUrlKind.VodSource)
+                {
+                    string host = Uri.TryCreate(geilInfo.EmbedUrl, UriKind.Absolute, out var eu) ? eu.Host : "GEIL.TO";
+                    string langTag = string.IsNullOrWhiteSpace(geilInfo.SourceLanguage) || geilInfo.SourceLanguage == "und"
+                        ? "VOD"
+                        : geilInfo.SourceLanguage.ToUpperInvariant();
+                    _channelSources.Add(new AudioTrackModel
+                    {
+                        Index = i,
+                        TrackId = i,
+                        DisplayName = $"{i + 1}. {geilInfo.SourceLabel}{(i == prefIdx ? " (Aktif)" : "")}",
+                        Details = host,
+                        LangCode = langTag,
+                        IsSelected = i == prefIdx
+                    });
+                    continue;
+                }
+
+                string hostOrUrl = u;
+                if (Uri.TryCreate(u, UriKind.Absolute, out var uri)) hostOrUrl = $"{uri.Host}{(uri.IsDefaultPort ? "" : $":{uri.Port}")}";
                 string tag = u.Contains("acestream", StringComparison.OrdinalIgnoreCase) ? "P2P"
-                    : (u.Contains(".m3u8", StringComparison.OrdinalIgnoreCase) ? "HLS" : "HTTP");
+                    : (u.StartsWith("geil://", StringComparison.OrdinalIgnoreCase) ? "GEIL"
+                    : (u.Contains(".m3u8", StringComparison.OrdinalIgnoreCase) ? "HLS" : "HTTP"));
                 _channelSources.Add(new AudioTrackModel
                 {
                     Index = i,
                     TrackId = i,
                     DisplayName = $"Kaynak {i + 1}{(i == prefIdx ? " (Aktif)" : "")}",
-                    Details = host,
+                    Details = hostOrUrl,
                     LangCode = tag,
                     IsSelected = i == prefIdx
                 });
@@ -2082,9 +2241,18 @@ namespace StreamMesh.UI.Views
             if (sender is not System.Windows.Controls.Button btn || btn.Tag is not AudioTrackModel item) return;
             var ch = ViewModel.CurrentChannel;
             if (ch == null) return;
+
+            if (SourcesFlyout != null) SourcesFlyout.Visibility = Visibility.Collapsed;
+            if (_activeGeilChannelId == ch.Id && _activeGeilCandidates.Count > 1 && item.Index < _activeGeilCandidates.Count)
+            {
+                _preferredGeilCandidateIndex = item.Index;
+                ShowOsdToast($"{item.DisplayName} yükleniyor...", "GeoSources");
+                LoadChannel(ch);
+                return;
+            }
+
             ch.PreferredUrlIndex = item.Index;
             _ = _db.SaveChannelAsync(ch, notifyUpdated: false);
-            if (SourcesFlyout != null) SourcesFlyout.Visibility = Visibility.Collapsed;
             ShowOsdToast($"Kaynak {item.Index + 1} yükleniyor...", "GeoSources");
             LoadChannel(ch);
         }
@@ -2122,8 +2290,9 @@ namespace StreamMesh.UI.Views
             if (PlaybackErrorBanner == null) return;
             if (PlaybackErrorTitle != null) PlaybackErrorTitle.Text = $"{channel.PrimaryName} Açılmadı";
             if (PlaybackErrorDetail != null) PlaybackErrorDetail.Text = detail;
+            bool hasMulti = channel.SourcesCount > 1 || (_activeGeilChannelId == channel.Id && _activeGeilCandidates.Count > 1);
             if (NextSourceRetryBtn != null)
-                NextSourceRetryBtn.Visibility = channel.SourcesCount > 1 ? Visibility.Visible : Visibility.Collapsed;
+                NextSourceRetryBtn.Visibility = hasMulti ? Visibility.Visible : Visibility.Collapsed;
             PlaybackErrorBanner.Visibility = Visibility.Visible;
         }
 
@@ -2136,7 +2305,14 @@ namespace StreamMesh.UI.Views
         private void NextSourceRetry_Click(object sender, RoutedEventArgs e)
         {
             var ch = ViewModel.CurrentChannel;
-            if (ch == null || ch.SourcesCount <= 1) return;
+            if (ch == null) return;
+            if (_activeGeilChannelId == ch.Id && _activeGeilCandidates.Count > 1)
+            {
+                _preferredGeilCandidateIndex = (Math.Max(0, _preferredGeilCandidateIndex) + 1) % _activeGeilCandidates.Count;
+                LoadChannel(ch);
+                return;
+            }
+            if (ch.SourcesCount <= 1) return;
             ch.PreferredUrlIndex = (ch.PreferredUrlIndex + 1) % ch.SourcesCount;
             _ = _db.SaveChannelAsync(ch, notifyUpdated: false);
             LoadChannel(ch);
