@@ -1,146 +1,291 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using StreamMesh.Models;
+using StreamMesh.Core.Media.Ai;
 using StreamMesh.Core.Network;
 using StreamMesh.Core.Utils;
 
 namespace StreamMesh.Core.Media
 {
+    public class M3uPreScanSummary
+    {
+        public string SourceUrlOrPath { get; set; } = "";
+        public int TotalEntries { get; set; }
+        public List<string> SampleGroups { get; set; } = new();
+        public List<string> SampleNames { get; set; } = new();
+        public Dictionary<string, int> DetectedLanguageCounts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, int> InferredCategoryCounts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        public string SuggestedContentType { get; set; } = "MIXED";
+        public bool IsSingleLanguageSuggested { get; set; }
+        public string SuggestedLanguageCode { get; set; } = "tr";
+    }
+
     public class M3uEngine
     {
-        public async Task<List<Channel>> ParseM3uContentAsync(string m3uContent, string sourceUrlOrPath = "", string categoryHint = "TV", bool forceCategory = false, Action<string, double>? progressCallback = null)
+        public Task<List<Channel>> ParseM3uContentAsync(string m3uContent, string sourceUrlOrPath = "", string categoryHint = "TV", bool forceCategory = false, Action<string, double>? progressCallback = null)
         {
-            if (string.IsNullOrWhiteSpace(m3uContent)) return new List<Channel>();
-            return await Task.Run(() => ParseLinesInternal(m3uContent, sourceUrlOrPath ?? "", categoryHint, forceCategory, progressCallback)).ConfigureAwait(false);
+            var opts = new M3uImportOptions
+            {
+                ContentTypeHint = forceCategory ? MediaIntelligenceEngine.NormalizeCategoryLabel(categoryHint) : "MIXED"
+            };
+            return ParseM3uContentAsync(m3uContent, sourceUrlOrPath, opts, progressCallback);
         }
 
-        public async Task<List<Channel>> ParseM3uAsync(string urlOrPath, string categoryHint = "TV", bool forceCategory = false, Action<string, double>? progressCallback = null)
+        public async Task<List<Channel>> ParseM3uContentAsync(string m3uContent, string sourceUrlOrPath, M3uImportOptions options, Action<string, double>? progressCallback = null)
         {
-            var channels = new List<Channel>();
-            string content = "";
+            if (string.IsNullOrWhiteSpace(m3uContent)) return new List<Channel>();
+            return await ParseLinesInternalAsync(m3uContent, sourceUrlOrPath ?? "", options ?? new M3uImportOptions(), progressCallback).ConfigureAwait(false);
+        }
 
+        public Task<List<Channel>> ParseM3uAsync(string urlOrPath, string categoryHint = "TV", bool forceCategory = false, Action<string, double>? progressCallback = null)
+        {
+            var opts = new M3uImportOptions
+            {
+                ContentTypeHint = forceCategory ? MediaIntelligenceEngine.NormalizeCategoryLabel(categoryHint) : "MIXED"
+            };
+            return ParseM3uAsync(urlOrPath, opts, progressCallback);
+        }
+
+        public async Task<List<Channel>> ParseM3uAsync(string urlOrPath, M3uImportOptions options, Action<string, double>? progressCallback = null)
+        {
             try
             {
-                if (urlOrPath.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                {
-                    string pathOnly = urlOrPath.Split('?', '#')[0];
-                    if (pathOnly.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) ||
-                        pathOnly.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase) ||
-                        pathOnly.EndsWith(".avi", StringComparison.OrdinalIgnoreCase) ||
-                        pathOnly.EndsWith(".mov", StringComparison.OrdinalIgnoreCase) ||
-                        pathOnly.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
-                        pathOnly.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
-                        pathOnly.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) ||
-                        pathOnly.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
-                        pathOnly.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ||
-                        pathOnly.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-                    {
-                        progressCallback?.Invoke($"İkili dosya atlandı: {MediaHttpClient.GetShortUrl(urlOrPath)}", 0);
-                        return channels;
-                    }
-
-                    progressCallback?.Invoke($"Bağlanılıyor: {MediaHttpClient.GetShortUrl(urlOrPath)}", 0);
-
-                    using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(90));
-                    using var response = await MediaHttpClient.GetAsync(urlOrPath, HttpCompletionOption.ResponseHeadersRead, 90, cts.Token).ConfigureAwait(false);
-                    if (!response.IsSuccessStatusCode)
-                    {
-                        progressCallback?.Invoke($"Hata ({response.StatusCode}): {MediaHttpClient.GetShortUrl(urlOrPath)}", 0);
-                        return channels;
-                    }
-
-                    string mediaType = response.Content.Headers.ContentType?.MediaType ?? "";
-                    bool isM3uAudioMime = mediaType.Contains("mpegurl", StringComparison.OrdinalIgnoreCase);
-                    if (!string.IsNullOrEmpty(mediaType) && !isM3uAudioMime &&
-                        (mediaType.StartsWith("video/", StringComparison.OrdinalIgnoreCase) ||
-                         mediaType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) ||
-                         mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ||
-                         mediaType.Equals("application/zip", StringComparison.OrdinalIgnoreCase) ||
-                         mediaType.Equals("application/pdf", StringComparison.OrdinalIgnoreCase) ||
-                         mediaType.Equals("application/x-rar-compressed", StringComparison.OrdinalIgnoreCase)))
-                    {
-                        progressCallback?.Invoke($"Medya/ikili içerik atlandı ({mediaType})", 0);
-                        return channels;
-                    }
-
-                    long totalBytes = response.Content.Headers.ContentLength ?? -1;
-                    if (totalBytes > 100L * 1024 * 1024)
-                    {
-                        progressCallback?.Invoke($"Dosya boyutu çok büyük ({totalBytes / (1024 * 1024)} MB), atlandı.", 0);
-                        return channels;
-                    }
-
-                    using var netStream = await response.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
-                    using var ms = new MemoryStream();
-                    byte[] buffer = new byte[81920];
-                    long totalRead = 0;
-                    var startTime = DateTime.Now;
-                    bool checkedHeader = false;
-
-                    while (true)
-                    {
-                        using var readCts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(15));
-                        using var linkedCts = System.Threading.CancellationTokenSource.CreateLinkedTokenSource(cts.Token, readCts.Token);
-                        int bytesRead = await netStream.ReadAsync(buffer, 0, buffer.Length, linkedCts.Token).ConfigureAwait(false);
-                        if (bytesRead <= 0) break;
-
-                        if (!checkedHeader)
-                        {
-                            checkedHeader = true;
-                            if (IsBinaryPayloadHeader(buffer, bytesRead))
-                            {
-                                progressCallback?.Invoke("İkili medya başlığı algılandı, M3U değil -> atlandı.", 0);
-                                return channels;
-                            }
-                        }
-
-                        await ms.WriteAsync(buffer, 0, bytesRead, cts.Token).ConfigureAwait(false);
-                        totalRead += bytesRead;
-                        if (totalRead > 100L * 1024 * 1024)
-                        {
-                            progressCallback?.Invoke("Liste 100 MB sınırını aştı, atlandı.", 0);
-                            return channels;
-                        }
-
-                        double elapsed = (DateTime.Now - startTime).TotalSeconds;
-                        double speedMBs = elapsed > 0 ? (totalRead / 1024.0 / 1024.0) / elapsed : 0;
-                        double currentMB = totalRead / 1024.0 / 1024.0;
-                        if (totalBytes > 0)
-                        {
-                            double percent = Math.Min(100.0, (double)totalRead / totalBytes * 100.0);
-                            progressCallback?.Invoke($"İndiriliyor: {currentMB:F2} MB / {totalBytes / 1024.0 / 1024.0:F2} MB (%{percent:F0}) - {speedMBs:F2} MB/s", percent);
-                        }
-                        else
-                        {
-                            progressCallback?.Invoke($"İndiriliyor: {currentMB:F2} MB - {speedMBs:F2} MB/s", 50);
-                        }
-                    }
-
-                    content = DecodeM3uContent(ms.ToArray());
-                }
-                else if (File.Exists(urlOrPath))
-                {
-                    progressCallback?.Invoke("Yerel dosya okunuyor...", 50);
-                    byte[] rawBytes = await File.ReadAllBytesAsync(urlOrPath);
-                    if (IsBinaryPayloadHeader(rawBytes, rawBytes.Length))
-                    {
-                        progressCallback?.Invoke("Yerel dosya geçersiz (ikili dosya).", 0);
-                        return channels;
-                    }
-                    content = DecodeM3uContent(rawBytes);
-                }
-
-                if (string.IsNullOrEmpty(content)) return channels;
-                return await Task.Run(() => ParseLinesInternal(content, urlOrPath, categoryHint, forceCategory, progressCallback)).ConfigureAwait(false);
+                string content = await ReadM3uContentAsync(urlOrPath, progressCallback).ConfigureAwait(false);
+                if (string.IsNullOrEmpty(content)) return new List<Channel>();
+                return await ParseLinesInternalAsync(content, urlOrPath, options ?? new M3uImportOptions(), progressCallback).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
                 progressCallback?.Invoke($"Ayrıştırma hatası: {ex.Message}", 0);
-                return ChannelAggregator.Instance.AggregateChannels(channels);
+                return new List<Channel>();
             }
+        }
+
+        public async Task<(string Content, M3uPreScanSummary Summary)> PreScanM3uAsync(string urlOrPath, Action<string, double>? progressCallback = null)
+        {
+            string content = await ReadM3uContentAsync(urlOrPath, progressCallback).ConfigureAwait(false);
+            var summary = await Task.Run(() => BuildPreScanSummary(content, urlOrPath)).ConfigureAwait(false);
+            return (content, summary);
+        }
+
+        private static M3uPreScanSummary BuildPreScanSummary(string content, string sourceUrlOrPath)
+        {
+            var summary = new M3uPreScanSummary { SourceUrlOrPath = sourceUrlOrPath };
+            if (string.IsNullOrWhiteSpace(content)) return summary;
+
+            var groups = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var names = new List<string>();
+            var lines = content.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None);
+
+            string pendingName = "";
+            string pendingGroup = "";
+            string pendingLang = "";
+            string pendingEpg = "";
+
+            foreach (var raw in lines)
+            {
+                string line = raw.Trim();
+                if (string.IsNullOrEmpty(line)) continue;
+
+                if (line.StartsWith("#EXTINF", StringComparison.OrdinalIgnoreCase))
+                {
+                    var gm = Regex.Match(line, @"group-title=[""']([^""']+)[""']", RegexOptions.IgnoreCase);
+                    pendingGroup = gm.Success ? gm.Groups[1].Value.Trim() : "";
+
+                    var lm = Regex.Match(line, @"(?:tvg-language|tvg-lang|language)=[""']([^""']+)[""']", RegexOptions.IgnoreCase);
+                    pendingLang = lm.Success ? lm.Groups[1].Value.Trim() : "";
+
+                    var em = Regex.Match(line, @"tvg-id=[""']([^""']+)[""']", RegexOptions.IgnoreCase);
+                    pendingEpg = em.Success ? em.Groups[1].Value.Trim() : "";
+
+                    int comma = line.LastIndexOf(',');
+                    pendingName = comma >= 0 ? line.Substring(comma + 1).Trim() : "";
+                }
+                else if (!line.StartsWith("#") && StreamUrlValidator.IsValidStreamUrl(line))
+                {
+                    summary.TotalEntries++;
+                    if (!string.IsNullOrWhiteSpace(pendingGroup))
+                    {
+                        groups[pendingGroup] = groups.TryGetValue(pendingGroup, out int gc) ? gc + 1 : 1;
+                    }
+                    if (names.Count < 8 && !string.IsNullOrWhiteSpace(pendingName))
+                    {
+                        names.Add(pendingName);
+                    }
+
+                    // Sample up to first 350 entries for fast pre-scan
+                    if (summary.TotalEntries <= 350)
+                    {
+                        var langRes = OfflineLanguageDetector.Detect(pendingName, pendingGroup, line, sourceUrlOrPath, pendingEpg, pendingLang);
+                        summary.DetectedLanguageCounts[langRes.IsoCode] = summary.DetectedLanguageCounts.TryGetValue(langRes.IsoCode, out int lc) ? lc + 1 : 1;
+
+                        var tempCh = new Channel
+                        {
+                            Name = string.IsNullOrWhiteSpace(pendingName) ? Path.GetFileNameWithoutExtension(line) : pendingName,
+                            GroupTitle = string.IsNullOrWhiteSpace(pendingGroup) ? "Genel" : pendingGroup,
+                            Url = line,
+                            EpgId = pendingEpg,
+                            Language = langRes.IsoCode
+                        };
+                        MediaIntelligenceEngine.Instance.ClassifySingle(tempCh, new M3uImportOptions { EnrichWithIptvOrg = false, ExcludeUnknownLanguage = false });
+                        summary.InferredCategoryCounts[tempCh.Category] = summary.InferredCategoryCounts.TryGetValue(tempCh.Category, out int cc) ? cc + 1 : 1;
+                    }
+
+                    pendingName = "";
+                    pendingGroup = "";
+                    pendingLang = "";
+                    pendingEpg = "";
+                }
+            }
+
+            summary.SampleGroups = groups.OrderByDescending(x => x.Value).Take(6).Select(x => x.Key).ToList();
+            summary.SampleNames = names;
+
+            if (summary.InferredCategoryCounts.Count == 1)
+            {
+                summary.SuggestedContentType = summary.InferredCategoryCounts.Keys.First();
+            }
+            else if (summary.InferredCategoryCounts.Count > 1)
+            {
+                int totalSampled = summary.InferredCategoryCounts.Values.Sum();
+                var topCat = summary.InferredCategoryCounts.OrderByDescending(x => x.Value).First();
+                summary.SuggestedContentType = (totalSampled > 0 && (double)topCat.Value / totalSampled >= 0.90) ? topCat.Key : "MIXED";
+            }
+
+            var knownLangs = summary.DetectedLanguageCounts.Where(x => x.Key != "und").OrderByDescending(x => x.Value).ToList();
+            int knownTotal = knownLangs.Sum(x => x.Value);
+            if (knownLangs.Count > 0 && knownTotal > 0)
+            {
+                var topLang = knownLangs[0];
+                if ((double)topLang.Value / knownTotal >= 0.85)
+                {
+                    summary.IsSingleLanguageSuggested = true;
+                    summary.SuggestedLanguageCode = topLang.Key;
+                }
+            }
+
+            return summary;
+        }
+
+        private async Task<string> ReadM3uContentAsync(string urlOrPath, Action<string, double>? progressCallback)
+        {
+            if (string.IsNullOrWhiteSpace(urlOrPath)) return "";
+
+            if (urlOrPath.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                string pathOnly = urlOrPath.Split('?', '#')[0];
+                if (pathOnly.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".avi", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".mov", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ||
+                    pathOnly.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    progressCallback?.Invoke($"İkili dosya atlandı: {MediaHttpClient.GetShortUrl(urlOrPath)}", 0);
+                    return "";
+                }
+
+                progressCallback?.Invoke($"Bağlanılıyor: {MediaHttpClient.GetShortUrl(urlOrPath)}", 0);
+
+                using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(90));
+                using var response = await MediaHttpClient.GetAsync(urlOrPath, HttpCompletionOption.ResponseHeadersRead, 90, cts.Token).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
+                {
+                    progressCallback?.Invoke($"Hata ({response.StatusCode}): {MediaHttpClient.GetShortUrl(urlOrPath)}", 0);
+                    return "";
+                }
+
+                string mediaType = response.Content.Headers.ContentType?.MediaType ?? "";
+                bool isM3uAudioMime = mediaType.Contains("mpegurl", StringComparison.OrdinalIgnoreCase);
+                if (!string.IsNullOrEmpty(mediaType) && !isM3uAudioMime &&
+                    (mediaType.StartsWith("video/", StringComparison.OrdinalIgnoreCase) ||
+                     mediaType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) ||
+                     mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ||
+                     mediaType.Equals("application/zip", StringComparison.OrdinalIgnoreCase) ||
+                     mediaType.Equals("application/pdf", StringComparison.OrdinalIgnoreCase) ||
+                     mediaType.Equals("application/x-rar-compressed", StringComparison.OrdinalIgnoreCase)))
+                {
+                    progressCallback?.Invoke($"Medya/ikili içerik atlandı ({mediaType})", 0);
+                    return "";
+                }
+
+                long totalBytes = response.Content.Headers.ContentLength ?? -1;
+                if (totalBytes > 100L * 1024 * 1024)
+                {
+                    progressCallback?.Invoke($"Dosya boyutu çok büyük ({totalBytes / (1024 * 1024)} MB), atlandı.", 0);
+                    return "";
+                }
+
+                using var netStream = await response.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
+                using var ms = new MemoryStream();
+                byte[] buffer = new byte[81920];
+                long totalRead = 0;
+                var startTime = DateTime.Now;
+                bool checkedHeader = false;
+
+                while (true)
+                {
+                    using var readCts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(15));
+                    using var linkedCts = System.Threading.CancellationTokenSource.CreateLinkedTokenSource(cts.Token, readCts.Token);
+                    int bytesRead = await netStream.ReadAsync(buffer, 0, buffer.Length, linkedCts.Token).ConfigureAwait(false);
+                    if (bytesRead <= 0) break;
+
+                    if (!checkedHeader)
+                    {
+                        checkedHeader = true;
+                        if (IsBinaryPayloadHeader(buffer, bytesRead))
+                        {
+                            progressCallback?.Invoke("İkili medya başlığı algılandı, M3U değil -> atlandı.", 0);
+                            return "";
+                        }
+                    }
+
+                    await ms.WriteAsync(buffer, 0, bytesRead, cts.Token).ConfigureAwait(false);
+                    totalRead += bytesRead;
+                    if (totalRead > 100L * 1024 * 1024)
+                    {
+                        progressCallback?.Invoke("Liste 100 MB sınırını aştı, atlandı.", 0);
+                        return "";
+                    }
+
+                    double elapsed = (DateTime.Now - startTime).TotalSeconds;
+                    double speedMBs = elapsed > 0 ? (totalRead / 1024.0 / 1024.0) / elapsed : 0;
+                    double currentMB = totalRead / 1024.0 / 1024.0;
+                    if (totalBytes > 0)
+                    {
+                        double percent = Math.Min(100.0, (double)totalRead / totalBytes * 100.0);
+                        progressCallback?.Invoke($"İndiriliyor: {currentMB:F2} MB / {totalBytes / 1024.0 / 1024.0:F2} MB (%{percent:F0}) - {speedMBs:F2} MB/s", percent);
+                    }
+                    else
+                    {
+                        progressCallback?.Invoke($"İndiriliyor: {currentMB:F2} MB - {speedMBs:F2} MB/s", 50);
+                    }
+                }
+
+                return DecodeM3uContent(ms.ToArray());
+            }
+            else if (File.Exists(urlOrPath))
+            {
+                progressCallback?.Invoke("Yerel dosya okunuyor...", 50);
+                byte[] rawBytes = await File.ReadAllBytesAsync(urlOrPath).ConfigureAwait(false);
+                if (IsBinaryPayloadHeader(rawBytes, rawBytes.Length))
+                {
+                    progressCallback?.Invoke("Yerel dosya geçersiz (ikili dosya).", 0);
+                    return "";
+                }
+                return DecodeM3uContent(rawBytes);
+            }
+
+            return "";
         }
 
         private static bool IsBinaryPayloadHeader(byte[] bytes, int length)
@@ -219,9 +364,11 @@ namespace StreamMesh.Core.Media
             return alphaNumCount < 2;
         }
 
-        private List<Channel> ParseLinesInternal(string content, string urlOrPath, string categoryHint, bool forceCategory, Action<string, double>? progressCallback)
+        private async Task<List<Channel>> ParseLinesInternalAsync(string content, string urlOrPath, M3uImportOptions options, Action<string, double>? progressCallback)
         {
-            var channels = new List<Channel>();
+            string categoryHint = options.HasForcedCategory ? MediaIntelligenceEngine.NormalizeCategoryLabel(options.ContentTypeHint) : "TV";
+            bool forceCategory = options.HasForcedCategory;
+            var rawChannels = new List<Channel>();
             try
             {
                 // 1. Check if the content is HTML, JS or script response instead of M3U
@@ -234,10 +381,10 @@ namespace StreamMesh.Core.Media
                     trimmedStart.StartsWith("function", StringComparison.OrdinalIgnoreCase))
                 {
                     progressCallback?.Invoke("Hata: Geçersiz M3U içeriği (Web sayfası veya script algılandı)", 0);
-                    return channels;
+                    return rawChannels;
                 }
 
-                progressCallback?.Invoke("Ayrıştırılıyor...", 80);
+                progressCallback?.Invoke("Ayrıştırılıyor...", 70);
 
                 var lines = content.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None);
                 Channel? current = null;
@@ -256,7 +403,6 @@ namespace StreamMesh.Core.Media
 
                     if (line.StartsWith("#EXTM3U", StringComparison.OrdinalIgnoreCase))
                     {
-                        // Check for url-tvg, x-tvg-url or tvg-url header attributes (quoted or unquoted, comma/semicolon/space separated)
                         var matches = System.Text.RegularExpressions.Regex.Matches(line, @"(?:url-tvg|x-tvg-url|tvg-url)=(?:[""']([^""']+)[""']|([^\s,""']+))", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                         foreach (System.Text.RegularExpressions.Match match in matches)
                         {
@@ -283,7 +429,7 @@ namespace StreamMesh.Core.Media
                         current = new Channel { Category = categoryHint, PlaylistUrl = urlOrPath, M3uLineNumber = extinfLineNumber };
                         if (forceCategory) current.Notes = "FORCE_CAT";
 
-                        // Auto-balance unclosed quotes on the EXTINF line (e.g. group-title="Neo Haber without closing quote)
+                        // Auto-balance unclosed quotes on the EXTINF line
                         string sanitizedLine = line;
                         int quoteCount = sanitizedLine.Count(c => c == '"');
                         if (quoteCount % 2 != 0)
@@ -502,17 +648,14 @@ namespace StreamMesh.Core.Media
                         {
                             current.Url = rawUrl;
 
-                            // URL Temizliği ve Kimliklendirme: URL'deki port :80 veya geçici session/token parametrelerini soyup tekilleştir
+                            // URL Temizliği ve Kimliklendirme
                             string cleanUrlForHash = CleanStreamUrlForIdentity(rawUrl);
-
                             byte[] hash = System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(cleanUrlForHash));
                             current.Id = Convert.ToHexString(hash).ToLowerInvariant();
 
-                            // Dizi / Program / Arşiv isim ve grup tamamlama
+                            // Bölüm başlığı sadece sayıysa dosya adından dizi adını ön-zenginleştir
                             EnrichSeriesInfo(current, urlOrPath, categoryHint);
-
-                            SmartNormalizationEngine.Instance.NormalizeChannel(current);
-                            channels.Add(current);
+                            rawChannels.Add(current);
 
                             // Otomatik IPTV / Xtream hesap keşfi
                             if (!string.IsNullOrWhiteSpace(rawUrl))
@@ -537,9 +680,18 @@ namespace StreamMesh.Core.Media
                     }
                 }
 
-                progressCallback?.Invoke($"Ayrıştırma tamamlandı: {channels.Count} kanal bulundu.", 100);
+                // Birleşik Akıllı Medya Zekâsı (Tür, Dizi Kümeleme, Dil Tespiti, iptv-org ve und/Dil Filtresi)
+                progressCallback?.Invoke($"Yapay Zekâ analizi yapılıyor ({rawChannels.Count:N0} girdi)...", 85);
+                var (keptChannels, skippedUnd, skippedLang) = await MediaIntelligenceEngine.Instance
+                    .ProcessIncomingBatchAsync(rawChannels, options)
+                    .ConfigureAwait(false);
 
-                // Keşfedilen IPTV hesaplarının orijinal tam M3U ve VOD film/dizi indekslerini arka planda çek (Bulut senkronizasyonu çalışmıyorsa)
+                string filterNote = (skippedUnd > 0 || skippedLang > 0)
+                    ? $" ({skippedUnd:N0} und, {skippedLang:N0} dil dışı atlandı)"
+                    : "";
+                progressCallback?.Invoke($"Ayrıştırma tamamlandı: {keptChannels.Count:N0} yayın seçildi{filterNote}.", 100);
+
+                // Keşfedilen IPTV hesaplarının orijinal tam M3U ve VOD film/dizi indekslerini arka planda çek
                 if (discoveredAccounts.Count > 0 && !urlOrPath.Contains("get.php?") && !GitHubSyncEngine.IsRunning)
                 {
                     var hostGroups = discoveredAccounts.Values
@@ -575,13 +727,14 @@ namespace StreamMesh.Core.Media
                         }
                     });
                 }
+
+                return ChannelAggregator.Instance.AggregateChannels(keptChannels);
             }
             catch (Exception ex)
             {
                 progressCallback?.Invoke($"Ayrıştırma hatası: {ex.Message}", 0);
+                return ChannelAggregator.Instance.AggregateChannels(rawChannels);
             }
-
-            return ChannelAggregator.Instance.AggregateChannels(channels);
         }
 
         private string DecodeM3uContent(byte[]? bytes) => M3uContentDecoder.DecodeM3uContent(bytes);

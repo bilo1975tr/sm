@@ -23,7 +23,7 @@ namespace StreamMesh.UI.ViewModels
         private Dictionary<string, IptvAccountInfo> _cachedAccountInfosById = new Dictionary<string, IptvAccountInfo>(StringComparer.OrdinalIgnoreCase);
 
         private static readonly System.Text.RegularExpressions.Regex SeriesEpisodeRegex = new System.Text.RegularExpressions.Regex(
-            @"\b(s\d+\s*e\d+|bölüm|bolum|sezon)\b",
+            @"\b(s\d+\s*e\d+|bölüm|bolum|sezon|folge|staffel|episode)\b",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
         private string? _currentBackdrop;
@@ -179,6 +179,7 @@ namespace StreamMesh.UI.ViewModels
             "Favorites" => "Favorilerim",
             "ContinueWatching" => "İzlemeye Devam Et",
             "Radio" => "Radyo",
+            "Camera" => "Kameralar",
             _ => "Kütüphanem"
         };
 
@@ -860,10 +861,11 @@ namespace StreamMesh.UI.ViewModels
                 {
                     "Favorites" => filtered.Where(c => c.IsFavorite),
                     "ContinueWatching" => filtered.Where(c => c.LastPositionMs > 0 || c.PersonalWatchCount > 0),
-                    "TV" => filtered.Where(c => !IsMovieCategory(c.Category) && !IsSeriesCategory(c.Category) && !IsRadioCategory(c.Category)),
+                    "TV" => filtered.Where(c => !IsMovieCategory(c.Category) && !IsSeriesCategory(c.Category) && !IsRadioCategory(c.Category) && !IsCameraCategory(c.Category)),
                     "Movies" => filtered.Where(c => IsMovieCategory(c.Category)),
                     "Series" => filtered.Where(c => IsSeriesCategory(c.Category)),
                     "Radio" => filtered.Where(c => IsRadioCategory(c.Category)),
+                    "Camera" => filtered.Where(c => IsCameraCategory(c.Category)),
                     _ => filtered
                 };
 
@@ -969,8 +971,12 @@ namespace StreamMesh.UI.ViewModels
 
             foreach (var g in seriesItems.GroupBy(s => !string.IsNullOrWhiteSpace(s.SeriesBaseName) ? s.SeriesBaseName : s.CleanName))
             {
-                bool isRealSeries = g.Count() > 1 && g.Any(ep =>
-                    ep.SeasonNumber > 0 || ep.EpisodeNumber > 0 || SeriesEpisodeRegex.IsMatch(ep.Name ?? ""));
+                bool hasNamedPrefixSeries = !string.IsNullOrWhiteSpace(g.Key) &&
+                                            !IsGenericSeriesGroupTitle(g.Key) &&
+                                            g.Any(ep => string.Equals(ep.Category, "Dizi", StringComparison.OrdinalIgnoreCase));
+
+                bool isRealSeries = g.Count() > 1 && (hasNamedPrefixSeries || g.Any(ep =>
+                    ep.SeasonNumber > 0 || ep.EpisodeNumber > 0 || SeriesEpisodeRegex.IsMatch(ep.Name ?? "")));
 
                 if (string.IsNullOrWhiteSpace(g.Key) || !isRealSeries)
                 {
@@ -1110,6 +1116,22 @@ namespace StreamMesh.UI.ViewModels
             if (string.IsNullOrWhiteSpace(cat)) return false;
             string c = cat.Trim().ToLowerInvariant();
             return c == "radyo" || c == "radio" || c.Contains("radyo") || c.Contains("radio");
+        }
+
+        private static bool IsCameraCategory(string? cat)
+        {
+            if (string.IsNullOrWhiteSpace(cat)) return false;
+            string c = cat.Trim().ToLowerInvariant();
+            return c == "kamera" || c == "camera" || c == "kameralar" || c == "cameras" || c == "webcam" || c == "cctv" ||
+                   c.Contains("kamera") || c.Contains("camera");
+        }
+
+        private static bool IsGenericSeriesGroupTitle(string? grp)
+        {
+            if (string.IsNullOrWhiteSpace(grp)) return true;
+            string g = grp.Trim().ToLowerInvariant();
+            return g is "dizi" or "diziler" or "series" or "genel" or "general" or "tv" or "film" or "filmler" or "movies" or "vod"
+                or "yerli dizi" or "yabancı dizi" or "yabanci dizi" or "çizgi dizi" or "cizgi dizi" or "anime" or "undefined" or "all";
         }
 
         public event PropertyChangedEventHandler? PropertyChanged;

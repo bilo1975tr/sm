@@ -770,7 +770,17 @@ namespace StreamMesh.Core.Media
             if (syncLive)
             {
                 var (fetchedLive, mirror) = await FetchLiveChannelsAsync(150, liveLanguageFilter, onProgress, ct).ConfigureAwait(false);
-                liveList = fetchedLive;
+                if (fetchedLive.Count > 0)
+                {
+                    var (keptLive, _, _) = await Ai.MediaIntelligenceEngine.Instance
+                        .ProcessIncomingBatchAsync(fetchedLive, null, null, ct)
+                        .ConfigureAwait(false);
+                    liveList = keptLive;
+                }
+                else
+                {
+                    liveList = fetchedLive;
+                }
                 summary.LiveCount = liveList.Count;
                 summary.MirrorUsed = mirror;
                 incoming.AddRange(liveList);
@@ -779,6 +789,19 @@ namespace StreamMesh.Core.Media
             if (syncMovies)
             {
                 var movieList = await FetchVodMoviesAsync(vodPages, onProgress, ct).ConfigureAwait(false);
+                if (movieList.Count > 0)
+                {
+                    var (keptMovies, _, _) = await Ai.MediaIntelligenceEngine.Instance
+                        .ProcessIncomingBatchAsync(movieList, new Ai.M3uImportOptions
+                        {
+                            ContentTypeHint = "Film",
+                            ExcludeUnknownLanguage = false,
+                            EnrichWithIptvOrg = false,
+                            GroupMultiEpisodeSeries = false
+                        }, false, ct)
+                        .ConfigureAwait(false);
+                    movieList = keptMovies;
+                }
                 summary.MovieCount = movieList.Count;
                 incoming.AddRange(movieList);
             }
@@ -790,6 +813,19 @@ namespace StreamMesh.Core.Media
                     seriesDetailLimit,
                     onProgress,
                     ct).ConfigureAwait(false);
+                if (episodes.Count > 0)
+                {
+                    var (keptEpisodes, _, _) = await Ai.MediaIntelligenceEngine.Instance
+                        .ProcessIncomingBatchAsync(episodes, new Ai.M3uImportOptions
+                        {
+                            ContentTypeHint = "Dizi",
+                            ExcludeUnknownLanguage = false,
+                            EnrichWithIptvOrg = false,
+                            GroupMultiEpisodeSeries = true
+                        }, false, ct)
+                        .ConfigureAwait(false);
+                    episodes = keptEpisodes;
+                }
                 summary.SeriesCount = scount;
                 summary.EpisodeCount = episodes.Count;
                 incoming.AddRange(episodes);

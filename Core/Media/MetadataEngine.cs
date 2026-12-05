@@ -24,7 +24,8 @@ namespace StreamMesh.Core.Media
             if (channel is SeriesGroup) return false;
 
             string cat = (channel.Category ?? "").Trim().ToUpperInvariant();
-            if (cat == "TV" || cat == "CANLI" || cat == "LIVE" || cat == "RADYO" || cat == "RADIO" || cat == "GENEL")
+            if (cat == "TV" || cat == "CANLI" || cat == "LIVE" || cat == "RADYO" || cat == "RADIO" || cat == "GENEL" ||
+                cat == "KAMERA" || cat == "CAMERA" || cat == "KAMERALAR" || cat == "CAMERAS")
                 return true;
 
             string urlLower = (channel.PrimaryUrl ?? channel.Url ?? "").ToLowerInvariant();

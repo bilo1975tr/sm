@@ -121,6 +121,26 @@ namespace StreamMesh.Core.Database
                     Key TEXT PRIMARY KEY,
                     FileName TEXT
                 );
+                CREATE TABLE IF NOT EXISTS IptvOrgChannels (
+                    ChannelId TEXT PRIMARY KEY,
+                    Name TEXT DEFAULT '',
+                    AltNames TEXT DEFAULT '',
+                    CountryCode TEXT DEFAULT '',
+                    Languages TEXT DEFAULT '',
+                    Category TEXT DEFAULT '',
+                    Network TEXT DEFAULT '',
+                    LogoUrl TEXT DEFAULT '',
+                    IsRadio INTEGER DEFAULT 0,
+                    IsNsfw INTEGER DEFAULT 0,
+                    NormalizedKeys TEXT DEFAULT ''
+                );
+                CREATE TABLE IF NOT EXISTS ChannelClassificationBackups (
+                    BatchId TEXT,
+                    ChannelId TEXT,
+                    ChannelJson TEXT DEFAULT '',
+                    CreatedAt INTEGER,
+                    PRIMARY KEY (BatchId, ChannelId)
+                );
                 CREATE TABLE IF NOT EXISTS MetadataPool (
                     Id INTEGER PRIMARY KEY AUTOINCREMENT,
                     SearchQuery TEXT,
@@ -148,6 +168,8 @@ namespace StreamMesh.Core.Database
                 CREATE INDEX IF NOT EXISTS idx_channels_pwc_date ON Channels (PersonalWatchCount, AddedDate);
                 CREATE INDEX IF NOT EXISTS idx_epg_source ON EpgPrograms (SourceUrl);
                 CREATE INDEX IF NOT EXISTS idx_epgchannels_source ON EpgChannels (SourceUrl);
+                CREATE INDEX IF NOT EXISTS idx_iptvorg_country ON IptvOrgChannels (CountryCode);
+                CREATE INDEX IF NOT EXISTS idx_backups_batch ON ChannelClassificationBackups (BatchId);
             ";
             await command.ExecuteNonQueryAsync().ConfigureAwait(false);
 
@@ -216,6 +238,7 @@ namespace StreamMesh.Core.Database
             string[] otherCols = {
                 "ALTER TABLE EpgPrograms ADD COLUMN SourceUrl TEXT DEFAULT ''",
                 "ALTER TABLE M3uSources ADD COLUMN IsDefault INTEGER DEFAULT 0",
+                "ALTER TABLE M3uSources ADD COLUMN OptionsJson TEXT DEFAULT ''",
                 "ALTER TABLE IptvAccounts ADD COLUMN MaxConnections INTEGER DEFAULT 1",
                 "ALTER TABLE IptvAccounts ADD COLUMN ActiveConnections INTEGER DEFAULT 0",
                 "ALTER TABLE IptvAccounts ADD COLUMN TotalLiveStreams INTEGER DEFAULT 0",

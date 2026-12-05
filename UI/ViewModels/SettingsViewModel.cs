@@ -59,6 +59,7 @@ namespace StreamMesh.UI.ViewModels
                     OnPropertyChanged(nameof(SelectedPluginStatusText));
                     OnPropertyChanged(nameof(SelectedPluginStatusBadgeColor));
                     OnPropertyChanged(nameof(SelectedPluginActionLabel));
+                    OnPropertyChanged(nameof(MediaIntelligenceToolsVisibility));
                     RefreshSelectedPluginDetails();
                 }
             }
@@ -73,10 +74,16 @@ namespace StreamMesh.UI.ViewModels
         public string SelectedPluginCategory => SelectedPlugin?.Category ?? "";
         public string SelectedPluginStatusText => SelectedPlugin?.StatusText ?? "";
         public string SelectedPluginStatusBadgeColor => SelectedPlugin?.StatusBadgeColor ?? "#475569";
+        public Visibility MediaIntelligenceToolsVisibility =>
+            string.Equals(SelectedPlugin?.Id, "media_intelligence", StringComparison.OrdinalIgnoreCase)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+
         public string SelectedPluginActionLabel => SelectedPlugin?.Id switch
         {
             "geil_to_provider" => "Kütüphaneye Aktar & Test Et",
             "github_sync" => "Bulut Listelerini Güncelle",
+            "media_intelligence" => "Kütüphaneyi Analiz Et (AI)",
             _ => "Eklenti Testini Çalıştır"
         };
 
