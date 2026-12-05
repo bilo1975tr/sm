@@ -1127,12 +1127,7 @@ namespace StreamMesh.UI.ViewModels
         }
 
         private static bool IsGenericSeriesGroupTitle(string? grp)
-        {
-            if (string.IsNullOrWhiteSpace(grp)) return true;
-            string g = grp.Trim().ToLowerInvariant();
-            return g is "dizi" or "diziler" or "series" or "genel" or "general" or "tv" or "film" or "filmler" or "movies" or "vod"
-                or "yerli dizi" or "yabancı dizi" or "yabanci dizi" or "çizgi dizi" or "cizgi dizi" or "anime" or "undefined" or "all";
-        }
+            => Core.Media.Ai.MediaIntelligenceEngine.IsGenericOrMovieGroupTitle(grp);
 
         public event PropertyChangedEventHandler? PropertyChanged;
         protected void OnPropertyChanged([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));

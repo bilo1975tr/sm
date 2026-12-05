@@ -327,9 +327,15 @@ namespace StreamMesh.Core.Media.Ai
             if (enScore >= 4 && enScore > trScore && enScore > deScore)
                 return new LanguageDetectionResult("en", Math.Min(86, 70 + enScore * 2), "İngilizce Dil Analizi");
 
-            // 7. Playlist URL path / filename hint (e.g. .../tr.m3u, .../turkey.m3u, .../de.m3u)
+            // 7. SourceProfileResolver + Playlist URL path / filename hint (e.g. .../tr.m3u, .../turkey.m3u, .../de.m3u)
             if (!string.IsNullOrWhiteSpace(playlistUrl))
             {
+                var srcProfile = SourceProfileResolver.Resolve(playlistUrl);
+                if (srcProfile != null && !string.IsNullOrWhiteSpace(srcProfile.DefaultLanguage))
+                {
+                    return new LanguageDetectionResult(srcProfile.DefaultLanguage!, 86, $"Kaynak Profili ({srcProfile.ProfileName})");
+                }
+
                 string plLower = playlistUrl.ToLowerInvariant();
                 if (Regex.IsMatch(plLower, @"(?:^|[\/_\-\.])(tr|tur|turkey|turkiye)(?:\.|\/|$)"))
                     return new LanguageDetectionResult("tr", 82, "Liste Kaynak Adı");

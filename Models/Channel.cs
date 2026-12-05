@@ -592,13 +592,17 @@ namespace StreamMesh.Models
             }
             else if (string.Equals(Category, "Dizi", StringComparison.OrdinalIgnoreCase))
             {
-                if (!IsGenericSeriesGroup(GroupTitle))
+                bool grpValid = !IsGenericSeriesGroup(GroupTitle);
+                string trimmedGrp = (GroupTitle ?? "").Trim();
+
+                if (grpValid && working.StartsWith(trimmedGrp, StringComparison.OrdinalIgnoreCase))
                 {
-                    details.SeriesTitle = GroupTitle.Trim();
+                    details.SeriesTitle = trimmedGrp;
                 }
                 else
                 {
                     int dashIdx = working.IndexOf(" - ", StringComparison.Ordinal);
+                    var numMatch = Regex.Match(working, @"^(.{5,}?)\s+(\d{1,3})$");
                     if (dashIdx >= 3)
                     {
                         string leftPrefix = working.Substring(0, dashIdx).Trim();
@@ -606,6 +610,23 @@ namespace StreamMesh.Models
                         {
                             details.SeriesTitle = leftPrefix;
                         }
+                        else if (grpValid)
+                        {
+                            details.SeriesTitle = trimmedGrp;
+                        }
+                    }
+                    else if (numMatch.Success && !Regex.IsMatch(numMatch.Groups[1].Value, @"(?i)\b(tv|kanal|sport|sports|haber|news|hd|4k)\b"))
+                    {
+                        details.SeriesTitle = numMatch.Groups[1].Value.Trim();
+                        if (int.TryParse(numMatch.Groups[2].Value, out int epN))
+                        {
+                            details.Season = 1;
+                            details.Episode = epN;
+                        }
+                    }
+                    else if (grpValid)
+                    {
+                        details.SeriesTitle = trimmedGrp;
                     }
                 }
             }
@@ -616,12 +637,7 @@ namespace StreamMesh.Models
         }
 
         private static bool IsGenericSeriesGroup(string? grp)
-        {
-            if (string.IsNullOrWhiteSpace(grp)) return true;
-            string g = grp.Trim().ToLowerInvariant();
-            return g is "dizi" or "diziler" or "series" or "genel" or "general" or "tv" or "film" or "filmler" or "movies" or "vod"
-                or "yerli dizi" or "yabancı dizi" or "yabanci dizi" or "çizgi dizi" or "cizgi dizi" or "anime" or "undefined" or "all";
-        }
+            => StreamMesh.Core.Media.Ai.MediaIntelligenceEngine.IsGenericOrMovieGroupTitle(grp);
 
         public override string ToString() => $"{Name} ({GroupTitle})";
 

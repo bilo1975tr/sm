@@ -134,7 +134,7 @@ namespace StreamMesh.Core.Media.Ai
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex RadioPatternRegex = new(
-            @"(?i)\b(radyo|radio|fm\b|am\b|classic\s*rock|web\s*radio|internet\s*radio|webradio|rdmix|radiodimensionemix)\b",
+            @"(?i)\b(?:radyo(?:su|lar|m)?|radio(?:s)?|fm|am|classic\s*rock|web\s*radio|internet\s*radio|webradio|rdmix|radiodimensionemix)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex AudioOnlyUrlRegex = new(
@@ -147,6 +147,14 @@ namespace StreamMesh.Core.Media.Ai
 
         private static readonly Regex YearParenRegex = new(@"\((19\d{2}|20\d{2})\)", RegexOptions.Compiled);
 
+        private static readonly Regex TrailingEpisodeNumberRegex = new(
+            @"^(.{4,}?)\s+(\d{1,3})$",
+            RegexOptions.Compiled);
+
+        private static readonly Regex LiveTvTokenRegex = new(
+            @"(?i)\b(tv|kanal|channel|sport|sports|haber|news|hd|fhd|uhd|4k|sd|raw|backup|720p|1080p|trt|show|star|fox|atv|bein|sky|dazn|eurosport|cnn|bbc|rtl|zdf|ard|pro7|sat1|vox)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         private static readonly HashSet<string> GenericGroupNames = new(StringComparer.OrdinalIgnoreCase)
         {
             "", "genel", "general", "all", "tümü", "undefined", "tv", "canlı tv", "canli tv", "live", "live tv",
@@ -155,16 +163,80 @@ namespace StreamMesh.Core.Media.Ai
             "yabanci dizi", "çizgi dizi", "cizgi dizi", "anime", "belgesel", "program", "programlar"
         };
 
+        private static readonly string[] MovieGroupKeywords =
+        {
+            "film", "filmler", "filmleri", "movie", "movies", "sinema", "cinema", "vod", "boxset",
+            "yeşilçam", "yesilcam", "kemal sunal", "bollywood", "hollywood", "western",
+            "korku", "horror", "çizgi film", "cizgi film", "imdb", "top rated", "tr db",
+            "yerli film", "yabancı film", "yabanci film", "aile filmleri"
+        };
+
         private static readonly string[] ExplicitSeriesGroupKeywords =
         {
             "dizi", "diziler", "series", "yerli dizi", "yabancı dizi", "yabanci dizi",
-            "çizgi dizi", "cizgi dizi", "anime", "sitcom", "telenovela", "mini dizi"
+            "çizgi dizi", "cizgi dizi", "anime", "sitcom", "telenovela", "mini dizi",
+            "arşiv diziler", "arsiv diziler", "dizi arşivi", "dizi arsivi"
         };
 
         private static readonly string[] ExplicitMovieGroupKeywords =
         {
-            "vod", "filmler", "movies", "sinema vod", "yerli film", "yabancı film", "yabanci film", "boxset", "4k film"
+            "vod", "film", "filmler", "movie", "movies", "sinema", "cinema", "yerli film", "yabancı film", "yabanci film",
+            "boxset", "4k film", "kemal sunal", "bollywood", "western", "korku", "animasyon", "imdb top", "tr db"
         };
+
+        public static string StripDecorativeGroupText(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            string cleaned = Regex.Replace(raw, @"[❖★☆◆◇●•▶►┃\|\[\]\(\)\{\}\*✨🔥🎬📺🎵📷]+", " ");
+            cleaned = Regex.Replace(cleaned, @"\s+", " ").Trim();
+            return cleaned;
+        }
+
+        private static bool HasDecorativeSymbols(string? raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return false;
+            return raw.IndexOfAny(new[] { '❖', '★', '☆', '◆', '◇', '●', '▶', '►' }) >= 0;
+        }
+
+        public static bool IsMovieGroupTitle(string? groupTitle)
+        {
+            string stripped = StripDecorativeGroupText(groupTitle).ToLowerInvariant();
+            if (string.IsNullOrEmpty(stripped)) return false;
+
+            // Never override explicit series groups (e.g. "Yerli Dizi", "Çizgi Dizi", "Sürekli Dizi")
+            foreach (var sk in ExplicitSeriesGroupKeywords)
+            {
+                if (stripped.Contains(sk)) return false;
+            }
+            if (stripped.Contains("sezon") || stripped.Contains("bölüm") || stripped.Contains("bolum")) return false;
+
+            foreach (var mk in MovieGroupKeywords)
+            {
+                if (stripped.Contains(mk)) return true;
+            }
+
+            // Decorated genre/movie collections like "❖ BELGESEL ❖", "❖ ANIMASYON ❖", "❖ KOMEDİ ❖"
+            if (HasDecorativeSymbols(groupTitle) && (
+                stripped.Contains("belgesel") || stripped.Contains("animasyon") || stripped.Contains("komedi") ||
+                stripped.Contains("aksiyon") || stripped.Contains("macera") || stripped.Contains("gerilim") ||
+                stripped.Contains("bilim kurgu") || stripped.Contains("fantastik") || stripped.Contains("dram") ||
+                stripped.Contains("romantik") || stripped.Contains("yerli") || stripped.Contains("yabanci") || stripped.Contains("yabancı")))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        public static bool IsGenericOrMovieGroupTitle(string? groupTitle)
+        {
+            string rawTrim = (groupTitle ?? "").Trim();
+            if (string.IsNullOrEmpty(rawTrim)) return true;
+            if (GenericGroupNames.Contains(rawTrim)) return true;
+            string stripped = StripDecorativeGroupText(rawTrim);
+            if (GenericGroupNames.Contains(stripped)) return true;
+            return IsMovieGroupTitle(rawTrim);
+        }
 
         /// <summary>
         /// Fast single-channel classification replacement for legacy SmartNormalizationEngine / EditChannelWindow.
@@ -420,13 +492,20 @@ namespace StreamMesh.Core.Media.Ai
                     reasons.Add("Sihirbaz Dili");
                 }
 
+                // Source profile check (auto_update / known M3U repository URLs)
+                var srcProfile = SourceProfileResolver.Resolve(ch.PlaylistUrl);
+                bool hasStrictSourceCategory = !forcedCategoryApplied &&
+                                               srcProfile != null &&
+                                               srcProfile.IsStrictCategory &&
+                                               !string.IsNullOrWhiteSpace(srcProfile.DefaultCategory);
+
                 // Stage A: Local iptv-org metadata lookup (skipped for obvious traffic cams or explicit VOD files)
                 bool looksCamera = IsCameraCandidate(ch);
                 bool isExplicitVodFile = IsExplicitVodFileOrPath(ch);
                 IptvOrgChannelRecord? iptvMatch = null;
                 if (useIptvOrg && !looksCamera && !isExplicitVodFile)
                 {
-                    string? hint = forcedLangApplied ? proposedLang : null;
+                    string? hint = forcedLangApplied ? proposedLang : srcProfile?.DefaultLanguage;
                     iptvMatch = IptvOrgReferenceIndex.MatchChannel(ch, hint);
                     if (iptvMatch != null)
                     {
@@ -454,9 +533,14 @@ namespace StreamMesh.Core.Media.Ai
                     }
                 }
 
-                // Stage B: 5-Class Classification (Kamera > Radyo > Dizi > Film > TV)
+                // Stage B: 5-Class Classification (Kamera > Radyo > Strict Kaynak / Film Grubu Koruması > Dizi Kümesi > Film > TV)
                 if (fixCategories && !forcedCategoryApplied && !isProtected)
                 {
+                    bool hasExplicitEpisodeSignal = ch.SeasonNumber > 0 || ch.EpisodeNumber > 0 ||
+                                                    EpisodePatternRegex.IsMatch(ch.PrimaryName ?? ch.Name ?? "") ||
+                                                    (ch.PrimaryUrl ?? ch.Url ?? "").Contains("/series/", StringComparison.OrdinalIgnoreCase) ||
+                                                    (ch.PrimaryUrl ?? ch.Url ?? "").StartsWith("geil://series/", StringComparison.OrdinalIgnoreCase);
+
                     if (looksCamera)
                     {
                         proposedCat = "Kamera";
@@ -469,6 +553,22 @@ namespace StreamMesh.Core.Media.Ai
                         confidence = Math.Max(confidence, 93);
                         reasons.Add("Radyo Sinyali");
                     }
+                    else if (hasStrictSourceCategory && (srcProfile!.DefaultCategory == "Film" || srcProfile.DefaultCategory == "Dizi" || srcProfile.DefaultCategory == "Radyo"))
+                    {
+                        proposedCat = srcProfile.DefaultCategory!;
+                        confidence = Math.Max(confidence, 96);
+                        reasons.Add($"Kaynak Profili ({srcProfile.ProfileName})");
+                    }
+                    else if ((IsMovieGroupTitle(oldGroup) || (srcProfile?.DisableSeriesClustering == true)) &&
+                             !hasExplicitEpisodeSignal &&
+                             iptvMatch == null &&
+                             string.IsNullOrWhiteSpace(ch.EpgId) &&
+                             (isExplicitVodFile || !IsDefinitelyLiveBroadcastUrl(ch) || HasDecorativeSymbols(oldGroup) || YearParenRegex.IsMatch(ch.Name ?? "")))
+                    {
+                        proposedCat = "Film";
+                        confidence = Math.Max(confidence, 94);
+                        reasons.Add("Film Kategorisi Koruması");
+                    }
                     else if (IsSeriesCandidate(ch, clusterSeriesTitles, out string? clusterTitle))
                     {
                         proposedCat = "Dizi";
@@ -476,7 +576,7 @@ namespace StreamMesh.Core.Media.Ai
                         reasons.Add(string.IsNullOrEmpty(clusterTitle) ? "Bölüm/Dizi Sinyali" : $"Dizi Kümesi ({clusterTitle})");
 
                         if (!string.IsNullOrEmpty(clusterTitle) &&
-                            (GenericGroupNames.Contains(oldGroup) || oldGroup.Length < 2))
+                            (GenericGroupNames.Contains(oldGroup) || GenericGroupNames.Contains(StripDecorativeGroupText(oldGroup)) || oldGroup.Length < 2))
                         {
                             proposedGroup = clusterTitle;
                         }
@@ -691,34 +791,74 @@ namespace StreamMesh.Core.Media.Ai
         {
             var result = new Dictionary<Channel, string>();
 
-            // 1. Cluster by "Prefix - EpisodeTitle" / "Prefix: EpisodeTitle" among non-live/non-camera/non-radio items
             var prefixBuckets = new Dictionary<string, List<Channel>>(StringComparer.OrdinalIgnoreCase);
+            var numberedBuckets = new Dictionary<string, List<(Channel ch, int num, string prefix)>>(StringComparer.OrdinalIgnoreCase);
             var groupBuckets = new Dictionary<string, List<Channel>>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var ch in channels)
             {
                 if (IsCameraCandidate(ch) || IsRadioCandidate(ch, null)) continue;
-                if (IsDefinitelyLiveBroadcastUrl(ch)) continue;
+
+                var srcProfile = SourceProfileResolver.Resolve(ch.PlaylistUrl);
+                if (srcProfile != null && (srcProfile.DisableSeriesClustering || (srcProfile.IsStrictCategory && srcProfile.DefaultCategory == "Film")))
+                    continue;
+
+                string grp = (ch.GroupTitle ?? "").Trim();
+                if (IsMovieGroupTitle(grp)) continue;
+
+                string urlLower = (ch.PrimaryUrl ?? ch.Url ?? "").ToLowerInvariant();
+                if (urlLower.Contains("/movie/") || urlLower.Contains("/movies/") || urlLower.StartsWith("geil://movie/", StringComparison.OrdinalIgnoreCase))
+                    continue;
 
                 string name = (ch.PrimaryName ?? ch.Name ?? "").Trim();
-                string grp = (ch.GroupTitle ?? "").Trim();
+                bool hasYearParen = YearParenRegex.IsMatch(name) && !EpisodePatternRegex.IsMatch(name);
+                if (hasYearParen) continue;
 
-                string? prefix = ExtractSeriesPrefixFromName(name);
-                if (!string.IsNullOrEmpty(prefix) && prefix.Length >= 3)
+                bool hasEpg = !string.IsNullOrWhiteSpace(ch.EpgId);
+                bool isStrictLiveTvSource = srcProfile != null && srcProfile.IsStrictCategory && srcProfile.DefaultCategory == "TV";
+
+                // 1. Cluster by "#CNseninle - EpisodeTitle" / "Prefix - EpisodeTitle"
+                //    Allowed even for .m3u8 URLs when item has NO EpgId and is not a strict Live TV feed
+                if (!hasEpg && !isStrictLiveTvSource && !urlLower.StartsWith("acestream://", StringComparison.OrdinalIgnoreCase))
                 {
-                    // Scope prefix clustering by source/group so unrelated playlists don't collide
-                    string bucketKey = $"{grp}||{prefix}".ToLowerInvariant();
-                    if (!prefixBuckets.TryGetValue(bucketKey, out var list))
+                    string? prefix = ExtractSeriesPrefixFromName(name);
+                    if (!string.IsNullOrEmpty(prefix) && prefix.Length >= 3)
                     {
-                        list = new List<Channel>();
-                        prefixBuckets[bucketKey] = list;
+                        string bucketKey = $"{grp}||{prefix}".ToLowerInvariant();
+                        if (!prefixBuckets.TryGetValue(bucketKey, out var list))
+                        {
+                            list = new List<Channel>();
+                            prefixBuckets[bucketKey] = list;
+                        }
+                        list.Add(ch);
                     }
-                    list.Add(ch);
+
+                    // 1b. Trailing sequential numbers (e.g. "TRT Çocuk Şarkıları 1" .. "TRT Çocuk Şarkıları 23")
+                    var mNum = TrailingEpisodeNumberRegex.Match(name);
+                    if (mNum.Success)
+                    {
+                        string numPrefix = mNum.Groups[1].Value.Trim();
+                        if (int.TryParse(mNum.Groups[2].Value, out int num) && num >= 1 && num <= 999 &&
+                            numPrefix.Length >= 5 && !LiveTvTokenRegex.IsMatch(numPrefix))
+                        {
+                            string nKey = $"{grp}||{numPrefix}".ToLowerInvariant();
+                            if (!numberedBuckets.TryGetValue(nKey, out var nList))
+                            {
+                                nList = new List<(Channel, int, string)>();
+                                numberedBuckets[nKey] = nList;
+                            }
+                            nList.Add((ch, num, numPrefix));
+                        }
+                    }
                 }
 
-                if (!string.IsNullOrWhiteSpace(grp) && !GenericGroupNames.Contains(grp) &&
+                // 2. Group-level clusters for dedicated show groups (e.g. "Turgay Başyayla İle Lezzet Yolculuğu", "Kuaförüm Sensin", "TRT Çocuk Kitaplık")
+                if (!string.IsNullOrWhiteSpace(grp) &&
+                    !IsGenericOrMovieGroupTitle(grp) &&
+                    !HasDecorativeSymbols(grp) &&
                     !grp.Contains("Traffic", StringComparison.OrdinalIgnoreCase) &&
-                    !grp.StartsWith("GEIL.TO ·", StringComparison.OrdinalIgnoreCase))
+                    !grp.StartsWith("GEIL.TO ·", StringComparison.OrdinalIgnoreCase) &&
+                    !LiveTvTokenRegex.IsMatch(grp))
                 {
                     if (!groupBuckets.TryGetValue(grp, out var gList))
                     {
@@ -729,9 +869,13 @@ namespace StreamMesh.Core.Media.Ai
                 }
             }
 
+            // Commit prefix clusters ("#CNseninle - ...")
             foreach (var kvp in prefixBuckets)
             {
-                if (kvp.Value.Count < 2) continue;
+                if (kvp.Value.Count < 3) continue;
+                int liveBadgeCount = kvp.Value.Count(c => LiveTvTokenRegex.IsMatch(c.PrimaryName ?? c.Name ?? ""));
+                if (liveBadgeCount > kvp.Value.Count * 0.4) continue;
+
                 string firstName = kvp.Value[0].PrimaryName ?? kvp.Value[0].Name ?? "";
                 string? title = ExtractSeriesPrefixFromName(firstName);
                 if (string.IsNullOrWhiteSpace(title)) continue;
@@ -742,21 +886,44 @@ namespace StreamMesh.Core.Media.Ai
                 }
             }
 
-            // 2. Group-level clusters: when a specific non-country/non-TV group has >= 3 VOD/episode entries (e.g. "Turgay Başyayla İle Lezzet Yolculuğu")
+            // Commit trailing-number clusters ("TRT Çocuk Şarkıları 1..23")
+            foreach (var kvp in numberedBuckets)
+            {
+                if (kvp.Value.Count < 4) continue;
+                int maxNum = kvp.Value.Max(x => x.num);
+                int distinctNums = kvp.Value.Select(x => x.num).Distinct().Count();
+                if (distinctNums < 4 || maxNum < 4) continue;
+
+                string title = kvp.Value[0].prefix;
+                foreach (var item in kvp.Value)
+                {
+                    if (!result.ContainsKey(item.ch))
+                        result[item.ch] = title;
+                }
+            }
+
+            // Commit non-generic show groups (skip country/language groups, EPG-backed TV groups, or Year-tagged movie collections)
             foreach (var kvp in groupBuckets)
             {
                 if (kvp.Value.Count < 3) continue;
                 string grp = kvp.Key;
-                // Skip country-named live TV groups like "Turkey", "Germany", "Culture;Education"
                 if (OfflineLanguageDetector.NormalizeLanguageInput(grp) != "und") continue;
                 if (grp.Contains(';')) continue;
 
-                int vodOrEpisodeCount = kvp.Value.Count(c =>
+                int epgCount = kvp.Value.Count(c => !string.IsNullOrWhiteSpace(c.EpgId));
+                if (epgCount > kvp.Value.Count * 0.2) continue;
+
+                int movieSignalCount = kvp.Value.Count(c =>
+                    YearParenRegex.IsMatch(c.Name ?? "") ||
+                    (c.PrimaryUrl ?? c.Url ?? "").Contains("/movie/", StringComparison.OrdinalIgnoreCase));
+                if (movieSignalCount >= kvp.Value.Count * 0.25) continue;
+
+                int vodOrArchiveCount = kvp.Value.Count(c =>
                     IsExplicitVodFileOrPath(c) ||
                     EpisodePatternRegex.IsMatch(c.Name ?? "") ||
-                    (string.IsNullOrWhiteSpace(c.EpgId) && !IsDefinitelyLiveBroadcastUrl(c)));
+                    (string.IsNullOrWhiteSpace(c.EpgId) && !LiveTvTokenRegex.IsMatch(c.PrimaryName ?? c.Name ?? "")));
 
-                if (vodOrEpisodeCount >= kvp.Value.Count * 0.7)
+                if (vodOrArchiveCount >= kvp.Value.Count * 0.7)
                 {
                     foreach (var ch in kvp.Value)
                     {
@@ -772,7 +939,6 @@ namespace StreamMesh.Core.Media.Ai
         {
             if (string.IsNullOrWhiteSpace(name)) return null;
 
-            // E.g. "#CNseninle - Ayı Temizliği", "Show Name - Bölüm 5", "Series S01E02 - Ep"
             var mEp = EpisodePatternRegex.Match(name);
             if (mEp.Success && mEp.Index > 2)
             {
@@ -784,8 +950,9 @@ namespace StreamMesh.Core.Media.Ai
             if (dashIdx >= 3)
             {
                 string left = name.Substring(0, dashIdx).Trim();
-                // Avoid splitting e.g. "Country - Traffic Cameras"
-                if (!left.Equals("GEIL.TO", StringComparison.OrdinalIgnoreCase) && left.Length <= 65)
+                if (!left.Equals("GEIL.TO", StringComparison.OrdinalIgnoreCase) &&
+                    !LiveTvTokenRegex.IsMatch(left) &&
+                    left.Length <= 65)
                 {
                     return left;
                 }
@@ -819,7 +986,6 @@ namespace StreamMesh.Core.Media.Ai
             if (cat == "radyo" || cat == "radio") return true;
             if (RadioPatternRegex.IsMatch(grp) || RadioPatternRegex.IsMatch(name))
             {
-                // Avoid classifying "Radio TV" video broadcasts unless category/group explicitly says radio
                 if (name.Contains("radio tv") && !grp.Contains("radyo") && !grp.Contains("radio"))
                     return false;
                 return true;
@@ -836,18 +1002,29 @@ namespace StreamMesh.Core.Media.Ai
             }
             clusterTitle = null;
 
+            if (IsMovieGroupTitle(ch.GroupTitle))
+            {
+                string urlCheck = (ch.PrimaryUrl ?? ch.Url ?? "").ToLowerInvariant();
+                string nameCheck = ch.PrimaryName ?? ch.Name ?? "";
+                if (!urlCheck.Contains("/series/") && !urlCheck.StartsWith("geil://series/", StringComparison.OrdinalIgnoreCase) && !EpisodePatternRegex.IsMatch(nameCheck))
+                    return false;
+            }
+
             string urlLower = (ch.PrimaryUrl ?? ch.Url ?? "").ToLowerInvariant();
             if (urlLower.Contains("/series/") || urlLower.StartsWith("geil://series/", StringComparison.OrdinalIgnoreCase))
                 return true;
 
             string name = ch.PrimaryName ?? ch.Name ?? "";
-            string grpLower = (ch.GroupTitle ?? "").ToLowerInvariant();
+            string grpLower = StripDecorativeGroupText(ch.GroupTitle).ToLowerInvariant();
+
+            if (ch.SeasonNumber > 0 || ch.EpisodeNumber > 0 || EpisodePatternRegex.IsMatch(name))
+            {
+                if (!IsDefinitelyLiveBroadcastUrl(ch) || string.IsNullOrWhiteSpace(ch.EpgId))
+                    return true;
+            }
 
             if (!IsDefinitelyLiveBroadcastUrl(ch))
             {
-                if (ch.SeasonNumber > 0 || ch.EpisodeNumber > 0 || EpisodePatternRegex.IsMatch(name))
-                    return true;
-
                 foreach (var kw in ExplicitSeriesGroupKeywords)
                 {
                     if (grpLower.Contains(kw) && string.IsNullOrWhiteSpace(ch.EpgId))
@@ -865,13 +1042,15 @@ namespace StreamMesh.Core.Media.Ai
             if (urlLower.StartsWith("geil://movie/", StringComparison.OrdinalIgnoreCase)) return true;
             if (urlLower.Contains("/movie/") || urlLower.Contains("/movies/") || urlLower.Contains("/vod/")) return true;
 
+            if (IsMovieGroupTitle(ch.GroupTitle)) return true;
+
             bool hasMovieExt = urlLower.EndsWith(".mkv") || urlLower.EndsWith(".mp4") || urlLower.EndsWith(".avi") ||
                                urlLower.EndsWith(".mov") || urlLower.Contains(".mkv?") || urlLower.Contains(".mp4?") || urlLower.Contains(".avi?");
             if (hasMovieExt) return true;
 
             if (IsDefinitelyLiveBroadcastUrl(ch) || !string.IsNullOrWhiteSpace(ch.EpgId)) return false;
 
-            string grpLower = (ch.GroupTitle ?? "").ToLowerInvariant();
+            string grpLower = StripDecorativeGroupText(ch.GroupTitle).ToLowerInvariant();
             foreach (var kw in ExplicitMovieGroupKeywords)
             {
                 if (grpLower.Contains(kw)) return true;
