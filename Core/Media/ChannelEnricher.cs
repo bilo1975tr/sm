@@ -362,8 +362,8 @@ namespace StreamMesh.Core.Media
             string countrySuffix = ChannelUtils.DetectCountryCode(rawName);
             if (string.IsNullOrEmpty(countrySuffix) && !string.IsNullOrWhiteSpace(languageHint))
             {
-                string lh = languageHint.Split(',')[0].Trim().ToLowerInvariant();
-                if (lh is "de" or "tr" or "fr" or "es" or "it" or "nl" or "ru" or "az" or "ar" or "tk" or "sq" or "bg" or "ro" or "pl" or "pt" or "gr")
+                string lh = languageHint.Trim().ToLowerInvariant();
+                if (lh is "de" or "tr" or "fr" or "es" or "it" or "nl" or "ru" or "az" or "ar")
                     countrySuffix = lh;
             }
 
@@ -433,28 +433,17 @@ namespace StreamMesh.Core.Media
             foreach (var ch in channels)
             {
                 if (!string.IsNullOrWhiteSpace(ch.LogoUrl)) continue;
-                if (string.Equals(ch.Category, "Kamera", StringComparison.OrdinalIgnoreCase)) continue;
                 if (!MetadataEngine.IsLikelyLiveTv(ch)) continue;
 
                 string? foundLogo = null;
 
-                // 0. Rich iptv-org SQLite metadata match (channels + feeds + logos)
-                var iptvMatch = Ai.IptvOrgReferenceIndex.MatchChannel(ch, ch.Language);
-                if (iptvMatch != null && !string.IsNullOrWhiteSpace(iptvMatch.LogoUrl))
-                {
-                    foundLogo = iptvMatch.LogoUrl;
-                }
-
                 // 1. EPG Channel <icon> by EpgId
-                if (string.IsNullOrEmpty(foundLogo))
+                foreach (var epgId in ch.GetEpgIdList())
                 {
-                    foreach (var epgId in ch.GetEpgIdList())
+                    if (epgIconById.TryGetValue(epgId, out var epgLogo))
                     {
-                        if (epgIconById.TryGetValue(epgId, out var epgLogo))
-                        {
-                            foundLogo = epgLogo;
-                            break;
-                        }
+                        foundLogo = epgLogo;
+                        break;
                     }
                 }
 

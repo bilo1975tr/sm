@@ -160,7 +160,7 @@ namespace StreamMesh.Core.Media
 
                                     if (tvUrls.Count > 0)
                                     {
-                                        await ProcessListWithProgress(tvUrls, "TV", totalSources, () => ++processedSources, false, accumulativeChannels);
+                                        await ProcessListWithProgress(tvUrls, "TV", totalSources, () => ++processedSources, true, accumulativeChannels);
                                         if (accumulativeChannels.Count > 0)
                                         {
                                             LogService.LogInfo($"GitHubSyncEngine: Erken TV gösterimi için {accumulativeChannels.Count} TV kanalı kaydediliyor...");
@@ -171,7 +171,7 @@ namespace StreamMesh.Core.Media
                                     if (filmUrls.Count > 0) await ProcessListWithProgress(filmUrls, "Film", totalSources, () => ++processedSources, true, accumulativeChannels);
                                     if (diziUrls.Count > 0) await ProcessListWithProgress(diziUrls, "Dizi", totalSources, () => ++processedSources, true, accumulativeChannels);
                                     if (radyoUrls.Count > 0) await ProcessListWithProgress(radyoUrls, "Radyo", totalSources, () => ++processedSources, true, accumulativeChannels);
-                                    if (karmaUrls.Count > 0) await ProcessListWithProgress(karmaUrls, "Karma", totalSources, () => ++processedSources, false, accumulativeChannels);
+                                    if (karmaUrls.Count > 0) await ProcessListWithProgress(karmaUrls, "TV", totalSources, () => ++processedSources, false, accumulativeChannels);
 
                                     if (accumulativeChannels.Count > 0)
                                     {
@@ -325,20 +325,7 @@ namespace StreamMesh.Core.Media
 
                 try
                 {
-                    var profile = Ai.SourceProfileResolver.Resolve(cleanUrl);
-                    string effectiveHint = forceCategory
-                        ? Ai.MediaIntelligenceEngine.NormalizeCategoryLabel(categoryLabel)
-                        : (profile != null && profile.IsStrictCategory && !string.IsNullOrWhiteSpace(profile.DefaultCategory)
-                            ? profile.DefaultCategory!
-                            : "MIXED");
-
-                    var importOpts = new Ai.M3uImportOptions
-                    {
-                        ContentTypeHint = effectiveHint,
-                        GroupMultiEpisodeSeries = effectiveHint != "Film" && effectiveHint != "Radyo" && !(profile?.DisableSeriesClustering ?? false)
-                    };
-
-                    var channels = await _m3u.ParseM3uAsync(cleanUrl, importOpts, (subMsg, subPct) =>
+                    var channels = await _m3u.ParseM3uAsync(cleanUrl, categoryLabel, forceCategory, (subMsg, subPct) =>
                     {
                         double overallPct = Math.Min(85.0, baseProgress + (subPct / 100.0) * itemWeight);
                         ReportProgress((int)overallPct, $"[{currentIdx}/{totalSources}] {categoryLabel}: {subMsg}");
@@ -346,12 +333,9 @@ namespace StreamMesh.Core.Media
 
                     if (channels != null && channels.Count > 0)
                     {
-                        string optionsJson = JsonConvert.SerializeObject(importOpts);
-                        string forcedCat = importOpts.HasForcedCategory ? importOpts.ContentTypeHint : "";
-                        string forcedLang = profile?.DefaultLanguage ?? "";
                         lock (lockObj)
                         {
-                            _db.SaveM3uSourceWithOptions(cleanUrl, forcedLang, forcedCat, optionsJson);
+                            _db.AddM3uSource(cleanUrl);
                             collector.AddRange(channels);
                         }
                         ReportProgress((int)finishedPct, $"[{currentIdx}/{totalSources}] {categoryLabel}: {channels.Count:N0} içerik çözümlendi ({shortName})");

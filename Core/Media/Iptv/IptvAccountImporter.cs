@@ -195,25 +195,14 @@ namespace StreamMesh.Core.Media.Iptv
                     return (false, 0, "Sağlayıcıdan içerik alınamadı (Hesabın süresi dolmuş veya banlanmış olabilir).");
                 }
 
-                progress?.Invoke("Medya Zekâsı ile kanallar sınıflandırılıyor...", 82);
-                var (keptChannels, skippedUnd, skippedLang) = await Core.Media.Ai.MediaIntelligenceEngine.Instance
-                    .ProcessIncomingBatchAsync(allChannels)
-                    .ConfigureAwait(false);
-
-                if (keptChannels.Count == 0)
-                {
-                    return (false, 0, $"Sağlayıcıdan {allChannels.Count:N0} girdi alındı fakat dil/und filtresi ({skippedUnd} und, {skippedLang} dil dışı) nedeniyle aktarılacak içerik kalmadı.");
-                }
-
                 progress?.Invoke("Eski parçalı kanallar temizleniyor...", 85);
                 var db = DatabaseEngine.Instance;
                 await IptvAccountPurger.PurgeAccountFromDatabaseAsync(account);
 
-                progress?.Invoke($"{keptChannels.Count} adet güncel kanal kütüphaneye kaydediliyor...", 90);
-                await db.SaveChannelsBatchAsync(keptChannels, clearFirst: false, notifyUpdated: true);
+                progress?.Invoke($"{allChannels.Count} adet güncel kanal kütüphaneye kaydediliyor...", 90);
+                await db.SaveChannelsBatchAsync(allChannels, clearFirst: false, notifyUpdated: true);
 
                 db.AddM3uSource(successfulM3uUrl);
-                allChannels = keptChannels;
 
                 // EPG
                 try

@@ -200,18 +200,12 @@ namespace StreamMesh.Core.Media
                     Category = "TV",
                     SourceType = "STALKER",
                     PlaylistUrl = basePlaylist,
+                    Language = Channel.ExtractLanguageFromText(name + " " + groupTitle),
                     HttpUserAgent = MagUserAgent
                 });
             }
 
-            var (keptChannels, skippedUnd, skippedLang) = await Ai.MediaIntelligenceEngine.Instance
-                .ProcessIncomingBatchAsync(channels, null, null, timeoutCts.Token)
-                .ConfigureAwait(false);
-
-            string skipNote = (skippedUnd > 0 || skippedLang > 0)
-                ? $" ({skippedUnd:N0} und, {skippedLang:N0} dil dışı atlandı)"
-                : "";
-            return (true, keptChannels, $"{keptChannels.Count:N0} kanal Stalker Portal'dan başarıyla alındı{skipNote}.");
+            return (true, channels, $"{channels.Count:N0} kanal Stalker Portal'dan başarıyla alındı.");
         }
 
         public static async Task<string> ResolveStreamLinkAsync(string stalkerUrl, CancellationToken ct = default)

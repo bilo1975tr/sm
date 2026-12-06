@@ -147,11 +147,9 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBox x:Name="M3uUrlBox" Height="38" Padding="10,0" VerticalContentAlignment="Center"/>
-                                <Button Grid.Column="1" Content="Dosya Seç..." Width="120" Height="38" Margin="10,0,0,0" Style="{StaticResource SecondaryButtonStyle}" Click="BrowseM3uFile_Click"/>
-                                <Button x:Name="AddM3uSourceBtn" Grid.Column="2" Content="Yükle" Width="110" Height="38" Margin="10,0,0,0" Style="{StaticResource PrimaryButtonStyle}" Click="AddSource_Click"/>
+                                <Button Grid.Column="1" Content="Yükle" Width="110" Height="38" Margin="12,0,0,0" Style="{StaticResource PrimaryButtonStyle}" Click="AddSource_Click"/>
                             </Grid>
 
                             <Rectangle Height="1" Fill="#2B3447" Margin="0,4,0,18"/>
@@ -857,16 +855,7 @@
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Text="Eklenti Parametreleri &amp; Ayarları" Foreground="#F8FAFC" FontWeight="Bold" FontSize="14" VerticalAlignment="Center"/>
-                                            <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                <Button Content="iptv-org Güncelle" Height="32" Padding="10,0" Margin="0,0,6,0" Style="{StaticResource SecondaryButtonStyle}"
-                                                        Visibility="{Binding MediaIntelligenceToolsVisibility}" Click="SyncIptvOrgAction_Click"/>
-                                                <Button Content="Ollama Test" Height="32" Padding="10,0" Margin="0,0,6,0" Style="{StaticResource SecondaryButtonStyle}"
-                                                        Visibility="{Binding MediaIntelligenceToolsVisibility}" Click="TestOllamaAction_Click"/>
-                                                <Button Content="Geri Al (Rollback)" Height="32" Padding="10,0" Margin="0,0,6,0" Style="{StaticResource SecondaryButtonStyle}"
-                                                        BorderBrush="#991B1B" Foreground="#FCA5A5"
-                                                        Visibility="{Binding MediaIntelligenceToolsVisibility}" Click="RollbackAiAction_Click"/>
-                                                <Button Content="{Binding SelectedPluginActionLabel}" Height="32" Padding="12,0" Style="{StaticResource SecondaryButtonStyle}" Click="ExecuteSelectedPluginAction_Click"/>
-                                            </WrapPanel>
+                                            <Button Grid.Column="1" Content="{Binding SelectedPluginActionLabel}" Height="32" Padding="12,0" Style="{StaticResource SecondaryButtonStyle}" Click="ExecuteSelectedPluginAction_Click"/>
                                         </Grid>
 
                                         <!-- Settings List -->

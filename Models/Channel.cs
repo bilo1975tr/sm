@@ -329,7 +329,7 @@ namespace StreamMesh.Models
         public string GroupTitle
         {
             get => _groupTitle;
-            set { if (_groupTitle != value) { _groupTitle = value; _lastNameForParsing = null; OnPropertyChanged(); OnPropertyChanged(nameof(HeroMetaSummary)); OnPropertyChanged(nameof(EpgDisplayText)); OnPropertyChanged(nameof(VodCardSubtitle)); OnPropertyChanged(nameof(SeriesBaseName)); } }
+            set { if (_groupTitle != value) { _groupTitle = value; OnPropertyChanged(); OnPropertyChanged(nameof(HeroMetaSummary)); OnPropertyChanged(nameof(EpgDisplayText)); OnPropertyChanged(nameof(VodCardSubtitle)); } }
         }
 
         public string Category
@@ -340,12 +340,8 @@ namespace StreamMesh.Models
                 if (_category != value)
                 {
                     _category = value;
-                    _lastNameForParsing = null;
                     OnPropertyChanged();
                     OnPropertyChanged(nameof(CleanName));
-                    OnPropertyChanged(nameof(SeriesBaseName));
-                    OnPropertyChanged(nameof(SeasonNumber));
-                    OnPropertyChanged(nameof(EpisodeNumber));
                     OnPropertyChanged(nameof(IsVodMedia));
                     OnPropertyChanged(nameof(IsLiveTvMedia));
                     OnPropertyChanged(nameof(HeroMetaSummary));
@@ -371,17 +367,107 @@ namespace StreamMesh.Models
 
         public string LanguageDisplayName => GetLanguageDisplayName(Language);
 
+        private static readonly Dictionary<string, string> IsoToDisplayName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "tr", "Türkçe" }, { "en", "English" }, { "de", "Deutsch" }, { "fr", "Français" }, { "es", "Español" },
+            { "ru", "Русский" }, { "it", "Italiano" }, { "ar", "العربية" }, { "ku", "Kurdî" }, { "az", "Azərbaycan" },
+            { "nl", "Nederlands" }, { "pt", "Português" }, { "zh", "中文" }, { "ja", "日本語" }, { "ko", "한국어" },
+            { "pl", "Polski" }, { "uk", "Українська" }, { "el", "Ελληνικά" }, { "sv", "Svenska" }, { "ro", "Română" },
+            { "hu", "Magyar" }, { "cs", "Čeština" }, { "bg", "Български" }, { "sr", "Srpski" }, { "hr", "Hrvatski" },
+            { "und", "Bilinmiyor" }
+        };
+
         public static string GetLanguageDisplayName(string isoCode)
-            => StreamMesh.Core.Media.Ai.OfflineLanguageDetector.GetDisplayName(isoCode);
+        {
+            if (string.IsNullOrWhiteSpace(isoCode)) return "Bilinmiyor";
+            var parts = isoCode.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+            var names = new List<string>();
+            foreach (var part in parts)
+            {
+                string p = part.Trim().ToLowerInvariant();
+                if (IsoToDisplayName.TryGetValue(p, out var name)) names.Add(name);
+                else names.Add(p.ToUpperInvariant());
+            }
+            return names.Count > 0 ? string.Join(", ", names) : "Bilinmiyor";
+        }
 
         public static string NormalizeLanguage(string lang)
-            => StreamMesh.Core.Media.Ai.OfflineLanguageDetector.NormalizeLanguageInput(lang);
+        {
+            if (string.IsNullOrWhiteSpace(lang)) return "und";
+            
+            string lowerInput = lang.ToLowerInvariant();
+            if (lowerInput.Contains("[de]") || lowerInput.Contains("(de)") || lowerInput.Contains(" deutsch ") || lowerInput.EndsWith(" de") || lowerInput.StartsWith("de ") || lowerInput.StartsWith("de•") || lowerInput.StartsWith("de-") || lowerInput.StartsWith("de:") || lowerInput.StartsWith("|de|")) return "de";
+            if (lowerInput.Contains("[tr]") || lowerInput.Contains("(tr)") || lowerInput.Contains(" türk ") || lowerInput.Contains(" turkey ") || lowerInput.EndsWith(" tr") || lowerInput.StartsWith("tr ") || lowerInput.StartsWith("tr•") || lowerInput.StartsWith("tr-") || lowerInput.StartsWith("tr:") || lowerInput.StartsWith("|tr|") || lowerInput.StartsWith("┃tr┃")) return "tr";
+            if (lowerInput.Contains("[en]") || lowerInput.Contains("(en)") || lowerInput.Contains(" english ") || lowerInput.EndsWith(" en") || lowerInput.StartsWith("en ") || lowerInput.StartsWith("en•") || lowerInput.StartsWith("en-") || lowerInput.StartsWith("en:") || lowerInput.StartsWith("|en|") || lowerInput.StartsWith("[us]") || lowerInput.StartsWith("[uk]")) return "en";
+            if (lowerInput.Contains("[fr]") || lowerInput.Contains("(fr)") || lowerInput.Contains(" french ") || lowerInput.EndsWith(" fr") || lowerInput.StartsWith("fr ") || lowerInput.StartsWith("fr•") || lowerInput.StartsWith("fr-") || lowerInput.StartsWith("fr:") || lowerInput.StartsWith("|fr|")) return "fr";
+            if (lowerInput.Contains("[es]") || lowerInput.Contains("(es)") || lowerInput.Contains(" spanish ") || lowerInput.Contains("españa") || lowerInput.EndsWith(" es") || lowerInput.StartsWith("es ") || lowerInput.StartsWith("es•") || lowerInput.StartsWith("es-") || lowerInput.StartsWith("es:") || lowerInput.StartsWith("|es|")) return "es";
+            if (lowerInput.Contains("[it]") || lowerInput.Contains("(it)") || lowerInput.Contains(" italian ") || lowerInput.Contains("italia") || lowerInput.EndsWith(" it") || lowerInput.StartsWith("it ") || lowerInput.StartsWith("it•") || lowerInput.StartsWith("it-") || lowerInput.StartsWith("it:") || lowerInput.StartsWith("|it|")) return "it";
+            if (lowerInput.Contains("[ru]") || lowerInput.Contains("(ru)") || lowerInput.Contains(" russian ") || lowerInput.Contains("rusya") || lowerInput.EndsWith(" ru") || lowerInput.StartsWith("ru ") || lowerInput.StartsWith("ru•") || lowerInput.StartsWith("ru-") || lowerInput.StartsWith("ru:") || lowerInput.StartsWith("|ru|")) return "ru";
+            if (lowerInput.Contains("[ar]") || lowerInput.Contains("(ar)") || lowerInput.Contains(" arabic ") || lowerInput.Contains("عربي") || lowerInput.EndsWith(" ar") || lowerInput.StartsWith("ar ") || lowerInput.StartsWith("ar•") || lowerInput.StartsWith("ar-") || lowerInput.StartsWith("ar:") || lowerInput.StartsWith("|ar|")) return "ar";
+            if (lowerInput.Contains("[nl]") || lowerInput.Contains("(nl)") || lowerInput.Contains(" dutch ") || lowerInput.Contains("nederland") || lowerInput.EndsWith(" nl") || lowerInput.StartsWith("nl ") || lowerInput.StartsWith("|nl|")) return "nl";
+            if (lowerInput.Contains("[pt]") || lowerInput.Contains("(pt)") || lowerInput.Contains(" portuguese ") || lowerInput.Contains("portugal") || lowerInput.EndsWith(" pt") || lowerInput.StartsWith("pt ") || lowerInput.StartsWith("|pt|")) return "pt";
+
+            var parts = lang.Split(new[] { ',', ' ', '[', ']', '(', ')' }, StringSplitOptions.RemoveEmptyEntries);
+            var normalizedParts = new List<string>();
+            foreach (var part in parts)
+            {
+                string norm = NormalizeSingleLanguage(part);
+                if (norm != "und" && !normalizedParts.Contains(norm)) normalizedParts.Add(norm);
+            }
+            return normalizedParts.Count > 0 ? string.Join(",", normalizedParts) : "und";
+        }
 
         public static string ExtractLanguageFromText(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return "und";
-            var res = StreamMesh.Core.Media.Ai.OfflineLanguageDetector.Detect(text, null, null, null, null, null);
-            return res.IsoCode;
+            string t = text.Trim();
+
+            // Match patterns like: [TR], (TR), |TR|, ┃TR┃, DE•, DE:, TR:, EN:, ES:, FR:, IT:, RU:, AR:
+            var m = Regex.Match(t, @"^(?:(?:\d+\.|\*|✨|┃)?\s*)?[\[|\(┃]([a-zA-Z]{2})[\]|\)┃]", RegexOptions.IgnoreCase);
+            if (m.Success)
+            {
+                string code = NormalizeSingleLanguage(m.Groups[1].Value);
+                if (code != "und") return code;
+            }
+
+            var mPrefix = Regex.Match(t, @"^(?:(?:\d+\.|\*|✨|┃)?\s*)?([a-zA-Z]{2})\s*[\•\:\-\|]", RegexOptions.IgnoreCase);
+            if (mPrefix.Success)
+            {
+                string code = NormalizeSingleLanguage(mPrefix.Groups[1].Value);
+                if (code != "und") return code;
+            }
+
+            // Word checks
+            string lower = t.ToLowerInvariant();
+            if (lower.Contains("türk") || lower.Contains("turk")) return "tr";
+            if (lower.Contains("deutsch") || lower.Contains("germany") || lower.Contains("deutschland")) return "de";
+            if (lower.Contains("english") || lower.Contains("ingiliz")) return "en";
+            if (lower.Contains("españ") || lower.Contains("spain")) return "es";
+            if (lower.Contains("français") || lower.Contains("france") || lower.Contains("french")) return "fr";
+            if (lower.Contains("italy") || lower.Contains("italia") || lower.Contains("italiano")) return "it";
+            if (lower.Contains("russia") || lower.Contains("rusya")) return "ru";
+            if (lower.Contains("arabic") || lower.Contains("arapça") || lower.Contains("عربي")) return "ar";
+            if (lower.Contains("azerba") || lower.Contains("azer") || lower.Contains("azeri")) return "az";
+
+            return "und";
+        }
+
+        private static string NormalizeSingleLanguage(string lang)
+        {
+            if (string.IsNullOrWhiteSpace(lang)) return "und";
+            string lower = lang.ToLower(new System.Globalization.CultureInfo("tr-TR")).Trim(' ', '[', ']', '(', ')');
+            int parenIndex = lower.IndexOf('(');
+            if (parenIndex > 0) lower = lower.Substring(0, parenIndex).Trim();
+            string baseCode = lower;
+            int separatorIndex = lower.IndexOfAny(new char[] { '-', '_', ' ' });
+            if (separatorIndex > 0) baseCode = lower.Substring(0, separatorIndex).Trim();
+
+            if (IsoToDisplayName.ContainsKey(baseCode)) return baseCode.ToLowerInvariant();
+            if (lower.Contains("türk") || lower.Contains("turk") || lower.Contains("tr")) return "tr";
+            if (lower.Contains("ingil") || lower.Contains("english") || lower.Contains("en")) return "en";
+            if (lower.Contains("alman") || lower.Contains("deutsch") || lower.Contains("de")) return "de";
+            if (lower.Contains("fransiz") || lower.Contains("french") || lower.Contains("français") || lower.Contains("fr")) return "fr";
+            return "und";
         }
 
         public string SourceType
@@ -549,8 +635,9 @@ namespace StreamMesh.Models
             var yearMatch = Regex.Match(working, @"\((19\d{2}|20\d{2})\)");
             if (yearMatch.Success) { details.MovieYear = yearMatch.Groups[1].Value; working = working.Replace(yearMatch.Value, ""); }
 
-            // S01E01, 1x01, 1. Sezon 78. Bölüm, Staffel 1 Folge 2, Episode 5 vb.
-            var seriesMatch = Regex.Match(working, @"(?i)\bs(\d+)\s*e(\d+)\b|\b(\d+)x(\d+)\b|(?:(\d+)\.?\s*(?:sezon|staffel)\s*)?(?:bölüm|bolum|folge|episode|\bep\b|\bpart\b|kısım|kisim)\s*(\d+)|(?:(\d+)\.?\s*(?:sezon|staffel))");
+            // S01E01, 1x01, 1. Sezon 78. Bölüm, 78. Bölüm, 78.Bolum, Bolum 78, vb.
+            // Kritik: 'bölüm' veya 'sezon' ibaresi olmadan sadece tek başına geçen sayılar (Sinema 1001, Kanal 24 vb.) asla dizi bölümü sayılmaz!
+            var seriesMatch = Regex.Match(working, @"(?i)\bs(\d+)\s*e(\d+)\b|\b(\d+)x(\d+)\b|(?:(\d+)\.\s*sezon\s*)?(?:bölüm|bolum|\bep\b|\bpart\b)\s*(\d+)|(?:(\d+)\.\s*sezon)");
             if (seriesMatch.Success)
             {
                 if (!string.IsNullOrEmpty(seriesMatch.Groups[1].Value))
@@ -585,59 +672,20 @@ namespace StreamMesh.Models
                 {
                     details.SeriesTitle = prefix;
                 }
-                else if (!IsGenericSeriesGroup(GroupTitle))
+                else if (!string.IsNullOrWhiteSpace(GroupTitle) && GroupTitle != "Dizi" && GroupTitle != "Genel" && GroupTitle != "TV")
                 {
                     details.SeriesTitle = GroupTitle;
                 }
             }
-            else if (string.Equals(Category, "Dizi", StringComparison.OrdinalIgnoreCase))
+            else if (!string.IsNullOrWhiteSpace(GroupTitle) && GroupTitle != "Dizi" && GroupTitle != "Genel" && GroupTitle != "TV" && string.Equals(Category, "Dizi", StringComparison.OrdinalIgnoreCase))
             {
-                bool grpValid = !IsGenericSeriesGroup(GroupTitle);
-                string trimmedGrp = (GroupTitle ?? "").Trim();
-
-                if (grpValid && working.StartsWith(trimmedGrp, StringComparison.OrdinalIgnoreCase))
-                {
-                    details.SeriesTitle = trimmedGrp;
-                }
-                else
-                {
-                    int dashIdx = working.IndexOf(" - ", StringComparison.Ordinal);
-                    var numMatch = Regex.Match(working, @"^(.{5,}?)\s+(\d{1,3})$");
-                    if (dashIdx >= 3)
-                    {
-                        string leftPrefix = working.Substring(0, dashIdx).Trim();
-                        if (!string.Equals(leftPrefix, "GEIL.TO", StringComparison.OrdinalIgnoreCase) && leftPrefix.Length <= 65)
-                        {
-                            details.SeriesTitle = leftPrefix;
-                        }
-                        else if (grpValid)
-                        {
-                            details.SeriesTitle = trimmedGrp;
-                        }
-                    }
-                    else if (numMatch.Success && !Regex.IsMatch(numMatch.Groups[1].Value, @"(?i)\b(tv|kanal|sport|sports|haber|news|hd|4k)\b"))
-                    {
-                        details.SeriesTitle = numMatch.Groups[1].Value.Trim();
-                        if (int.TryParse(numMatch.Groups[2].Value, out int epN))
-                        {
-                            details.Season = 1;
-                            details.Episode = epN;
-                        }
-                    }
-                    else if (grpValid)
-                    {
-                        details.SeriesTitle = trimmedGrp;
-                    }
-                }
+                details.SeriesTitle = GroupTitle;
             }
 
             working = Regex.Replace(working, @"\s+", " ").Trim(' ', ':', '-', '(', ')', '\'', '"', '`', '’', '‘', '“', '”');
             details.CleanName = string.IsNullOrWhiteSpace(working) ? rawName : working;
             return details;
         }
-
-        private static bool IsGenericSeriesGroup(string? grp)
-            => StreamMesh.Core.Media.Ai.MediaIntelligenceEngine.IsGenericOrMovieGroupTitle(grp);
 
         public override string ToString() => $"{Name} ({GroupTitle})";
 

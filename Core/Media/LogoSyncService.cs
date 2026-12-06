@@ -22,13 +22,12 @@ namespace StreamMesh.Core.Media
             // 1. Always scan local logos folder first (instant)
             ScanLocalLogosFolder();
 
-            // 2. Check if remote sync with v4 rich iptv-org + tv-logos was performed within the last 30 days
+            // 2. Check if remote sync with v3 iptv-org + tv-logos was performed within the last 30 days
             string syncVer = _db.GetSetting("LogoSyncVersion", "");
             string last = _db.GetSetting("LogoSyncDate", "");
-            int richCount = _db.GetIptvOrgChannelCount();
-            if (syncVer == "v4-iptvorg-rich" && richCount > 5000 && DateTime.TryParse(last, out DateTime dt) && (DateTime.Now - dt).TotalDays < 30)
+            if (syncVer == "v3-iptvorg" && DateTime.TryParse(last, out DateTime dt) && (DateTime.Now - dt).TotalDays < 30)
             {
-                LogService.LogInfo($"[LogoSync] Son iptv-org ve logo senkronizasyon tarihi: {dt:yyyy-MM-dd} ({richCount:N0} kanal). Periyodik tarama atlandı.");
+                LogService.LogInfo($"[LogoSync] Son logo senkronizasyon tarihi: {dt:yyyy-MM-dd}. Periyodik tarama atlandı.");
                 return;
             }
 
@@ -114,99 +113,18 @@ namespace StreamMesh.Core.Media
             {
                 ScanLocalLogosFolder();
                 var allLogos = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                var iptvOrgRecords = new List<Core.Database.Repositories.IptvOrgChannelRecord>();
 
-                // 1. iptv-org public static JSON databases (channels + logos + feeds + countries)
+                // 1. iptv-org public static JSON database (No API key, no rate limit, exact country & alt_names)
                 try
                 {
-                    LogService.LogInfo("[LogoSync] iptv-org tam kanal, dil, kategori ve logo bilgi tabanı indiriliyor...");
-                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+                    LogService.LogInfo("[LogoSync] iptv-org açık logo veritabanı indiriliyor...");
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+                    string channelsJson = await MediaHttpClient.GetStringAsync("https://iptv-org.github.io/api/channels.json", 20, cts.Token).ConfigureAwait(false);
+                    string logosJson = await MediaHttpClient.GetStringAsync("https://iptv-org.github.io/api/logos.json", 20, cts.Token).ConfigureAwait(false);
 
-                    var channelsTask = MediaHttpClient.GetStringAsync("https://iptv-org.github.io/api/channels.json", 30, cts.Token);
-                    var logosTask = MediaHttpClient.GetStringAsync("https://iptv-org.github.io/api/logos.json", 30, cts.Token);
-                    var feedsTask = MediaHttpClient.GetStringAsync("https://iptv-org.github.io/api/feeds.json", 30, cts.Token);
-                    var countriesTask = MediaHttpClient.GetStringAsync("https://iptv-org.github.io/api/countries.json", 20, cts.Token);
-
-                    await Task.WhenAll(channelsTask, logosTask, feedsTask, countriesTask).ConfigureAwait(false);
-
-                    string channelsJson = await channelsTask.ConfigureAwait(false);
-                    string logosJson = await logosTask.ConfigureAwait(false);
-                    string feedsJson = await feedsTask.ConfigureAwait(false);
-                    string countriesJson = await countriesTask.ConfigureAwait(false);
-
-                    // Country -> ISO1 languages fallback map
-                    var countryLangMap = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-                    if (!string.IsNullOrWhiteSpace(countriesJson))
+                    if (!string.IsNullOrWhiteSpace(channelsJson) && !string.IsNullOrWhiteSpace(logosJson))
                     {
-                        try
-                        {
-                            var countriesArr = JArray.Parse(countriesJson);
-                            foreach (var c in countriesArr)
-                            {
-                                string code = (c["code"]?.ToString() ?? "").Trim().ToUpperInvariant();
-                                if (string.IsNullOrEmpty(code)) continue;
-                                var langs = new List<string>();
-                                if (c["languages"] is JArray lArr)
-                                {
-                                    foreach (var lv in lArr)
-                                    {
-                                        string? iso1 = Ai.IptvOrgReferenceIndex.Iso3ToIso1(lv?.ToString());
-                                        if (!string.IsNullOrWhiteSpace(iso1) && !langs.Contains(iso1))
-                                            langs.Add(iso1);
-                                    }
-                                }
-                                if (langs.Count > 0) countryLangMap[code] = langs;
-                            }
-                        }
-                        catch { }
-                    }
-
-                    // ChannelId -> ISO1 languages map from feeds.json
-                    var feedLangMap = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-                    if (!string.IsNullOrWhiteSpace(feedsJson))
-                    {
-                        try
-                        {
-                            var feedsArr = JArray.Parse(feedsJson);
-                            foreach (var f in feedsArr)
-                            {
-                                string chId = (f["channel"]?.ToString() ?? "").Trim();
-                                if (string.IsNullOrEmpty(chId)) continue;
-                                bool isMain = f["is_main"]?.Value<bool?>() ?? false;
-
-                                if (f["languages"] is JArray lArr && lArr.Count > 0)
-                                {
-                                    if (!feedLangMap.TryGetValue(chId, out var list))
-                                    {
-                                        list = new List<string>();
-                                        feedLangMap[chId] = list;
-                                    }
-                                    foreach (var lv in lArr)
-                                    {
-                                        string? iso1 = Ai.IptvOrgReferenceIndex.Iso3ToIso1(lv?.ToString());
-                                        if (!string.IsNullOrWhiteSpace(iso1))
-                                        {
-                                            if (isMain)
-                                            {
-                                                list.Remove(iso1);
-                                                list.Insert(0, iso1);
-                                            }
-                                            else if (!list.Contains(iso1))
-                                            {
-                                                list.Add(iso1);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        catch { }
-                    }
-
-                    // Logos map (non-SVG preferred for WPF)
-                    var bestLogoByChannelId = new Dictionary<string, (string Url, int Score)>(StringComparer.OrdinalIgnoreCase);
-                    if (!string.IsNullOrWhiteSpace(logosJson))
-                    {
+                        var bestLogoByChannelId = new Dictionary<string, (string Url, int Score)>(StringComparer.OrdinalIgnoreCase);
                         var logosArr = JArray.Parse(logosJson);
                         foreach (var l in logosArr)
                         {
@@ -215,136 +133,58 @@ namespace StreamMesh.Core.Media
                             string fmt = l["format"]?.ToString() ?? "";
                             if (string.IsNullOrWhiteSpace(chId) || string.IsNullOrWhiteSpace(url)) continue;
 
+                            // WPF BitmapImage decodes PNG/JPG/WebP natively; strongly prefer non-SVG
                             bool isSvg = fmt.Equals("SVG", StringComparison.OrdinalIgnoreCase) || url.EndsWith(".svg", StringComparison.OrdinalIgnoreCase);
                             if (isSvg) continue;
 
                             int score = fmt.Equals("PNG", StringComparison.OrdinalIgnoreCase) ? 100 : 80;
-                            if (l["in_use"]?.Value<bool?>() == true) score += 10;
                             if (!bestLogoByChannelId.TryGetValue(chId, out var existing) || score > existing.Score)
                             {
                                 bestLogoByChannelId[chId] = (url, score);
                             }
                         }
-                    }
 
-                    if (!string.IsNullOrWhiteSpace(channelsJson))
-                    {
                         var channelsArr = JArray.Parse(channelsJson);
                         foreach (var ch in channelsArr)
                         {
-                            string chId = (ch["id"]?.ToString() ?? "").Trim();
-                            string name = (ch["name"]?.ToString() ?? "").Trim();
-                            if (string.IsNullOrWhiteSpace(chId) || string.IsNullOrWhiteSpace(name)) continue;
+                            string chId = ch["id"]?.ToString() ?? "";
+                            if (!bestLogoByChannelId.TryGetValue(chId, out var logoEntry)) continue;
 
-                            string country = (ch["country"]?.ToString() ?? "").Trim().ToUpperInvariant();
-                            string countryLower = country.ToLowerInvariant();
-                            string network = (ch["network"]?.ToString() ?? "").Trim();
-                            bool isNsfw = ch["is_nsfw"]?.Value<bool?>() ?? false;
-
-                            bestLogoByChannelId.TryGetValue(chId, out var logoEntry);
-                            string logoUrl = logoEntry.Url ?? "";
-
-                            var altNamesList = new List<string>();
+                            string country = (ch["country"]?.ToString() ?? "").Trim().ToLowerInvariant();
+                            string name = ch["name"]?.ToString() ?? "";
+                            var names = new List<string>();
+                            if (!string.IsNullOrWhiteSpace(name)) names.Add(name);
                             if (ch["alt_names"] is JArray alts)
                             {
                                 foreach (var a in alts)
                                 {
-                                    string alt = (a?.ToString() ?? "").Trim();
-                                    if (!string.IsNullOrWhiteSpace(alt)) altNamesList.Add(alt);
+                                    string alt = a?.ToString() ?? "";
+                                    if (!string.IsNullOrWhiteSpace(alt)) names.Add(alt);
                                 }
                             }
 
-                            var catList = new List<string>();
-                            if (ch["categories"] is JArray cats)
-                            {
-                                foreach (var cToken in cats)
-                                {
-                                    string ct = (cToken?.ToString() ?? "").Trim().ToLowerInvariant();
-                                    if (!string.IsNullOrWhiteSpace(ct)) catList.Add(ct);
-                                }
-                            }
-                            string joinedCategories = string.Join(",", catList);
-
-                            // Determine languages (feed > country map > built-in map)
-                            var resolvedLangs = new List<string>();
-                            if (feedLangMap.TryGetValue(chId, out var fLangs))
-                            {
-                                resolvedLangs.AddRange(fLangs);
-                            }
-                            if (resolvedLangs.Count == 0 && !string.IsNullOrEmpty(country))
-                            {
-                                if (countryLangMap.TryGetValue(country, out var cLangs))
-                                    resolvedLangs.AddRange(cLangs);
-                                else
-                                {
-                                    string? fallbackLang = Ai.IptvOrgReferenceIndex.CountryToLanguage(country);
-                                    if (!string.IsNullOrEmpty(fallbackLang)) resolvedLangs.Add(fallbackLang);
-                                }
-                            }
-
-                            string nameLower = name.ToLowerInvariant();
-                            bool isRadio = catList.Contains("radio") ||
-                                           (catList.Contains("music") && (nameLower.Contains("radio") || nameLower.Contains("radyo") || nameLower.Contains(" fm"))) ||
-                                           nameLower.Contains("radio ") || nameLower.Contains(" radio") ||
-                                           nameLower.Contains("radyo ") || nameLower.Contains(" radyo");
-
-                            var keySet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                            var allNames = new List<string> { name };
-                            allNames.AddRange(altNamesList);
-
-                            foreach (var n in allNames)
+                            foreach (var n in names)
                             {
                                 string slug = ToLogoSlug(n);
-                                string compact = Ai.IptvOrgReferenceIndex.BuildCompactKey(n);
-
-                                if (!string.IsNullOrEmpty(compact))
+                                string compact = Regex.Replace(n.ToLowerInvariant().Replace("&", "and").Replace("+", "plus"), @"[^a-z0-9]", "");
+                                if (!string.IsNullOrEmpty(country))
                                 {
-                                    keySet.Add(compact);
-                                    if (!string.IsNullOrEmpty(countryLower)) keySet.Add($"{compact}-{countryLower}");
+                                    if (!string.IsNullOrEmpty(slug)) allLogos.TryAdd($"{slug}-{country}", logoEntry.Url);
+                                    if (!string.IsNullOrEmpty(compact)) allLogos.TryAdd($"{compact}-{country}", logoEntry.Url);
                                 }
-
-                                if (!string.IsNullOrEmpty(logoUrl))
-                                {
-                                    if (!string.IsNullOrEmpty(countryLower))
-                                    {
-                                        if (!string.IsNullOrEmpty(slug)) allLogos.TryAdd($"{slug}-{countryLower}", logoUrl);
-                                        if (!string.IsNullOrEmpty(compact)) allLogos.TryAdd($"{compact}-{countryLower}", logoUrl);
-                                    }
-                                    if (!string.IsNullOrEmpty(slug)) allLogos.TryAdd(slug, logoUrl);
-                                    if (!string.IsNullOrEmpty(compact)) allLogos.TryAdd(compact, logoUrl);
-                                }
+                                if (!string.IsNullOrEmpty(slug)) allLogos.TryAdd(slug, logoEntry.Url);
+                                if (!string.IsNullOrEmpty(compact)) allLogos.TryAdd(compact, logoEntry.Url);
                             }
-
-                            iptvOrgRecords.Add(new Core.Database.Repositories.IptvOrgChannelRecord
-                            {
-                                ChannelId = chId,
-                                Name = name,
-                                AltNames = string.Join(" | ", altNamesList),
-                                CountryCode = country,
-                                Languages = string.Join(",", resolvedLangs.Distinct(StringComparer.OrdinalIgnoreCase)),
-                                Category = joinedCategories,
-                                Network = network,
-                                LogoUrl = logoUrl,
-                                IsRadio = isRadio,
-                                IsNsfw = isNsfw,
-                                NormalizedKeys = string.Join("|", keySet)
-                            });
                         }
-
-                        if (iptvOrgRecords.Count > 0)
-                        {
-                            _db.ReplaceIptvOrgChannels(iptvOrgRecords);
-                            Ai.IptvOrgReferenceIndex.InvalidateCache();
-                            LogService.LogInfo($"[LogoSync] iptv-org tam veritabanı kaydedildi: {iptvOrgRecords.Count:N0} kanal (dil/ülke/kategori/logo).");
-                        }
+                        LogService.LogInfo($"[LogoSync] iptv-org üzerinden {allLogos.Count} logo anahtarı hazırlandı.");
                     }
                 }
                 catch (Exception iptvEx)
                 {
-                    LogService.LogWarning($"[LogoSync] iptv-org veritabanı alınamadı: {iptvEx.Message}");
+                    LogService.LogWarning($"[LogoSync] iptv-org logo veritabanı alınamadı: {iptvEx.Message}");
                 }
 
-                // 2. tv-logo/tv-logos full repository tree in a single GitHub API request (crisp transparent PNGs)
+                // 2. tv-logo/tv-logos full repository tree in a single GitHub API request (overrides with crisp transparent PNGs)
                 try
                 {
                     LogService.LogInfo("[LogoSync] tv-logos indeksi güncelleniyor...");
@@ -383,19 +223,16 @@ namespace StreamMesh.Core.Media
                     LogService.LogWarning($"[LogoSync] tv-logos ağacı alınamadı: {tvLogoEx.Message}");
                 }
 
-                if (allLogos.Count > 0 || iptvOrgRecords.Count > 0)
+                if (allLogos.Count > 0)
                 {
-                    if (allLogos.Count > 0)
-                    {
-                        var batch = allLogos.Select(kvp => (kvp.Key, kvp.Value)).ToList();
-                        _db.UpdateLogoIndex(batch);
-                        ChannelEnricher.InvalidateLogoCache();
-                    }
+                    var batch = allLogos.Select(kvp => (kvp.Key, kvp.Value)).ToList();
+                    _db.UpdateLogoIndex(batch);
+                    ChannelEnricher.InvalidateLogoCache();
                     _db.SetSetting("LogoSyncDate", DateTime.Now.ToString("o"));
-                    _db.SetSetting("LogoSyncVersion", "v4-iptvorg-rich");
-                    LogService.LogInfo($"[LogoSync] {allLogos.Count:N0} logo ve {iptvOrgRecords.Count:N0} iptv-org metadata kaydı tamamlandı.");
+                    _db.SetSetting("LogoSyncVersion", "v3-iptvorg");
+                    LogService.LogInfo($"[LogoSync] {batch.Count} adet standart TV logo indeksi kaydedildi.");
 
-                    // Auto-enrich live TV/Radio channels missing LogoUrl
+                    // Auto-enrich live TV channels missing LogoUrl
                     try
                     {
                         var channels = await _db.GetLightweightChannelsAsync().ConfigureAwait(false);
@@ -407,7 +244,7 @@ namespace StreamMesh.Core.Media
                             int enrichedCount = missingLogos.Count(c => !string.IsNullOrWhiteSpace(c.LogoUrl));
                             if (enrichedCount > 0)
                             {
-                                LogService.LogInfo($"[LogoSync] {enrichedCount} canlı TV/Radyo kanalının logosu tamamlandı.");
+                                LogService.LogInfo($"[LogoSync] {enrichedCount} canlı TV kanalının logosu tamamlandı.");
                                 DatabaseEngine.NotifyDatabaseUpdated();
                             }
                         }
@@ -419,7 +256,7 @@ namespace StreamMesh.Core.Media
                 }
                 else
                 {
-                    LogService.LogWarning("[LogoSync] Yeni veri alınamadı. Mevcut veritabanı korundu.");
+                    LogService.LogWarning("[LogoSync] Yeni logo alınamadı. Mevcut logo veritabanı korundu.");
                 }
             }
             catch (Exception ex)
