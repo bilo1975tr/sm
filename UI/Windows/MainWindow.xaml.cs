@@ -25,6 +25,7 @@ namespace StreamMesh.UI.Windows
         private SearchAceStreamView? _searchAceView;
         private EpgGuideView? _epgGuideView;
         private object? _preDetailsContent;
+        private string _lastRailLibraryTag = "Home";
 
         private readonly UpdateService _updateService = new UpdateService();
         private DispatcherTimer _epgTimer;
@@ -555,15 +556,37 @@ namespace StreamMesh.UI.Windows
             switch (tag)
             {
                 case "Home":
-                    _homeView.SelectCategory("All");
+                    if (!string.Equals(_lastRailLibraryTag, "Home", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _homeView.RestoreHomeModeSnapshot();
+                        _lastRailLibraryTag = "Home";
+                    }
                     MainContent.Content = _homeView;
                     break;
                 case "Movies":
-                    _homeView.SelectCategory("Movies");
+                    if (string.Equals(_lastRailLibraryTag, "Home", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _homeView.SaveHomeModeSnapshot();
+                    }
+                    if (!string.Equals(_lastRailLibraryTag, "Movies", StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(_homeView.CurrentCategory, "Movies", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _homeView.SelectCategory("Movies");
+                    }
+                    _lastRailLibraryTag = "Movies";
                     MainContent.Content = _homeView;
                     break;
                 case "Series":
-                    _homeView.SelectCategory("Series");
+                    if (string.Equals(_lastRailLibraryTag, "Home", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _homeView.SaveHomeModeSnapshot();
+                    }
+                    if (!string.Equals(_lastRailLibraryTag, "Series", StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(_homeView.CurrentCategory, "Series", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _homeView.SelectCategory("Series");
+                    }
+                    _lastRailLibraryTag = "Series";
                     MainContent.Content = _homeView;
                     break;
                 case "Player":

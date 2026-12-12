@@ -30,6 +30,7 @@ namespace StreamMesh.Core.Utils
                 url.StartsWith("mms://", StringComparison.OrdinalIgnoreCase) ||
                 url.StartsWith("acestream://", StringComparison.OrdinalIgnoreCase) ||
                 url.StartsWith("geil://", StringComparison.OrdinalIgnoreCase) ||
+                url.StartsWith("webstream://", StringComparison.OrdinalIgnoreCase) ||
                 url.StartsWith("stalker://", StringComparison.OrdinalIgnoreCase) ||
                 url.StartsWith("magnet:", StringComparison.OrdinalIgnoreCase) ||
                 url.StartsWith("udp://", StringComparison.OrdinalIgnoreCase) ||

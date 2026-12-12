@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using StreamMesh.Models;
+using StreamMesh.Core.Media.Web;
 using StreamMesh.Core.Utils;
 
 namespace StreamMesh.Core.Media
@@ -186,6 +187,7 @@ namespace StreamMesh.Core.Media
 
             if (channel != null)
             {
+                channel.HttpUserAgent = "";
                 channel.HttpReferer = "";
                 channel.HttpOrigin = "";
                 channel.HttpCookie = "";
@@ -214,6 +216,69 @@ namespace StreamMesh.Core.Media
         }
     }
 
+    public class WebStreamResolver : IStreamResolver
+    {
+        public bool CanHandle(string url, Channel channel)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return false;
+            return WebStreamingService.IsWebStreamUrl(url);
+        }
+
+        public async Task<string> ResolveAsync(string url, Channel channel, CancellationToken token, Action<string>? onStatusUpdate = null)
+        {
+            if (WebStreamingService.TryParseWebStreamSourceUrl(url, out _, out _, out string hoster, out _, out _, out string siteName))
+            {
+                onStatusUpdate?.Invoke($"{siteName}: {hoster} akışı çözümleniyor...");
+            }
+            else
+            {
+                onStatusUpdate?.Invoke("WebStream: Video bağlantısı çözümleniyor...");
+            }
+
+            bool isLiveTv = string.Equals(channel?.Category, "TV", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(channel?.Category, "Canlı TV", StringComparison.OrdinalIgnoreCase);
+
+            var resolved = await WebStreamingService.Instance
+                .ResolveWebStreamUrlAsync(url, requirePlayableProbe: !isLiveTv, token)
+                .ConfigureAwait(false);
+
+            if (!resolved.Success || string.IsNullOrWhiteSpace(resolved.StreamUrl))
+            {
+                LogService.LogWarning($"[WebStreamResolver] Çözümleme başarısız ({url}): {resolved.ErrorMessage}");
+                return "";
+            }
+
+            if (channel != null)
+            {
+                channel.HttpUserAgent = "";
+                channel.HttpReferer = "";
+                channel.HttpOrigin = "";
+                channel.HttpCookie = "";
+                channel.CustomHeaders?.Clear();
+
+                foreach (var kv in resolved.Headers)
+                {
+                    if (string.Equals(kv.Key, "User-Agent", StringComparison.OrdinalIgnoreCase))
+                        channel.HttpUserAgent = kv.Value;
+                    else if (string.Equals(kv.Key, "Referer", StringComparison.OrdinalIgnoreCase))
+                        channel.HttpReferer = kv.Value;
+                    else if (string.Equals(kv.Key, "Origin", StringComparison.OrdinalIgnoreCase))
+                        channel.HttpOrigin = kv.Value;
+                    else if (string.Equals(kv.Key, "Cookie", StringComparison.OrdinalIgnoreCase))
+                        channel.HttpCookie = kv.Value;
+                    else
+                    {
+                        channel.CustomHeaders ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                        channel.CustomHeaders[kv.Key] = kv.Value;
+                    }
+                }
+            }
+
+            LogService.LogInfo($"[WebStreamResolver] Resolved '{url}' -> '{resolved.StreamUrl}'");
+            return resolved.StreamUrl;
+        }
+    }
+
     public class DirectHttpResolver : IStreamResolver
     {
         public bool CanHandle(string url, Channel channel) => true;
@@ -237,6 +302,7 @@ namespace StreamMesh.Core.Media
             new HlsTimeshiftResolver(),
             new StalkerStreamResolver(),
             new GeilStreamResolver(),
+            new WebStreamResolver(),
             new DirectHttpResolver()
         };
 
@@ -244,9 +310,11 @@ namespace StreamMesh.Core.Media
 
         private static bool IsVodOrDirectBinary(string url, Channel? channel)
         {
-            string cat = (channel?.Category ?? "").ToLowerInvariant();
-            if (cat.Contains("film") || cat.Contains("dizi") || cat.Contains("movie") ||
-                cat.Contains("series") || cat.Contains("vod") || cat == "catchup")
+            string cat = (channel?.Category ?? "").Trim().ToLowerInvariant();
+            bool isExplicitLiveTv = cat == "tv" || cat == "canlı tv" || cat == "canli tv" || cat == "live";
+            if (!isExplicitLiveTv &&
+                (cat.Contains("film") || cat.Contains("dizi") || cat.Contains("movie") ||
+                 cat.Contains("series") || cat.Contains("vod") || cat == "catchup"))
                 return true;
 
             string lower = url.ToLowerInvariant();
@@ -254,7 +322,8 @@ namespace StreamMesh.Core.Media
             if (lower.Contains("127.0.0.1:48931") || lower.Contains("localhost:48931") ||
                 AceEngine.Instance.IsLocalAceHttpUrl(url) || lower.Contains("extension=ts") ||
                 lower.Contains("/movie/") || lower.Contains("/series/") || lower.Contains("/timeshift/") ||
-                chUrlLower.StartsWith("geil://movie/") || chUrlLower.StartsWith("geil://series/") || chUrlLower.StartsWith("geil://vodsrc"))
+                chUrlLower.StartsWith("geil://movie/") || chUrlLower.StartsWith("geil://series/") || chUrlLower.StartsWith("geil://vodsrc") ||
+                (!isExplicitLiveTv && chUrlLower.StartsWith("webstream://")))
                 return true;
 
             int qIdx = lower.IndexOf('?');

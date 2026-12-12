@@ -43,8 +43,8 @@ namespace StreamMesh.Core.Plugins
             AddSetting("PruneUnselectedGeilLiveOnSync", "Seçilmeyen Dildeki Eski GEIL.TO Canlı Kanallarını Temizle", "true", PluginSettingType.Boolean, "Aktarım sırasında önceki GEIL.TO Canlı TV kayıtlarından seçili diller dışındakileri kütüphaneden kaldırır (Favoriler, M3U/Xtream ve Film/Diziler korunur).");
             AddSetting("SyncMovies", "Film Kataloğunu Aktar", "true", PluginSettingType.Boolean, "TMDB tabanlı popüler ve güncel filmleri poster ve özetleriyle kütüphaneye ekler.");
             AddSetting("SyncSeries", "Dizi Kataloğunu (Sezon/Bölüm) Aktar", "true", PluginSettingType.Boolean, "TMDB dizilerini bölüm yapısıyla gruplanmış halde kütüphaneye ekler.");
-            AddSetting("VodCatalogPages", "Film / Dizi Katalog Sayfa Limiti", "5", PluginSettingType.Number, "Her aktarımda çekilecek katalog sayfası sayısı (1-25 arası, her sayfa ~20 içerik).");
-            AddSetting("SeriesDetailLimit", "Dizi Bölüm Çekim Limiti", "25", PluginSettingType.Number, "Aktarımda bölüm listesi çekilecek maksimum dizi sayısı (1-120 arası).");
+            AddSetting("VodCatalogPages", "Film / Dizi Katalog Sayfa Limiti", "100", PluginSettingType.Number, "Her aktarımda çekilecek katalog sayfası sayısı (tüm içerik için yüksek tutulmuştur).");
+            AddSetting("SeriesDetailLimit", "Dizi Bölüm Çekim Limiti", "1000", PluginSettingType.Number, "Aktarımda bölüm listesi çekilecek maksimum dizi sayısı.");
             AddSetting("LanguagePreference", "VOD Kaynak Dil Önceliği", "Tümü (TR Altyazı Öncelikli)", PluginSettingType.Select, "Film ve dizilerdeki akış sunucularının sıralama ve filtreleme tercihini belirler.", new List<string>
             {
                 "Tümü (TR Altyazı Öncelikli)",
@@ -238,8 +238,8 @@ namespace StreamMesh.Core.Plugins
                     }
 
                     bool pruneUnselectedLive = GetBool("PruneUnselectedGeilLiveOnSync", true);
-                    int vodPages = Math.Clamp(GetInt("VodCatalogPages", 5), 1, 25);
-                    int seriesLimit = Math.Clamp(GetInt("SeriesDetailLimit", 25), 1, 120);
+                    int vodPages = Math.Clamp(GetInt("VodCatalogPages", 100), 1, 1000);
+                    int seriesLimit = Math.Clamp(GetInt("SeriesDetailLimit", 1000), 1, 5000);
 
                     SetStatus("Senkronize Ediliyor", $"GEIL.TO katalogları çekiliyor ({liveLangFilter.SummaryText})...");
                     var summary = await GeilToService.Instance.SyncToDatabaseAsync(

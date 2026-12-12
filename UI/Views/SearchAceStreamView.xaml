@@ -70,6 +70,9 @@
                         <ComboBoxItem Content="FreeTuxTV"/>
                         <ComboBoxItem Content="Free-TV"/>
                         <ComboBoxItem Content="GEIL.TO (TV &amp; VOD)"/>
+                        <ComboBoxItem Content="Türkçe Web Siteleri"/>
+                        <ComboBoxItem Content="Almanca Web Siteleri"/>
+                        <ComboBoxItem Content="Özel AI Web Siteleri"/>
                     </ComboBox>
 
                     <Button Grid.Column="2" Content="Ara" Style="{StaticResource PrimaryButtonStyle}" Height="38" Padding="22,0" Margin="10,0,0,0" Click="Search_Click"/>

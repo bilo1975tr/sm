@@ -408,8 +408,14 @@ namespace StreamMesh.Core.Media.Mpv
                 MpvNative.mpv_set_property_string(_handle, "audio-stream-silence", "yes");
                 MpvNative.mpv_set_property_string(_handle, "network-timeout", isAceStream ? "30" : "15");
 
+                MpvNative.mpv_set_property_string(_handle, "referrer", "");
+
                 if (!string.IsNullOrWhiteSpace(userAgent))
-                    MpvNative.mpv_set_property_string(_handle, "user-agent", userAgent);
+                {
+                    int uaErr = MpvNative.mpv_set_property_string(_handle, "user-agent", userAgent);
+                    if (uaErr < 0)
+                        LogService.LogWarning($"[MPV] user-agent ayarlanamadı ({uaErr}): {MpvNative.GetErrorString(uaErr)}");
+                }
 
                 MpvNative.SetPropertyStringList(_handle, "http-header-fields", headerLines ?? Array.Empty<string>());
             }

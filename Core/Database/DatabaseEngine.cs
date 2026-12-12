@@ -138,41 +138,8 @@ namespace StreamMesh.Core.Database
                     await EnsureDataMigrationAsync();
                 }
 
-                // 2. Kütüphane kategori ve dil normalizasyon düzeltmesi (Sadece kesin VOD URL'lerini Film/Dizi yapar)
-                if (GetSetting("FixTvMoviesAndLanguagesDone", "") != "true")
-                {
-                    try
-                    {
-                        using (var fixConn = new SqliteConnection(ConnectionString))
-                        {
-                            await fixConn.OpenAsync();
-                            using var fixCmd = fixConn.CreateCommand();
-                            fixCmd.CommandText = @"
-                                UPDATE Channels 
-                                SET Category = 'Film' 
-                                WHERE (Category = 'TV' OR Category IS NULL OR Category = '') 
-                                  AND (Url LIKE '%.mkv%' OR Url LIKE '%.mp4%' OR Url LIKE '%.avi%' OR Url LIKE '%/movie/%' OR Url LIKE '%/movies/%' OR Url LIKE '%/vod/%');
-                                
-                                UPDATE Channels 
-                                SET Category = 'Dizi' 
-                                WHERE Category = 'TV' AND Url LIKE '%/series/%';
-
-                                UPDATE Channels SET Language = 'de' WHERE (Language = 'und' OR Language IS NULL) AND (GroupTitle LIKE 'DE•%' OR GroupTitle LIKE 'DE:%' OR GroupTitle LIKE 'DE -%' OR GroupTitle LIKE '%[DE]%' OR GroupTitle LIKE '%DEUTSCH%');
-                                UPDATE Channels SET Language = 'tr' WHERE (Language = 'und' OR Language IS NULL) AND (GroupTitle LIKE 'TR•%' OR GroupTitle LIKE 'TR:%' OR GroupTitle LIKE 'TR -%' OR GroupTitle LIKE '%[TR]%' OR GroupTitle LIKE '%TURK%');
-                                UPDATE Channels SET Language = 'en' WHERE (Language = 'und' OR Language IS NULL) AND (GroupTitle LIKE 'EN•%' OR GroupTitle LIKE 'EN:%' OR GroupTitle LIKE 'EN -%' OR GroupTitle LIKE '%[EN]%' OR GroupTitle LIKE '%ENGLISH%');
-                                UPDATE Channels SET Language = 'fr' WHERE (Language = 'und' OR Language IS NULL) AND (GroupTitle LIKE 'FR•%' OR GroupTitle LIKE 'FR:%' OR GroupTitle LIKE '%[FR]%' OR GroupTitle LIKE '%FRANCE%');
-                                UPDATE Channels SET Language = 'es' WHERE (Language = 'und' OR Language IS NULL) AND (GroupTitle LIKE 'ES•%' OR GroupTitle LIKE 'ES:%' OR GroupTitle LIKE '%[ES]%' OR GroupTitle LIKE '%SPAIN%');
-                            ";
-                            await fixCmd.ExecuteNonQueryAsync();
-                        }
-                        SetSetting("FixTvMoviesAndLanguagesDone", "true");
-                        LogService.LogInfo("DatabaseEngine: Kütüphane kategori ve dil normalizasyon düzeltmesi başarıyla tamamlandı.");
-                    }
-                    catch (Exception exFix)
-                    {
-                        LogService.LogWarning($"DatabaseEngine: Kategori düzeltme adımı atlandı: {exFix.Message}");
-                    }
-                }
+                // 2. Legacy hard-coded SQL category/language overrides removed in favor of Unified Media Intelligence Engine
+                SetSetting("FixTvMoviesAndLanguagesDone", "true");
 
                 // 3. Cleanup Duplicates (Only once)
                 if (GetSetting("InitialDeduplicationDone", "false") != "true")
@@ -591,54 +558,8 @@ namespace StreamMesh.Core.Database
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = @"
                     UPDATE Channels
-                    SET Category = 'TV'
-                    WHERE lower(Category) IN ('film', 'movie', 'filmler', 'movies')
-                      AND lower(Url) NOT LIKE '%.mkv%'
-                      AND lower(Url) NOT LIKE '%.mp4%'
-                      AND lower(Url) NOT LIKE '%.avi%'
-                      AND lower(Url) NOT LIKE '%/movie/%'
-                      AND lower(Url) NOT LIKE '%/movies/%'
-                      AND lower(Url) NOT LIKE '%/vod/%'
-                      AND lower(Url) NOT LIKE '%/series/%'
-                      AND (
-                          lower(Url) LIKE '%/live/%'
-                          OR lower(Url) LIKE '%.ts%'
-                          OR lower(Url) LIKE '%.m3u8%'
-                          OR lower(Url) LIKE 'acestream://%'
-                          OR (EpgId IS NOT NULL AND trim(EpgId) != '')
-                          OR upper(GroupTitle) NOT LIKE '%VOD%'
-                      );
-
-                    UPDATE Channels
-                    SET Category = 'TV', Overview = '', BackdropUrl = '', [Cast] = '', ImdbId = ''
-                    WHERE lower(Category) IN ('dizi', 'diziler', 'series')
-                      AND lower(Url) NOT LIKE '%.mkv%'
-                      AND lower(Url) NOT LIKE '%.mp4%'
-                      AND lower(Url) NOT LIKE '%.avi%'
-                      AND lower(Url) NOT LIKE '%/series/%'
-                      AND lower(Url) NOT LIKE '%/movie/%'
-                      AND lower(Url) NOT LIKE '%/vod/%'
-                      AND Name NOT GLOB '*[Ss][0-9]*[Ee][0-9]*'
-                      AND lower(Name) NOT LIKE '%bölüm%'
-                      AND lower(Name) NOT LIKE '%bolum%'
-                      AND lower(Name) NOT LIKE '%sezon%'
-                      AND (
-                          lower(Url) LIKE '%/live/%'
-                          OR lower(Url) LIKE '%.ts%'
-                          OR lower(Url) LIKE '%.m3u8%'
-                          OR lower(Url) LIKE 'acestream://%'
-                          OR (EpgId IS NOT NULL AND trim(EpgId) != '')
-                          OR (
-                              upper(GroupTitle) NOT LIKE '%DIZ%'
-                              AND upper(GroupTitle) NOT LIKE '%DİZ%'
-                              AND upper(GroupTitle) NOT LIKE '%SERIES%'
-                              AND upper(GroupTitle) NOT LIKE '%VOD%'
-                          )
-                      );
-
-                    UPDATE Channels
                     SET LogoUrl = '', Overview = '', BackdropUrl = '', [Cast] = '', ImdbId = ''
-                    WHERE lower(Category) IN ('tv', 'canli', 'live', 'radyo', 'radio', 'genel')
+                    WHERE lower(Category) IN ('tv', 'canli', 'live', 'radyo', 'radio', 'kamera', 'camera', 'genel')
                       AND (
                           lower(LogoUrl) LIKE '%m.media-amazon.com%'
                           OR lower(LogoUrl) LIKE '%image.tmdb.org%'
@@ -649,7 +570,7 @@ namespace StreamMesh.Core.Database
 
                     UPDATE Channels
                     SET Overview = '', BackdropUrl = '', [Cast] = '', ImdbId = ''
-                    WHERE lower(Category) IN ('tv', 'canli', 'live', 'radyo', 'radio', 'genel')
+                    WHERE lower(Category) IN ('tv', 'canli', 'live', 'radyo', 'radio', 'kamera', 'camera', 'genel')
                       AND (
                           (Overview IS NOT NULL AND trim(Overview) != '')
                           OR (BackdropUrl IS NOT NULL AND trim(BackdropUrl) != '')
@@ -679,6 +600,11 @@ namespace StreamMesh.Core.Database
         public List<string> GetM3uSources() => _sources.GetM3uSources();
         public List<M3uSourceEntity> GetAllM3uSources() => _sources.GetAllM3uSources();
         public void AddM3uSource(string url, bool isDefault = false) { _sources.AddM3uSource(url, isDefault); NotifyDatabaseUpdated(); }
+        public void SaveM3uSourceWithOptions(string url, string forcedLanguage, string forcedCategory, string optionsJson, bool isDefault = false)
+        {
+            _sources.SaveM3uSourceWithOptions(url, forcedLanguage, forcedCategory, optionsJson, isDefault);
+            NotifyDatabaseUpdated();
+        }
         public void SetDefaultM3uSource(string url) { _sources.SetDefaultM3uSource(url); NotifyDatabaseUpdated(); }
         public string? GetDefaultM3uSource() => _sources.GetDefaultM3uSource();
         public void RemoveM3uSource(string url) { _sources.RemoveM3uSource(url); NotifyDatabaseUpdated(); }
@@ -688,10 +614,19 @@ namespace StreamMesh.Core.Database
         public void SaveIptvAccount(IptvAccount acc) => _iptv.SaveIptvAccount(acc);
         public void RemoveIptvAccount(string id) => _iptv.RemoveIptvAccount(id);
 
-        // Logo delegators
+        // Logo & iptv-org delegators
         public void UpdateLogoIndex(List<(string key, string file)> items) => _logo.UpdateLogoIndex(items);
         public Dictionary<string, string> GetAllLogoIndex() => _logo.GetAllLogoIndex();
         public string? FindLogoInIndex(string key) => _logo.FindLogoInIndex(key);
+        public void ReplaceIptvOrgChannels(List<IptvOrgChannelRecord> records) => _logo.ReplaceIptvOrgChannels(records);
+        public List<IptvOrgChannelRecord> GetAllIptvOrgChannels() => _logo.GetAllIptvOrgChannels();
+        public int GetIptvOrgChannelCount() => _logo.GetIptvOrgChannelCount();
+
+        // Classification batch & rollback delegators
+        public Task<(int updated, int deleted)> ApplyClassificationBatchAsync(string batchId, List<Channel> updatedChannels, List<string> deleteIds, bool createBackup = true)
+            => _channels.ApplyClassificationBatchAsync(batchId, updatedChannels, deleteIds, createBackup);
+        public Task<int> RollbackLastClassificationBatchAsync() => _channels.RollbackLastClassificationBatchAsync();
+        public bool HasAnyClassificationBackup() => _channels.HasAnyClassificationBackup();
 
         // Utility
         public void ExecuteRawNonQuery(string sql)

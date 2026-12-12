@@ -23,7 +23,7 @@ namespace StreamMesh.UI.ViewModels
         private Dictionary<string, IptvAccountInfo> _cachedAccountInfosById = new Dictionary<string, IptvAccountInfo>(StringComparer.OrdinalIgnoreCase);
 
         private static readonly System.Text.RegularExpressions.Regex SeriesEpisodeRegex = new System.Text.RegularExpressions.Regex(
-            @"\b(s\d+\s*e\d+|bölüm|bolum|sezon)\b",
+            @"\b(s\d+\s*e\d+|bölüm|bolum|sezon|folge|staffel|episode)\b",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
         private string? _currentBackdrop;
@@ -69,14 +69,20 @@ namespace StreamMesh.UI.ViewModels
             {
                 await Task.Delay(250, _searchCts.Token);
                 _currentPage = 1;
+                System.Threading.Interlocked.Exchange(ref _resetScrollFlag, 1);
                 await ApplyFiltersAsync(rebuildGroups: true);
             }
             catch (TaskCanceledException) { }
         }
 
         private int _currentPage = 1;
+        public int CurrentPage => _currentPage;
         private int _pageSize = 48;
         private int _totalPages = 1;
+        private int _resetScrollFlag = 0;
+
+        public event EventHandler? PageRendering;
+        public event EventHandler<bool>? PageRendered;
 
         private string _activeCategory = "All";
         private string _selectedGroup = "All";
@@ -96,6 +102,7 @@ namespace StreamMesh.UI.ViewModels
                     OnPropertyChanged();
                     UpdateSelectedSourceInList();
                     _currentPage = 1;
+                    System.Threading.Interlocked.Exchange(ref _resetScrollFlag, 1);
                     _ = ApplyFiltersAsync(rebuildGroups: true);
                 }
             }
@@ -179,6 +186,7 @@ namespace StreamMesh.UI.ViewModels
             "Favorites" => "Favorilerim",
             "ContinueWatching" => "İzlemeye Devam Et",
             "Radio" => "Radyo",
+            "Camera" => "Kameralar",
             _ => "Kütüphanem"
         };
 
@@ -203,6 +211,7 @@ namespace StreamMesh.UI.ViewModels
                     OnPropertyChanged();
                     UpdateSelectedGroupInList();
                     _currentPage = 1;
+                    System.Threading.Interlocked.Exchange(ref _resetScrollFlag, 1);
                     _ = ApplyFiltersAsync(rebuildGroups: false);
                 }
             }
@@ -759,6 +768,7 @@ namespace StreamMesh.UI.ViewModels
             _currentPage = 1;
             _isGroupSidebarOpen = !(string.Equals(tag, "Movies", StringComparison.OrdinalIgnoreCase) ||
                                     string.Equals(tag, "Series", StringComparison.OrdinalIgnoreCase));
+            System.Threading.Interlocked.Exchange(ref _resetScrollFlag, 1);
 
             OnPropertyChanged(nameof(ActiveCategory));
             OnPropertyChanged(nameof(HeaderTitle));
@@ -779,6 +789,28 @@ namespace StreamMesh.UI.ViewModels
             }
         }
 
+        public void RestoreState(string category, string group, int page)
+        {
+            _activeCategory = string.IsNullOrWhiteSpace(category) ? "All" : category;
+            _selectedGroup = string.IsNullOrWhiteSpace(group) ? "All" : group;
+            _currentPage = Math.Max(1, page);
+            _isGroupSidebarOpen = !(string.Equals(_activeCategory, "Movies", StringComparison.OrdinalIgnoreCase) ||
+                                    string.Equals(_activeCategory, "Series", StringComparison.OrdinalIgnoreCase));
+            System.Threading.Interlocked.Exchange(ref _resetScrollFlag, 0);
+
+            OnPropertyChanged(nameof(ActiveCategory));
+            OnPropertyChanged(nameof(HeaderTitle));
+            OnPropertyChanged(nameof(IsDedicatedVodMode));
+            OnPropertyChanged(nameof(ShowCategoryBar));
+            OnPropertyChanged(nameof(ShowTopFilterPanel));
+            OnPropertyChanged(nameof(SelectedGroup));
+            OnPropertyChanged(nameof(IsGroupSidebarOpen));
+            OnPropertyChanged(nameof(ShowGroupSidebar));
+            OnPropertyChanged(nameof(HasFavoriteVodItems));
+
+            _ = ApplyFiltersAsync(rebuildGroups: true);
+        }
+
         public void SetGroup(string group) => SelectedGroup = group;
         public void SetSource(string sourceId) => SelectedSourceId = sourceId;
 
@@ -786,6 +818,7 @@ namespace StreamMesh.UI.ViewModels
         {
             _sortIndex = index;
             _currentPage = 1;
+            System.Threading.Interlocked.Exchange(ref _resetScrollFlag, 1);
             _ = SortAndRenderAsync();
         }
 
@@ -794,6 +827,7 @@ namespace StreamMesh.UI.ViewModels
             if (_currentPage < _totalPages)
             {
                 _currentPage++;
+                System.Threading.Interlocked.Exchange(ref _resetScrollFlag, 1);
                 _ = RenderCurrentPageAsync();
             }
         }
@@ -803,6 +837,7 @@ namespace StreamMesh.UI.ViewModels
             if (_currentPage > 1)
             {
                 _currentPage--;
+                System.Threading.Interlocked.Exchange(ref _resetScrollFlag, 1);
                 _ = RenderCurrentPageAsync();
             }
         }
@@ -860,10 +895,11 @@ namespace StreamMesh.UI.ViewModels
                 {
                     "Favorites" => filtered.Where(c => c.IsFavorite),
                     "ContinueWatching" => filtered.Where(c => c.LastPositionMs > 0 || c.PersonalWatchCount > 0),
-                    "TV" => filtered.Where(c => !IsMovieCategory(c.Category) && !IsSeriesCategory(c.Category) && !IsRadioCategory(c.Category)),
+                    "TV" => filtered.Where(c => !IsMovieCategory(c.Category) && !IsSeriesCategory(c.Category) && !IsRadioCategory(c.Category) && !IsCameraCategory(c.Category)),
                     "Movies" => filtered.Where(c => IsMovieCategory(c.Category)),
                     "Series" => filtered.Where(c => IsSeriesCategory(c.Category)),
                     "Radio" => filtered.Where(c => IsRadioCategory(c.Category)),
+                    "Camera" => filtered.Where(c => IsCameraCategory(c.Category)),
                     _ => filtered
                 };
 
@@ -969,8 +1005,12 @@ namespace StreamMesh.UI.ViewModels
 
             foreach (var g in seriesItems.GroupBy(s => !string.IsNullOrWhiteSpace(s.SeriesBaseName) ? s.SeriesBaseName : s.CleanName))
             {
-                bool isRealSeries = g.Count() > 1 && g.Any(ep =>
-                    ep.SeasonNumber > 0 || ep.EpisodeNumber > 0 || SeriesEpisodeRegex.IsMatch(ep.Name ?? ""));
+                bool hasNamedPrefixSeries = !string.IsNullOrWhiteSpace(g.Key) &&
+                                            !IsGenericSeriesGroupTitle(g.Key) &&
+                                            g.Any(ep => string.Equals(ep.Category, "Dizi", StringComparison.OrdinalIgnoreCase));
+
+                bool isRealSeries = g.Count() > 1 && (hasNamedPrefixSeries || g.Any(ep =>
+                    ep.SeasonNumber > 0 || ep.EpisodeNumber > 0 || SeriesEpisodeRegex.IsMatch(ep.Name ?? "")));
 
                 if (string.IsNullOrWhiteSpace(g.Key) || !isRealSeries)
                 {
@@ -1050,6 +1090,9 @@ namespace StreamMesh.UI.ViewModels
 
             System.Windows.Application.Current?.Dispatcher.Invoke(() =>
             {
+                PageRendering?.Invoke(this, EventArgs.Empty);
+                bool resetScroll = System.Threading.Interlocked.Exchange(ref _resetScrollFlag, 0) == 1;
+
                 _totalPages = totalPages;
                 _currentPage = page;
                 TotalCountText = $"{totalCount} içerik";
@@ -1062,6 +1105,8 @@ namespace StreamMesh.UI.ViewModels
                 DisplayedChannels.Clear();
                 foreach (var ch in pageItems) DisplayedChannels.Add(ch);
                 OnPropertyChanged(nameof(HasNoChannels));
+
+                PageRendered?.Invoke(this, resetScroll);
             });
 
             System.Threading.CancellationToken token;
@@ -1111,6 +1156,17 @@ namespace StreamMesh.UI.ViewModels
             string c = cat.Trim().ToLowerInvariant();
             return c == "radyo" || c == "radio" || c.Contains("radyo") || c.Contains("radio");
         }
+
+        private static bool IsCameraCategory(string? cat)
+        {
+            if (string.IsNullOrWhiteSpace(cat)) return false;
+            string c = cat.Trim().ToLowerInvariant();
+            return c == "kamera" || c == "camera" || c == "kameralar" || c == "cameras" || c == "webcam" || c == "cctv" ||
+                   c.Contains("kamera") || c.Contains("camera");
+        }
+
+        private static bool IsGenericSeriesGroupTitle(string? grp)
+            => Core.Media.Ai.MediaIntelligenceEngine.IsGenericOrMovieGroupTitle(grp);
 
         public event PropertyChangedEventHandler? PropertyChanged;
         protected void OnPropertyChanged([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));

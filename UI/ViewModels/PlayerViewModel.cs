@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using StreamMesh.Models;
 using StreamMesh.Core.Media;
+using StreamMesh.Core.Media.Web;
 using StreamMesh.Core.Network;
 using StreamMesh.Core.Database;
 using StreamMesh.Core.Utils;
@@ -159,7 +160,7 @@ namespace StreamMesh.UI.ViewModels
                 if (GeilToService.TryParseGeilUrl(trimmed, out var geilInfo) &&
                     (geilInfo.Kind == GeilUrlKind.Movie || geilInfo.Kind == GeilUrlKind.SeriesEpisode))
                 {
-                    onStatusUpdate?.Invoke("GEIL.TO: VOD kaynak sunucuları taranıyor...");
+                    onStatusUpdate?.Invoke("GEIL.TO: Video kaynakları hazırlanıyor...");
                     var vodSources = await GeilToService.Instance.GetVodSourcesAsync(
                         geilInfo.MediaType,
                         geilInfo.TmdbId,
@@ -167,9 +168,14 @@ namespace StreamMesh.UI.ViewModels
                         geilInfo.Kind == GeilUrlKind.SeriesEpisode ? geilInfo.Episode : null,
                         token).ConfigureAwait(false);
 
-                    if (vodSources.Count > 0)
+                    var filteredVod = vodSources
+                        .Where(s => !string.IsNullOrWhiteSpace(s.EmbedUrl) && !VideoSourceVerifier.IsEmbedQuarantined(s.EmbedUrl))
+                        .ToList();
+                    if (filteredVod.Count == 0) filteredVod = vodSources;
+
+                    if (filteredVod.Count > 0)
                     {
-                        foreach (var src in vodSources)
+                        foreach (var src in filteredVod)
                         {
                             string candidateUrl = GeilToService.BuildVodSourceCandidateUrl(
                                 src.EmbedUrl,
@@ -186,6 +192,19 @@ namespace StreamMesh.UI.ViewModels
                         }
                         continue;
                     }
+                }
+
+                if (GeilToService.TryParseGeilUrl(trimmed, out var preVodInfo) &&
+                    preVodInfo.Kind == GeilUrlKind.VodSource &&
+                    VideoSourceVerifier.IsEmbedQuarantined(preVodInfo.EmbedUrl))
+                {
+                    continue;
+                }
+
+                if (WebStreamingService.TryParseWebStreamSourceUrl(trimmed, out string webEmbed, out _, out _, out _, out _, out _) &&
+                    VideoSourceVerifier.IsEmbedQuarantined(webEmbed))
+                {
+                    continue;
                 }
 
                 if (!expandedUrls.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
@@ -243,11 +262,14 @@ namespace StreamMesh.UI.ViewModels
         public bool IsVod(Channel? channel)
         {
             if (channel == null) return false;
-            string cat = (channel.Category ?? "").ToLowerInvariant();
+            string cat = (channel.Category ?? "").Trim().ToLowerInvariant();
+            if (cat == "tv" || cat == "canlı tv" || cat == "canli tv" || cat == "live" || cat == "radio" || cat == "radyo" || cat == "kamera" || cat == "camera")
+                return false;
             if (cat.Contains("film") || cat.Contains("dizi") || cat.Contains("movie") || cat.Contains("series") || cat.Contains("vod") || cat == "catchup") return true;
             string url = (channel.Url ?? "").ToLowerInvariant();
             return url.EndsWith(".mp4") || url.EndsWith(".mkv") || url.Contains("/movie/") || url.Contains("/series/") ||
-                   url.StartsWith("geil://movie/") || url.StartsWith("geil://series/") || url.StartsWith("geil://vodsrc");
+                   url.StartsWith("geil://movie/") || url.StartsWith("geil://series/") || url.StartsWith("geil://vodsrc") ||
+                   url.StartsWith("webstream://");
         }
 
         public void SaveVodPosition(Channel channel, long positionMs)

@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using StreamMesh.Models;
+using StreamMesh.Core.Media.Web;
 using StreamMesh.Core.Network;
 using StreamMesh.Core.Utils;
 
@@ -91,6 +92,9 @@ namespace StreamMesh.Core.Media
             bool runFreeTv = runAll || filter.Contains("Free-TV");
             bool runGeilTo = (runAll || filter.Contains("GEIL", StringComparison.OrdinalIgnoreCase)) &&
                              GeilToService.Instance.IsGlobalSearchEnabled();
+            bool runTrWeb = runAll || filter.Contains("Türkçe Web", StringComparison.OrdinalIgnoreCase) || filter.Contains("Web Siteleri", StringComparison.OrdinalIgnoreCase);
+            bool runDeWeb = runAll || filter.Contains("Almanca Web", StringComparison.OrdinalIgnoreCase) || filter.Contains("Web Siteleri", StringComparison.OrdinalIgnoreCase);
+            bool runAiWeb = runAll || filter.Contains("Özel AI", StringComparison.OrdinalIgnoreCase) || filter.Contains("Web Siteleri", StringComparison.OrdinalIgnoreCase);
 
             var tasks = new List<Task>();
 
@@ -243,6 +247,31 @@ namespace StreamMesh.Core.Media
                 }));
             }
 
+            // 9. Türkçe / Almanca & Özel AI Web Siteleri (Yalnızca Canlı Testi Geçen Videolar)
+            if (runTrWeb || runDeWeb || runAiWeb)
+            {
+                tasks.Add(Task.Run(async () =>
+                {
+                    try
+                    {
+                        var items = await WebStreamingService.Instance.SearchEnabledSitesAsync(
+                            cleanQuery,
+                            languageFilter,
+                            maxResultsPerSite: 4,
+                            verifyBeforeShowing: true,
+                            ct: CancellationToken.None,
+                            includeTr: runTrWeb,
+                            includeDe: runDeWeb,
+                            includeCustomAi: runAiWeb).ConfigureAwait(false);
+                        foreach (var itm in items) results.Add(itm);
+                    }
+                    catch (Exception ex)
+                    {
+                        LogService.LogWarning($"[GlobalSearch] WebStreaming Search hatası: {ex.Message}");
+                    }
+                }));
+            }
+
             // Tüm paralel harici aramaları bekle
             await Task.WhenAll(tasks);
 
@@ -250,6 +279,7 @@ namespace StreamMesh.Core.Media
             var finalResults = results
                 .Where(x => !string.IsNullOrWhiteSpace(x.Name) && !string.IsNullOrWhiteSpace(x.Url) && IsValidStreamUrl(x.Url))
                 .Where(x => string.Equals(x.SourceType, "GEILTO", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(x.SourceType, "WEBSTREAM", StringComparison.OrdinalIgnoreCase) ||
                             ChannelUtils.MatchesQueryFilter(x.Name, x.Category, x.GroupTitle, x.Url, cleanQuery, sourceType: x.Source))
                 .ToList();
 
@@ -283,7 +313,7 @@ namespace StreamMesh.Core.Media
         {
             if (string.IsNullOrWhiteSpace(url)) return false;
             string u = url.Trim().ToLowerInvariant();
-            if (u.StartsWith("geil://")) return true;
+            if (u.StartsWith("geil://") || u.StartsWith("webstream://")) return true;
             if (u.StartsWith("acestream://") || u.Contains(":6878/ace/") || u.Contains(":6878/content_id/"))
             {
                 return AceHexRegex.IsMatch(u);

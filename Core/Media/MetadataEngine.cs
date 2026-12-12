@@ -24,7 +24,8 @@ namespace StreamMesh.Core.Media
             if (channel is SeriesGroup) return false;
 
             string cat = (channel.Category ?? "").Trim().ToUpperInvariant();
-            if (cat == "TV" || cat == "CANLI" || cat == "LIVE" || cat == "RADYO" || cat == "RADIO" || cat == "GENEL")
+            if (cat == "TV" || cat == "CANLI" || cat == "LIVE" || cat == "RADYO" || cat == "RADIO" || cat == "GENEL" ||
+                cat == "KAMERA" || cat == "CAMERA" || cat == "KAMERALAR" || cat == "CAMERAS")
                 return true;
 
             string urlLower = (channel.PrimaryUrl ?? channel.Url ?? "").ToLowerInvariant();
@@ -61,6 +62,8 @@ namespace StreamMesh.Core.Media
             {
                 return;
             }
+
+            string existingOverview = channel.Overview;
 
             // 1. Determine clean search query
             string query = !string.IsNullOrWhiteSpace(channel.SeriesBaseName) ? channel.SeriesBaseName : channel.CleanName;
@@ -138,6 +141,12 @@ namespace StreamMesh.Core.Media
                                      !string.IsNullOrWhiteSpace(combined.PosterUrl) ||
                                      !string.IsNullOrWhiteSpace(combined.BackdropUrl) ||
                                      !string.IsNullOrWhiteSpace(combined.Cast);
+
+                if (!string.IsNullOrWhiteSpace(existingOverview) && channel.PlaylistUrl != null && channel.PlaylistUrl.StartsWith("webstream://", StringComparison.OrdinalIgnoreCase))
+                {
+                    combined.Overview = existingOverview;
+                    hasUsefulData = true;
+                }
 
                 if (hasUsefulData)
                 {

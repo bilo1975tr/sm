@@ -417,7 +417,7 @@ namespace StreamMesh.UI.Windows
                         Notes = "Ayrılmış Yayın"
                     };
 
-                    SmartNormalizationEngine.Instance.NormalizeChannel(newCh);
+                    Core.Media.Ai.MediaIntelligenceEngine.Instance.ClassifySingle(newCh);
                     await _db.SaveChannelAsync(newCh);
 
                     // 2. Mevcut kanaldan URL'yi kaldır

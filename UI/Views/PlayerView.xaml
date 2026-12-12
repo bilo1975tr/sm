@@ -391,6 +391,7 @@
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                             <Button Style="{StaticResource PrimaryButtonStyle}" Content="↻ Yeniden Dene" Height="34" Padding="14,0" Click="RetryStream_Click"/>
                             <Button x:Name="NextSourceRetryBtn" Style="{StaticResource SecondaryButtonStyle}" Content="⇄ Sonraki Kaynak" Height="34" Padding="14,0" Margin="8,0,0,0" Click="NextSourceRetry_Click" Visibility="Collapsed"/>
+                            <Button x:Name="OpenInBrowserErrorBtn" Style="{StaticResource SecondaryButtonStyle}" Content="🌐 Tarayıcıda Aç" Height="34" Padding="14,0" Margin="8,0,0,0" Click="OpenInBrowserError_Click" Visibility="Collapsed"/>
                         </StackPanel>
                     </StackPanel>
                 </Border>

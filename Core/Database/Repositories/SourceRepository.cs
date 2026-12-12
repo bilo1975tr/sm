@@ -9,6 +9,7 @@ namespace StreamMesh.Core.Database.Repositories
         public string Url { get; set; } = "";
         public string ForcedLanguage { get; set; } = "und";
         public string ForcedCategory { get; set; } = "TV";
+        public string OptionsJson { get; set; } = "";
         public long AddedDate { get; set; }
         public bool IsDefault { get; set; }
     }
@@ -43,7 +44,7 @@ namespace StreamMesh.Core.Database.Repositories
             {
                 connection.Open();
                 var cmd = connection.CreateCommand();
-                cmd.CommandText = "SELECT Url, ForcedLanguage, ForcedCategory, AddedDate, IsDefault FROM M3uSources ORDER BY IsDefault DESC, AddedDate DESC";
+                cmd.CommandText = "SELECT Url, ForcedLanguage, ForcedCategory, AddedDate, IsDefault, OptionsJson FROM M3uSources ORDER BY IsDefault DESC, AddedDate DESC";
                 using var reader = cmd.ExecuteReader();
                 while (reader.Read())
                 {
@@ -53,7 +54,8 @@ namespace StreamMesh.Core.Database.Repositories
                         ForcedLanguage = reader.IsDBNull(1) ? "und" : reader.GetString(1),
                         ForcedCategory = reader.IsDBNull(2) ? "TV" : reader.GetString(2),
                         AddedDate = reader.IsDBNull(3) ? 0 : reader.GetInt64(3),
-                        IsDefault = !reader.IsDBNull(4) && reader.GetInt32(4) == 1
+                        IsDefault = !reader.IsDBNull(4) && reader.GetInt32(4) == 1,
+                        OptionsJson = reader.FieldCount > 5 && !reader.IsDBNull(5) ? reader.GetString(5) : ""
                     });
                 }
             }
@@ -72,6 +74,28 @@ namespace StreamMesh.Core.Database.Repositories
                 cmd.Parameters.AddWithValue("@Def", isDefault ? 1 : 0);
                 cmd.ExecuteNonQuery();
             }
+        }
+
+        public void SaveM3uSourceWithOptions(string url, string forcedLanguage, string forcedCategory, string optionsJson, bool isDefault = false)
+        {
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = @"
+                INSERT INTO M3uSources (Url, ForcedLanguage, ForcedCategory, OptionsJson, AddedDate, IsDefault)
+                VALUES (@Url, @Lang, @Cat, @Opt, @Date, @Def)
+                ON CONFLICT(Url) DO UPDATE SET
+                    ForcedLanguage = excluded.ForcedLanguage,
+                    ForcedCategory = excluded.ForcedCategory,
+                    OptionsJson = excluded.OptionsJson,
+                    AddedDate = excluded.AddedDate";
+            cmd.Parameters.AddWithValue("@Url", url);
+            cmd.Parameters.AddWithValue("@Lang", forcedLanguage ?? "und");
+            cmd.Parameters.AddWithValue("@Cat", forcedCategory ?? "MIXED");
+            cmd.Parameters.AddWithValue("@Opt", optionsJson ?? "");
+            cmd.Parameters.AddWithValue("@Date", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            cmd.Parameters.AddWithValue("@Def", isDefault ? 1 : 0);
+            cmd.ExecuteNonQuery();
         }
 
         public void SetDefaultM3uSource(string url)

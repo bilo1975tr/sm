@@ -96,6 +96,11 @@
                 </Grid>
             </Border>
             <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="#60A5FA"/>
+                    <Setter TargetName="CardBorder" Property="BorderThickness" Value="2"/>
+                    <Setter TargetName="CardBorder" Property="Background" Value="#212B40"/>
+                </DataTrigger>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter TargetName="CardBorder" Property="BorderBrush" Value="#3B82F6"/>
                     <Setter TargetName="CardBorder" Property="Background" Value="#21293B"/>
@@ -169,6 +174,12 @@
                 </Grid>
             </Border>
             <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                    <Setter TargetName="CardBorder" Property="BorderBrush" Value="#60A5FA"/>
+                    <Setter TargetName="CardBorder" Property="BorderThickness" Value="2"/>
+                    <Setter TargetName="CardBorder" Property="Background" Value="#212B40"/>
+                    <Setter TargetName="FooterPanel" Property="Background" Value="#212B40"/>
+                </DataTrigger>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter TargetName="CardBorder" Property="BorderBrush" Value="#3B82F6"/>
                     <Setter TargetName="CardBorder" Property="Background" Value="#21293B"/>
@@ -374,7 +385,8 @@
                             <Button Content="Canlı TV" Tag="TV" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Background="#22293B" Margin="0,0,6,0" Padding="14,0" Height="32" FontSize="12"/>
                             <Button Content="Filmler" Tag="Movies" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Background="#22293B" Margin="0,0,6,0" Padding="14,0" Height="32" FontSize="12"/>
                             <Button Content="Diziler" Tag="Series" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Background="#22293B" Margin="0,0,6,0" Padding="14,0" Height="32" FontSize="12"/>
-                            <Button Content="Radyo" Tag="Radio" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Background="#22293B" Padding="14,0" Height="32" FontSize="12"/>
+                            <Button Content="Radyo" Tag="Radio" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Background="#22293B" Margin="0,0,6,0" Padding="14,0" Height="32" FontSize="12"/>
+                            <Button Content="Kameralar" Tag="Camera" Click="Category_Click" Style="{StaticResource PrimaryButtonStyle}" Background="#22293B" Padding="14,0" Height="32" FontSize="12"/>
                         </StackPanel>
 
                         <StackPanel Grid.Column="1" HorizontalAlignment="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
@@ -426,7 +438,7 @@
                             </TextBlock>
                         </Grid>
 
-                        <ListBox Grid.Row="2" Background="Transparent" BorderThickness="0"
+                        <ListBox x:Name="GroupListBox" Grid.Row="2" Background="Transparent" BorderThickness="0"
                                  ItemsSource="{Binding FilteredGroupCategories}"
                                  VirtualizingPanel.IsVirtualizing="True"
                                  VirtualizingPanel.VirtualizationMode="Recycling"
@@ -543,8 +555,26 @@
                                   VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
                             <ListView.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Background="#1A202E" CornerRadius="6" Margin="4,3" Padding="12,10" BorderThickness="1" BorderBrush="#242C3D"
+                                    <Border CornerRadius="6" Margin="4,3" Padding="12,10"
                                             MouseLeftButtonUp="Card_Click" PreviewMouseLeftButtonDown="Card_MouseLeftButtonDown" Cursor="Hand">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="#1A202E"/>
+                                                <Setter Property="BorderBrush" Value="#242C3D"/>
+                                                <Setter Property="BorderThickness" Value="1"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                        <Setter Property="Background" Value="#212B40"/>
+                                                        <Setter Property="BorderBrush" Value="#60A5FA"/>
+                                                        <Setter Property="BorderThickness" Value="1.8"/>
+                                                    </DataTrigger>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter Property="Background" Value="#21293B"/>
+                                                        <Setter Property="BorderBrush" Value="#3B82F6"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
                                         <Border.ContextMenu>
                                             <ContextMenu>
                                                 <MenuItem Header="Detaylar" Click="DetailsContext_Click" CommandParameter="{Binding}"/>

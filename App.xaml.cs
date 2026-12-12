@@ -148,7 +148,6 @@ namespace StreamMesh
             // 2. Media Server & SSDP Init (Eklenti ayarlarına göre başlat)
             var db = DatabaseEngine.Instance;
             var serverPlugin = StreamMesh.Core.Plugins.PluginManager.Instance.GetPluginById("local_network_server") as StreamMesh.Core.Plugins.LocalNetworkServerPlugin;
-            var ssdpPlugin = StreamMesh.Core.Plugins.PluginManager.Instance.GetPluginById("ssdp_discovery") as StreamMesh.Core.Plugins.SsdpDiscoveryPlugin;
 
             bool shouldStartServer = serverPlugin == null || (serverPlugin.IsEnabled && serverPlugin.GetBool("AutoStartOnLaunch"));
             if (shouldStartServer)
@@ -163,7 +162,7 @@ namespace StreamMesh
                     if (Server.Start())
                     {
                         db.SetSetting("ServerPort", Server.Port.ToString());
-                        if (ssdpPlugin == null || ssdpPlugin.IsEnabled)
+                        if (serverPlugin == null || (serverPlugin.IsEnabled && serverPlugin.GetBool("EnableSsdpDiscovery", true)))
                         {
                             Ssdp = new SsdpService();
                             Ssdp.Start(Server.Port);
@@ -219,10 +218,10 @@ namespace StreamMesh
                 try
                 {
                     await Task.Delay(25000).ConfigureAwait(false); // 25s gecikme ile UI açılışını asla yormaz
-                    var logoPlugin = StreamMesh.Core.Plugins.PluginManager.Instance.GetPluginById("logo_manager");
-                    if (logoPlugin != null && !logoPlugin.IsEnabled)
+                    var metaLogoPlugin = StreamMesh.Core.Plugins.PluginManager.Instance.GetPluginById("metadata_enricher") as StreamMesh.Core.Plugins.MetadataPlugin;
+                    if (metaLogoPlugin != null && (!metaLogoPlugin.IsEnabled || !metaLogoPlugin.GetBool("AutoSearchMissingLogos", true)))
                     {
-                        LogService.LogInfo("[STARTUP] Logo yöneticisi eklentisi kapalı olduğu için LogoSync atlandı.");
+                        LogService.LogInfo("[STARTUP] Meta veri & logo yöneticisi kapalı olduğu için LogoSync atlandı.");
                         return;
                     }
                     while (GitHubSyncEngine.IsRunning)

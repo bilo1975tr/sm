@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Net.Http;
 using System.Threading.Tasks;
 using StreamMesh.Core.Media;
@@ -12,11 +13,11 @@ namespace StreamMesh.Core.Plugins
     public class MetadataPlugin : BasePlugin
     {
         public override string Id => "metadata_enricher";
-        public override string Name => "Film & Dizi Meta Veri Zenginleştirici";
-        public override string Description => "VOD filmler ve diziler için TVMaze, IMDb ve Wikipedia açık kaynakları üzerinden API anahtarı gerektirmeden kapak afişleri, görseller, konu özetleri ve oyuncu kadrosunu otomatik çeker.";
+        public override string Name => "Film/Dizi Meta Veri & Kanal Logo Yöneticisi";
+        public override string Description => "VOD filmler ve diziler için TVMaze, IMDb ve Wikipedia üzerinden kapak afişleri, görseller ve konu özetlerini çeker; TV kanallarının şeffaf logolarını diskte önbelleğe alıp bulunamayanlara monogram üretir.";
         public override string Category => "Meta Veri";
         public override string Author => "StreamMesh Metadata Lab";
-        public override string Version => "1.6.0";
+        public override string Version => "2.0.0";
         public override string Icon => "🎬";
 
         private readonly MetadataEngine _metaEngine = new();
@@ -29,6 +30,9 @@ namespace StreamMesh.Core.Plugins
             AddSetting("DownloadBackdrops", "Yüksek Çözünürlüklü Arka Planları İndir", "true", PluginSettingType.Boolean, "Detay ekranında gösterilmek üzere geniş format arka planları çeker.");
             AddSetting("AutoEnrichOnImport", "Yeni İçerik Eklendiğinde Otomatik Zenginleştir", "true", PluginSettingType.Boolean, "M3U veya Xtream listeleri yüklenirken arka planda meta verileri doldurur.");
             AddSetting("DailyQueryLimit", "Günlük Maksimum Sorgu Limiti", "1000", PluginSettingType.Number, "Açık kaynak servislerin aşırı yüklenmesini önlemek için günlük güvenlik sınırı.");
+            AddSetting("EnableDiskCache", "Kanal Logolarını Diskte Önbelleğe Al", "true", PluginSettingType.Boolean, "Her açılışta internetten tekrar indirmek yerine disk önbelleğinden anında yükler.");
+            AddSetting("AutoSearchMissingLogos", "Logosu Eksik Kanalları Otomatik Ara", "true", PluginSettingType.Boolean, "Logosu bulunmayan TV kanalları için GitHub ve Wikimedia kaynaklarından logo arar.");
+            AddSetting("FallbackMonogram", "Logo Bulunamazsa Renkli Monogram Üret", "true", PluginSettingType.Boolean, "Logosuz kanallara şık baş harf kartı oluşturur.");
         }
 
         public override Task InitializeAsync()
@@ -36,11 +40,11 @@ namespace StreamMesh.Core.Plugins
             RecordExecution();
             if (!IsEnabled)
             {
-                SetStatus("Devre Dışı", "Meta veri eklentisi devre dışı.");
+                SetStatus("Devre Dışı", "Meta veri & logo yöneticisi devre dışı.");
                 return Task.CompletedTask;
             }
 
-            SetStatus("Aktif", $"Ücretsiz meta veri motoru hazır ({GetString("Language", "tr-TR")})");
+            SetStatus("Aktif", $"Meta veri ve logo önbellek motoru hazır ({GetString("Language", "tr-TR")})");
             return Task.CompletedTask;
         }
 
@@ -63,6 +67,35 @@ namespace StreamMesh.Core.Plugins
         public override async Task<string> ExecuteActionAsync(string actionName, Dictionary<string, object>? parameters = null)
         {
             RecordExecution();
+            if (actionName == "ClearLogoCache" || actionName == "ResetCache")
+            {
+                try
+                {
+                    int deleted = 0;
+                    var cacheDirs = new[]
+                    {
+                        Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logos", "cache"),
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StreamMesh", "logos", "cache")
+                    };
+                    foreach (var cacheDir in cacheDirs)
+                    {
+                        if (!Directory.Exists(cacheDir)) continue;
+                        foreach (var f in Directory.GetFiles(cacheDir))
+                        {
+                            try { File.Delete(f); deleted++; } catch { }
+                        }
+                    }
+
+                    int cleanedTv = await StreamMesh.Core.Database.DatabaseEngine.Instance.CleanupPollutedTvLogosAsync().ConfigureAwait(false);
+                    SetStatus("Aktif", $"{deleted} önbellek logosu temizlendi.");
+                    return $"✅ Logo önbelleği temizlendi ({deleted} dosya, {cleanedTv} TV kaydı düzeltildi).";
+                }
+                catch (Exception ex)
+                {
+                    return $"❌ Temizleme hatası: {ex.Message}";
+                }
+            }
+
             if (actionName == "TestMetadataConnection" || actionName == "TestTmdbKey" || actionName == "TestConnection")
             {
                 try
@@ -70,8 +103,8 @@ namespace StreamMesh.Core.Plugins
                     using var resp = await MediaHttpClient.GetAsync("https://api.tvmaze.com/singlesearch/shows?q=breaking+bad", HttpCompletionOption.ResponseHeadersRead, 6).ConfigureAwait(false);
                     if (resp.IsSuccessStatusCode)
                     {
-                        SetStatus("Aktif", "Ücretsiz meta veri kaynakları erişilebilir.");
-                        return "✅ Ücretsiz meta veri servisleri (TVMaze / IMDb / Wikipedia) erişilebilir ve API anahtarı olmadan çalışıyor!";
+                        SetStatus("Aktif", "Ücretsiz meta veri & logo kaynakları erişilebilir.");
+                        return "✅ Ücretsiz meta veri servisleri (TVMaze / IMDb / Wikipedia) ve logo motoru çalışıyor!";
                     }
                     SetStatus("Uyarı", $"HTTP {(int)resp.StatusCode}");
                     return $"⚠️ Açık meta veri servisi beklenmeyen yanıt verdi (HTTP {(int)resp.StatusCode}).";
@@ -91,8 +124,8 @@ namespace StreamMesh.Core.Plugins
             var stats = base.GetStatistics();
             stats["Zenginleştirilen İçerik"] = _enrichedCount.ToString("N0");
             stats["Seçili Dil"] = GetString("Language", "tr-TR");
-            stats["Arka Plan İndirme"] = GetBool("DownloadBackdrops") ? "Açık" : "Kapalı";
-            stats["Kaynak"] = "Ücretsiz (Anahtarsız)";
+            stats["Logo Önbelleği"] = GetBool("EnableDiskCache", true) ? "Etkin" : "Devre Dışı";
+            stats["Monogram Üretici"] = GetBool("FallbackMonogram", true) ? "Aktif" : "Pasif";
             return stats;
         }
     }

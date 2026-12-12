@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -78,6 +79,7 @@ namespace StreamMesh.UI.Views
         private HlsSessionInfo? _activeProxySession;
         private CancellationTokenSource? _loadCts;
         private long _playbackSessionId;
+        private long _activeCandidateLoopSessionId;
         private int _liveReconnectAttempts;
         private bool _wasPausedByMinimize;
         private bool _hasReceivedFirstFrame;
@@ -482,7 +484,7 @@ namespace StreamMesh.UI.Views
             int cacheMs = Math.Clamp(int.TryParse(_db.GetSetting("MpvCache", _db.GetSetting("FlyleafCache", "3500")), out int parsed) ? parsed : 3500, 2500, 25000);
             string defaultUa = _db.GetSetting("MpvUserAgent", _db.GetSetting("FlyleafUserAgent", ""));
             if (string.IsNullOrWhiteSpace(defaultUa))
-                defaultUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
+                defaultUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
             return (hwAccel, cacheMs, defaultUa);
         }
@@ -664,9 +666,10 @@ namespace StreamMesh.UI.Views
 
         private void Mpv_StatusChanged(MpvPlaybackStatus status)
         {
+            long capturedSession = Interlocked.Read(ref _playbackSessionId);
             Dispatcher.InvokeAsync(() =>
             {
-                if (_mpv == null) return;
+                if (_mpv == null || capturedSession != Interlocked.Read(ref _playbackSessionId)) return;
 
                 if (status == MpvPlaybackStatus.Playing)
                 {
@@ -697,18 +700,22 @@ namespace StreamMesh.UI.Views
                 else if (status == MpvPlaybackStatus.Ended)
                 {
                     UpdatePlayPauseIcon(false);
+                    if (Volatile.Read(ref _activeCandidateLoopSessionId) == capturedSession)
+                    {
+                        return;
+                    }
                     if (!_userPaused && ViewModel.CurrentChannel != null && !ViewModel.IsVod(ViewModel.CurrentChannel) && !string.IsNullOrEmpty(_currentPlayingUrl))
                     {
                         string reconnectUrl = _currentPlayingUrl;
-                        long activeSession = _playbackSessionId;
+                        long activeSession = capturedSession;
                         _ = Task.Run(async () =>
                         {
                             await Task.Delay(1200).ConfigureAwait(false);
-                            if (!_userPaused && activeSession == _playbackSessionId && _mpv != null && (_mpv.Status == MpvPlaybackStatus.Ended || _mpv.Status == MpvPlaybackStatus.Stopped))
+                            if (!_userPaused && activeSession == Interlocked.Read(ref _playbackSessionId) && _mpv != null && (_mpv.Status == MpvPlaybackStatus.Ended || _mpv.Status == MpvPlaybackStatus.Stopped))
                             {
                                 await Dispatcher.InvokeAsync(() =>
                                 {
-                                    if (!_userPaused && activeSession == _playbackSessionId && _mpv != null && (_mpv.Status == MpvPlaybackStatus.Ended || _mpv.Status == MpvPlaybackStatus.Stopped))
+                                    if (!_userPaused && activeSession == Interlocked.Read(ref _playbackSessionId) && _mpv != null && (_mpv.Status == MpvPlaybackStatus.Ended || _mpv.Status == MpvPlaybackStatus.Stopped))
                                         _mpv.Open(reconnectUrl);
                                 });
                             }
@@ -717,22 +724,28 @@ namespace StreamMesh.UI.Views
                 }
                 else if (status == MpvPlaybackStatus.Failed)
                 {
+                    if (Volatile.Read(ref _activeCandidateLoopSessionId) == capturedSession ||
+                        _mpv.Status != MpvPlaybackStatus.Failed)
+                    {
+                        return;
+                    }
+
                     UpdatePlayPauseIcon(false);
                     if (_hasReceivedFirstFrame && !_userPaused && ViewModel.CurrentChannel != null && !ViewModel.IsVod(ViewModel.CurrentChannel) && !string.IsNullOrEmpty(_currentPlayingUrl) && _liveReconnectAttempts < 2)
                     {
                         _liveReconnectAttempts++;
                         string reconnectUrl = _currentPlayingUrl;
-                        long activeSession = _playbackSessionId;
+                        long activeSession = capturedSession;
                         OsdTitle.Text = $"{ViewModel.CurrentChannel.PrimaryName} (Yeniden bağlanıyor... {_liveReconnectAttempts}/2)";
                         ShowOsdTemporary();
                         _ = Task.Run(async () =>
                         {
                             await Task.Delay(1500).ConfigureAwait(false);
-                            if (!_userPaused && activeSession == _playbackSessionId && _mpv != null && _mpv.Status == MpvPlaybackStatus.Failed)
+                            if (!_userPaused && activeSession == Interlocked.Read(ref _playbackSessionId) && _mpv != null && _mpv.Status == MpvPlaybackStatus.Failed)
                             {
                                 await Dispatcher.InvokeAsync(() =>
                                 {
-                                    if (!_userPaused && activeSession == _playbackSessionId && _mpv != null && _mpv.Status == MpvPlaybackStatus.Failed)
+                                    if (!_userPaused && activeSession == Interlocked.Read(ref _playbackSessionId) && _mpv != null && _mpv.Status == MpvPlaybackStatus.Failed)
                                         _mpv.Open(reconnectUrl);
                                 });
                             }
@@ -975,7 +988,9 @@ namespace StreamMesh.UI.Views
                         return;
                     }
 
-                    bool hasGeilVodCandidates = candidateUrls.Any(u => u.StartsWith("geil://vodsrc", StringComparison.OrdinalIgnoreCase));
+                    bool hasGeilVodCandidates = candidateUrls.Any(u =>
+                        u.StartsWith("geil://vodsrc", StringComparison.OrdinalIgnoreCase) ||
+                        u.StartsWith("webstream://", StringComparison.OrdinalIgnoreCase));
                     int activeGeilIdx = 0;
                     if (hasGeilVodCandidates)
                     {
@@ -1005,43 +1020,65 @@ namespace StreamMesh.UI.Views
                     int maxTries = allowFallback ? candidateUrls.Count : 1;
 
                     bool playbackSucceeded = false;
+                    int successfulAttemptIndex = -1;
                     string successfulPreparedUrl = "";
                     string successfulRawCandidate = "";
 
-                    for (int i = 0; i < maxTries; i++)
+                    Volatile.Write(ref _activeCandidateLoopSessionId, sessionId);
+                    try
                     {
-                        if (token.IsCancellationRequested || sessionId != _playbackSessionId) break;
-                        string rawCandidate = candidateUrls[i];
-                        if (i > 0)
+                        for (int i = 0; i < maxTries; i++)
                         {
-                            _ = Dispatcher.InvokeAsync(() =>
+                            if (token.IsCancellationRequested || sessionId != _playbackSessionId) break;
+                            string rawCandidate = candidateUrls[i];
+                            if (i > 0)
                             {
-                                OsdTitle.Text = $"{channel.PrimaryName} (Alternatif {i + 1}/{candidateUrls.Count} deneniyor...)";
-                                ShowOsdTemporary();
-                            });
+                                _ = Dispatcher.InvokeAsync(() =>
+                                {
+                                    OsdTitle.Text = $"{channel.PrimaryName} (Alternatif {i + 1}/{candidateUrls.Count} deneniyor...)";
+                                    ShowOsdTemporary();
+                                });
+                            }
+
+                            string preparedUrl = await ViewModel.PrepareSingleStreamUrlAsync(rawCandidate, channel, token, status =>
+                                _ = Dispatcher.InvokeAsync(() => { OsdTitle.Text = status; ShowOsdTemporary(); })).ConfigureAwait(false);
+
+                            if (token.IsCancellationRequested || sessionId != _playbackSessionId) break;
+                            if (string.IsNullOrEmpty(preparedUrl)) continue;
+
+                            bool isAceCandidate = channel.SourceType == "ACESTREAM" || _ace.IsLocalAceHttpUrl(preparedUrl) || preparedUrl.Contains("session=ace_");
+                            int watchdogMs = isAceCandidate ? 35000 : customTimeoutSec * 1000;
+                            if (!isAceCandidate && maxTries > 1 && i < maxTries - 1)
+                            {
+                                watchdogMs = ViewModel.IsVod(channel)
+                                    ? Math.Min(watchdogMs, 9000)
+                                    : Math.Min(watchdogMs, 6000);
+                            }
+
+                            _currentPlayingUrl = preparedUrl;
+                            if (await OpenAndAwaitPlaybackAsync(preparedUrl, channel, watchdogMs, token, sessionId).ConfigureAwait(false))
+                            {
+                                playbackSucceeded = true;
+                                successfulAttemptIndex = i;
+                                successfulPreparedUrl = preparedUrl;
+                                successfulRawCandidate = rawCandidate;
+                                resPlugin?.NotifyStreamResolved(preparedUrl, i > 0);
+                                break;
+                            }
+
+                            if (GeilToService.TryParseGeilUrl(rawCandidate, out var failedGeil) &&
+                                failedGeil.Kind == GeilUrlKind.VodSource)
+                            {
+                                GeilToService.Instance.InvalidateVodEmbedCache(failedGeil.EmbedUrl);
+                            }
+
+                            _currentPlayingUrl = null;
+                            try { _mpv?.Stop(); } catch { }
                         }
-
-                        string preparedUrl = await ViewModel.PrepareSingleStreamUrlAsync(rawCandidate, channel, token, status =>
-                            _ = Dispatcher.InvokeAsync(() => { OsdTitle.Text = status; ShowOsdTemporary(); })).ConfigureAwait(false);
-
-                        if (token.IsCancellationRequested || sessionId != _playbackSessionId) break;
-                        if (string.IsNullOrEmpty(preparedUrl)) continue;
-
-                        bool isAceCandidate = channel.SourceType == "ACESTREAM" || _ace.IsLocalAceHttpUrl(preparedUrl) || preparedUrl.Contains("session=ace_");
-                        int watchdogMs = isAceCandidate ? 35000 : customTimeoutSec * 1000;
-
-                        _currentPlayingUrl = preparedUrl;
-                        if (await OpenAndAwaitPlaybackAsync(preparedUrl, channel, watchdogMs, token, sessionId).ConfigureAwait(false))
-                        {
-                            playbackSucceeded = true;
-                            successfulPreparedUrl = preparedUrl;
-                            successfulRawCandidate = rawCandidate;
-                            resPlugin?.NotifyStreamResolved(preparedUrl, i > 0);
-                            break;
-                        }
-
-                        _currentPlayingUrl = null;
-                        try { _mpv?.Stop(); } catch { }
+                    }
+                    finally
+                    {
+                        Interlocked.CompareExchange(ref _activeCandidateLoopSessionId, 0, sessionId);
                     }
 
                     if (token.IsCancellationRequested || sessionId != _playbackSessionId) return;
@@ -1063,6 +1100,20 @@ namespace StreamMesh.UI.Views
 
                         if (!(channel.Id?.StartsWith("catchup_", StringComparison.Ordinal) ?? false))
                         {
+                            if (successfulAttemptIndex > 0 && !string.IsNullOrWhiteSpace(successfulRawCandidate))
+                            {
+                                var savedUrls = channel.GetUrlList();
+                                int matchedIdx = savedUrls.FindIndex(u => string.Equals(u, successfulRawCandidate, StringComparison.OrdinalIgnoreCase));
+                                if (matchedIdx >= 0 && channel.PreferredUrlIndex != matchedIdx)
+                                {
+                                    channel.PreferredUrlIndex = matchedIdx;
+                                    if (!hasGeilVodCandidates)
+                                    {
+                                        _ = Dispatcher.InvokeAsync(() => RefreshChannelSources(channel));
+                                    }
+                                }
+                            }
+
                             channel.PersonalWatchCount++;
                             _ = _db.SaveChannelAsync(channel, notifyUpdated: false);
                         }
@@ -1192,6 +1243,7 @@ namespace StreamMesh.UI.Views
             if (_isRecording) StopRecording();
             _wasPausedByMinimize = false;
             _liveReconnectAttempts = 0;
+            Volatile.Write(ref _activeCandidateLoopSessionId, 0);
             Interlocked.Increment(ref _playbackSessionId);
             _loadCts?.Cancel();
             _positionTimer?.Stop();
@@ -2175,6 +2227,23 @@ namespace StreamMesh.UI.Views
             for (int i = 0; i < urls.Count; i++)
             {
                 string u = urls[i];
+                if (Core.Media.Web.WebStreamingService.TryParseWebStreamSourceUrl(u, out string webEmbed, out _, out string webHost, out string webLang, out string webQual, out string webSite))
+                {
+                    string host = Uri.TryCreate(webEmbed, UriKind.Absolute, out var eu) ? eu.Host : webSite;
+                    string langTag = string.IsNullOrWhiteSpace(webLang) || webLang == "und" ? "WEB" : webLang.ToUpperInvariant();
+                    string qualTag = string.IsNullOrWhiteSpace(webQual) ? "" : $" · {webQual}";
+                    _channelSources.Add(new AudioTrackModel
+                    {
+                        Index = i,
+                        TrackId = i,
+                        DisplayName = $"{i + 1}. {webSite} · {webHost}{qualTag}{(i == prefIdx ? " (Aktif)" : "")}",
+                        Details = host,
+                        LangCode = langTag,
+                        IsSelected = i == prefIdx
+                    });
+                    continue;
+                }
+
                 if (GeilToService.TryParseGeilUrl(u, out var geilInfo) && geilInfo.Kind == GeilUrlKind.VodSource)
                 {
                     string host = Uri.TryCreate(geilInfo.EmbedUrl, UriKind.Absolute, out var eu) ? eu.Host : "GEIL.TO";
@@ -2293,6 +2362,11 @@ namespace StreamMesh.UI.Views
             bool hasMulti = channel.SourcesCount > 1 || (_activeGeilChannelId == channel.Id && _activeGeilCandidates.Count > 1);
             if (NextSourceRetryBtn != null)
                 NextSourceRetryBtn.Visibility = hasMulti ? Visibility.Visible : Visibility.Collapsed;
+            bool canOpenInBrowser = GeilToService.IsGeilUrl(channel.PrimaryUrl) ||
+                                    Core.Media.Web.WebStreamingService.IsWebStreamUrl(channel.PrimaryUrl) ||
+                                    (_activeGeilChannelId == channel.Id && _activeGeilCandidates.Count > 0);
+            if (OpenInBrowserErrorBtn != null)
+                OpenInBrowserErrorBtn.Visibility = canOpenInBrowser ? Visibility.Visible : Visibility.Collapsed;
             PlaybackErrorBanner.Visibility = Visibility.Visible;
         }
 
@@ -2316,6 +2390,59 @@ namespace StreamMesh.UI.Views
             ch.PreferredUrlIndex = (ch.PreferredUrlIndex + 1) % ch.SourcesCount;
             _ = _db.SaveChannelAsync(ch, notifyUpdated: false);
             LoadChannel(ch);
+        }
+
+        private void OpenInBrowserError_Click(object sender, RoutedEventArgs e)
+        {
+            var ch = ViewModel.CurrentChannel;
+            if (ch == null) return;
+
+            string? targetUrl = null;
+
+            if (_activeGeilChannelId == ch.Id && _activeGeilCandidates.Count > 0)
+            {
+                int idx = Math.Clamp(_preferredGeilCandidateIndex, 0, _activeGeilCandidates.Count - 1);
+                string cand = _activeGeilCandidates[idx];
+                if (GeilToService.TryParseGeilUrl(cand, out var gCand) && gCand.Kind == GeilUrlKind.VodSource && !string.IsNullOrWhiteSpace(gCand.EmbedUrl))
+                {
+                    targetUrl = gCand.EmbedUrl;
+                }
+                else if (Core.Media.Web.WebStreamingService.TryParseWebStreamSourceUrl(cand, out string webEmbed, out _, out _, out _, out _, out _) && !string.IsNullOrWhiteSpace(webEmbed))
+                {
+                    targetUrl = webEmbed;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(targetUrl) && GeilToService.TryParseGeilUrl(ch.PrimaryUrl, out var gPrimary))
+            {
+                if (gPrimary.Kind == GeilUrlKind.Movie && !string.IsNullOrWhiteSpace(gPrimary.TmdbId))
+                    targetUrl = $"https://geil.to/#/item/tmdb/video/{gPrimary.TmdbId}";
+                else if (gPrimary.Kind == GeilUrlKind.SeriesEpisode && !string.IsNullOrWhiteSpace(gPrimary.TmdbId))
+                    targetUrl = $"https://geil.to/#/item/tmdb/series/{gPrimary.TmdbId}";
+                else if (gPrimary.Kind == GeilUrlKind.VodSource && !string.IsNullOrWhiteSpace(gPrimary.EmbedUrl))
+                    targetUrl = gPrimary.EmbedUrl;
+            }
+
+            if (string.IsNullOrWhiteSpace(targetUrl) &&
+                Core.Media.Web.WebStreamingService.TryParseWebStreamSourceUrl(ch.PrimaryUrl, out string primaryWebEmbed, out _, out _, out _, out _, out _) &&
+                !string.IsNullOrWhiteSpace(primaryWebEmbed))
+            {
+                targetUrl = primaryWebEmbed;
+            }
+
+            if (!string.IsNullOrWhiteSpace(targetUrl) &&
+                Uri.TryCreate(targetUrl, UriKind.Absolute, out var validUri) &&
+                (validUri.Scheme == Uri.UriSchemeHttp || validUri.Scheme == Uri.UriSchemeHttps))
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo(validUri.ToString()) { UseShellExecute = true });
+                }
+                catch (Exception ex)
+                {
+                    LogService.LogWarning($"[PlayerView] Browser open error: {ex.Message}");
+                }
+            }
         }
 
         private void PrevChannel_Click(object sender, RoutedEventArgs e) => UI.Windows.MainWindow.Instance?.ZapChannel(-1);

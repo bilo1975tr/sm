@@ -762,19 +762,94 @@ namespace StreamMesh.UI.Views
             System.Windows.MessageBox.Show("Ayarlar kaydedildi. Değişiklikler sonraki kanal açılışında uygulanacaktır.");
         }
 
+        private void BrowseM3uFile_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Yerel M3U / M3U8 Oynatma Listesi Seç",
+                Filter = "Oynatma Listeleri (*.m3u;*.m3u8)|*.m3u;*.m3u8|Tüm Dosyalar (*.*)|*.*"
+            };
+            if (dlg.ShowDialog() == true)
+            {
+                M3uUrlBox.Text = dlg.FileName;
+            }
+        }
+
         private async void AddSource_Click(object sender, RoutedEventArgs e)
         {
             string url = M3uUrlBox.Text?.Trim() ?? "";
-            if (!string.IsNullOrWhiteSpace(url))
+            if (string.IsNullOrWhiteSpace(url)) return;
+
+            if (AddM3uSourceBtn != null)
             {
-                _db.AddM3uSource(url);
+                AddM3uSourceBtn.IsEnabled = false;
+                AddM3uSourceBtn.Content = "Taranıyor...";
+            }
+
+            try
+            {
+                var engine = new M3uEngine();
+                var (rawContent, preScan) = await engine.PreScanM3uAsync(url);
+
+                if (string.IsNullOrWhiteSpace(rawContent) || preScan.TotalEntries == 0)
+                {
+                    System.Windows.MessageBox.Show(
+                        "Belirtilen M3U kaynağı boş veya okunamadı. Adresi veya dosya yolunu kontrol edin.",
+                        "M3U Okuma Hatası",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                    return;
+                }
+
+                var wizard = new StreamMesh.UI.Windows.M3uImportWizardWindow(url, preScan)
+                {
+                    Owner = Window.GetWindow(this)
+                };
+
+                if (wizard.ShowDialog() != true)
+                {
+                    return;
+                }
+
+                if (AddM3uSourceBtn != null) AddM3uSourceBtn.Content = "Aktarılıyor...";
+
+                string optionsJson = Newtonsoft.Json.JsonConvert.SerializeObject(wizard.Options);
+                string forcedLang = wizard.Options.HasForcedLanguage ? wizard.Options.SingleLanguageCode : "";
+                string forcedCat = wizard.Options.HasForcedCategory ? wizard.Options.ContentTypeHint : "";
+                _db.SaveM3uSourceWithOptions(url, forcedLang, forcedCat, optionsJson);
                 M3uUrlBox.Clear();
                 RefreshSourcesList();
-                var channels = await new M3uEngine().ParseM3uAsync(url);
+
+                var channels = await engine.ParseM3uContentAsync(rawContent, url, wizard.Options);
                 if (channels != null && channels.Count > 0)
                 {
                     await _db.SyncIncomingChannelsAsync(channels);
                     RefreshSourcesList();
+                    System.Windows.MessageBox.Show(
+                        $"{channels.Count:N0} temiz içerik analiz edilerek kütüphanenize eklendi.",
+                        "M3U Başarıyla Aktarıldı",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                }
+                else
+                {
+                    System.Windows.MessageBox.Show(
+                        "Liste analiz edildi fakat seçtiğiniz dil / 'und' filtresi kurallarına uyan yeni yayın bulunamadı.",
+                        "Bilgi",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Windows.MessageBox.Show($"M3U yüklenirken hata oluştu: {ex.Message}", "Hata", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                if (AddM3uSourceBtn != null)
+                {
+                    AddM3uSourceBtn.IsEnabled = true;
+                    AddM3uSourceBtn.Content = "Yükle";
                 }
             }
         }
@@ -1142,28 +1217,149 @@ namespace StreamMesh.UI.Views
 
         private async void ExecuteSelectedPluginAction_Click(object sender, RoutedEventArgs e)
         {
-            if (ViewModel.SelectedPlugin != null)
+            if (ViewModel.SelectedPlugin == null) return;
+
+            if (string.Equals(ViewModel.SelectedPlugin.Id, "media_intelligence", StringComparison.OrdinalIgnoreCase))
             {
-                string defaultAction = ViewModel.SelectedPlugin.Id switch
+                ViewModel.SaveSelectedPluginSettings();
+                if (ViewModel.SelectedPlugin is MediaIntelligencePlugin aiPlugin)
                 {
-                    "epg_guide" => "CleanOldData",
-                    "stream_resolution" => "ResetBuffer",
-                    "local_network_server" => "TestPortAvailability",
-                    "metadata_enricher" => "TestMetadataConnection",
-                    "logo_manager" => "ClearLogoCache",
-                    "xtream_client" => "TestAllAccounts",
-                    "github_sync" => "StartSync",
-                    "ssdp_discovery" => "BroadcastNow",
-                    "p2p_stats" => "TestEngine",
-                    "auto_updater" => "CheckForUpdates",
-                    "system_maintenance" => "RunMaintenance",
-                    "user_auth" => "TestPin",
-                    "global_search" => "TestSearch",
-                    "geil_to_provider" => "SyncAll",
-                    _ => "Test"
-                };
-                await ViewModel.ExecuteSelectedPluginActionAsync(defaultAction);
+                    if (!aiPlugin.IsEnabled)
+                    {
+                        ViewModel.PluginActionFeedback = "⚠️ Birleşik Medya Zekâsı eklentisi devre dışı. Önce eklentiyi etkinleştirin.";
+                        return;
+                    }
+
+                    bool autoApply = aiPlugin.GetBool("AutoApplyOnSync", false);
+                    if (autoApply)
+                    {
+                        await ViewModel.ExecuteSelectedPluginActionAsync("AutoApplyNow");
+                    }
+                    else
+                    {
+                        ViewModel.PluginActionFeedback = "🔍 Kütüphane çevrimdışı Medya Zekâsı ile analiz ediliyor, lütfen bekleyin...";
+                        try
+                        {
+                            var report = await Core.Media.Ai.MediaIntelligenceEngine.Instance.AnalyzeLibraryAsync();
+                            var preview = new StreamMesh.UI.Windows.AiClassificationPreviewWindow(report)
+                            {
+                                Owner = Window.GetWindow(this)
+                            };
+                            bool? applied = preview.ShowDialog();
+                            if (applied == true)
+                            {
+                                ViewModel.PluginActionFeedback = $"✅ Onaylanan değişiklikler uygulandı (Güncellenen: {preview.AppliedUpdatedCount:N0}, Temizlenen: {preview.AppliedDeletedCount:N0}).";
+                            }
+                            else
+                            {
+                                ViewModel.PluginActionFeedback = $"ℹ️ Analiz tamamlandı ({report.Changes.Count:N0} öneri görüntülendi).";
+                            }
+                            ViewModel.RefreshSelectedPluginDetails();
+                        }
+                        catch (Exception ex)
+                        {
+                            ViewModel.PluginActionFeedback = $"❌ Analiz hatası: {ex.Message}";
+                        }
+                    }
+                }
+                return;
             }
+
+            if (ViewModel.SelectedPlugin.Id is "web_streaming_hub" or "geil_to_provider" or "hdfilmcehennemi_site" or "diziyou_site" or "artidijitalmedya_site")
+            {
+                ViewModel.SaveSelectedPluginSettings();
+            }
+
+            string defaultAction = ViewModel.SelectedPlugin.Id switch
+            {
+                "epg_guide" => "CleanOldData",
+                "stream_resolution" => "ResetBuffer",
+                "local_network_server" => "TestPortAvailability",
+                "metadata_enricher" => "TestMetadataConnection",
+                "xtream_client" => "TestAllAccounts",
+                "github_sync" => "StartSync",
+                "p2p_stats" => "TestEngine",
+                "auto_updater" => "CheckForUpdates",
+                "system_maintenance" => "RunMaintenance",
+                "user_auth" => "TestPin",
+                "global_search" => "TestSearch",
+                "geil_to_provider" => "SyncAll",
+                "web_streaming_hub" => "AnalyzeOrSync",
+                _ => "Test"
+            };
+            await ViewModel.ExecuteSelectedPluginActionAsync(defaultAction);
+        }
+
+        private async void SyncAllCustomSitesAction_Click(object sender, RoutedEventArgs e)
+        {
+            ViewModel.SaveSelectedPluginSettings();
+            await ViewModel.ExecuteSelectedPluginActionAsync("SyncAllSites");
+        }
+
+        private async void ReSyncSingleWebSite_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is string siteId && !string.IsNullOrWhiteSpace(siteId))
+            {
+                ViewModel.SaveSelectedPluginSettings();
+                await ViewModel.ExecuteSelectedPluginActionAsync("SyncSingleSite", new Dictionary<string, object>
+                {
+                    ["siteId"] = siteId
+                });
+            }
+        }
+
+        private async void ToggleWebSiteEnabled_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is CheckBox cb && cb.Tag is string siteId && !string.IsNullOrWhiteSpace(siteId))
+            {
+                await ViewModel.ExecuteSelectedPluginActionAsync("ToggleSiteEnabled", new Dictionary<string, object>
+                {
+                    ["siteId"] = siteId,
+                    ["enabled"] = cb.IsChecked == true
+                });
+            }
+        }
+
+        private async void RemoveCustomWebSite_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is string siteId && !string.IsNullOrWhiteSpace(siteId))
+            {
+                await ViewModel.ExecuteSelectedPluginActionAsync("RemoveCustomSite", new Dictionary<string, object>
+                {
+                    ["siteId"] = siteId
+                });
+            }
+        }
+
+        private async void ClearDeadQuarantineAction_Click(object sender, RoutedEventArgs e)
+        {
+            await ViewModel.ExecuteSelectedPluginActionAsync("ClearDeadQuarantine");
+        }
+
+        private async void ClearLogoCacheAction_Click(object sender, RoutedEventArgs e)
+        {
+            await ViewModel.ExecuteSelectedPluginActionAsync("ClearLogoCache");
+        }
+
+        private async void BroadcastSsdpAction_Click(object sender, RoutedEventArgs e)
+        {
+            await ViewModel.ExecuteSelectedPluginActionAsync("BroadcastNow");
+        }
+
+        private async void SyncIptvOrgAction_Click(object sender, RoutedEventArgs e)
+        {
+            await ViewModel.ExecuteSelectedPluginActionAsync("SyncIptvOrg");
+        }
+
+        private async void TestOllamaAction_Click(object sender, RoutedEventArgs e)
+        {
+            ViewModel.SaveSelectedPluginSettings();
+            await ViewModel.ExecuteSelectedPluginActionAsync("TestOllama");
+        }
+
+        private async void RollbackAiAction_Click(object sender, RoutedEventArgs e)
+        {
+            await ViewModel.ExecuteSelectedPluginActionAsync("Rollback");
         }
 
         private void EnableAllPlugins_Click(object sender, RoutedEventArgs e)

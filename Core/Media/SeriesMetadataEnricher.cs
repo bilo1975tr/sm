@@ -20,10 +20,30 @@ namespace StreamMesh.Core.Media
             string origGroup = (channel.GroupTitle ?? "").Trim();
             string currentName = (channel.Name ?? "").Trim();
 
-            bool isExplicitEpisode = Regex.IsMatch(currentName, @"^(?i)(?:sezon\s*\d+\s*)?(?:bölüm|bolum|\bep\b|\be\b|\bpart\b)?\s*\d+\.?$") ||
-                                     Regex.IsMatch(currentName, @"^(?i)s\d+\s*e\d+");
+            if (cat == "kamera" || cat == "camera" || cat == "radyo" || cat == "radio") return;
 
             string urlLower = (channel.Url ?? "").ToLowerInvariant();
+            bool isExplicitMovieContext = cat == "film" || cat == "filmler" || cat == "movie" || cat == "movies" || cat == "vod" ||
+                                          urlLower.Contains("/movie/") || urlLower.Contains("/movies/") ||
+                                          Core.Media.Ai.MediaIntelligenceEngine.IsMovieGroupTitle(origGroup);
+
+            bool hasStrongEpisodeKeyword = Regex.IsMatch(currentName, @"^(?i)(?:sezon\s*\d+\s*|staffel\s*\d+\s*)(?:bölüm|bolum|folge|\bep\b|\be\b|\bpart\b)?\s*\d+\.?$") ||
+                                           Regex.IsMatch(currentName, @"^(?i)(?:bölüm|bolum|folge|episode|\bep\b)\s*\d+\.?$") ||
+                                           Regex.IsMatch(currentName, @"^(?i)s\d+\s*e\d+");
+
+            bool isSeriesCategory = !isExplicitMovieContext && (
+                                        cat.Contains("dizi") || cat.Contains("series") ||
+                                        (!string.IsNullOrEmpty(origGroup) && (origGroup.IndexOf("dizi", StringComparison.OrdinalIgnoreCase) >= 0 || origGroup.IndexOf("series", StringComparison.OrdinalIgnoreCase) >= 0)));
+
+            // Bare numbers (like "1945", "65", "88", "71", "300") are only episodes when inside an explicit series category and not a year/movie
+            bool isBareEpisodeNumber = isSeriesCategory &&
+                                       int.TryParse(currentName.TrimEnd('.'), out int bareNum) &&
+                                       bareNum >= 1 && bareNum <= 999;
+
+            bool isExplicitEpisode = hasStrongEpisodeKeyword || isBareEpisodeNumber;
+
+            if (isExplicitMovieContext && !hasStrongEpisodeKeyword) return;
+
             bool hasVodExt = urlLower.EndsWith(".mkv") || urlLower.EndsWith(".mp4") || urlLower.EndsWith(".avi") ||
                              urlLower.Contains(".mkv?") || urlLower.Contains(".mp4?") || urlLower.Contains(".avi?") ||
                              urlLower.Contains("/series/") || urlLower.Contains("/movie/") || urlLower.Contains("/vod/");
@@ -37,30 +57,17 @@ namespace StreamMesh.Core.Media
                                       !string.IsNullOrWhiteSpace(channel.EpgId)
                                   );
 
-            if (isExplicitLive && !isExplicitEpisode)
-            {
-                return;
-            }
+            if (isExplicitLive && !hasStrongEpisodeKeyword) return;
 
-            bool isSeriesCategory = cat.Contains("dizi") || cat.Contains("series") ||
-                                    (!string.IsNullOrEmpty(origGroup) && (origGroup.IndexOf("dizi", StringComparison.OrdinalIgnoreCase) >= 0 || origGroup.IndexOf("series", StringComparison.OrdinalIgnoreCase) >= 0));
-
-            // Sadece açıkça dizi olan veya bölüm formatına uyan içeriklerde dizi zenginleştirmesi yap
-            if (!isSeriesCategory && !isExplicitEpisode)
-            {
-                return;
-            }
-
-            // TV kanalı, Film veya Radyo ise ezme
-            if (!isExplicitEpisode && (cat == "tv" || cat == "film" || cat == "movie" || cat == "radyo" || cat == "radio"))
-            {
-                return;
-            }
+            if (!isSeriesCategory && !hasStrongEpisodeKeyword) return;
+            if (!hasStrongEpisodeKeyword && (cat == "tv" || cat == "film" || cat == "movie")) return;
 
             string[] genericGroups = { "dizi", "genel", "tv", "series", "1 bölüm / parça", "1 bolum / parca", "filmler", "movies" };
             string seriesName = "";
 
-            if (!string.IsNullOrEmpty(origGroup) && !genericGroups.Contains(origGroup.ToLowerInvariant()))
+            if (!string.IsNullOrEmpty(origGroup) &&
+                !genericGroups.Contains(origGroup.ToLowerInvariant()) &&
+                !Core.Media.Ai.MediaIntelligenceEngine.IsGenericOrMovieGroupTitle(origGroup))
             {
                 seriesName = origGroup;
             }
@@ -76,12 +83,10 @@ namespace StreamMesh.Core.Media
             if (!string.IsNullOrEmpty(seriesName))
             {
                 channel.Category = "Dizi";
-
                 if (isExplicitEpisode && !genericGroups.Contains(seriesName.ToLowerInvariant()))
                 {
                     channel.Name = $"{seriesName} - {currentName}";
                 }
-
                 if (string.IsNullOrWhiteSpace(channel.GroupTitle) || genericGroups.Contains(channel.GroupTitle.ToLowerInvariant()))
                 {
                     channel.GroupTitle = seriesName;

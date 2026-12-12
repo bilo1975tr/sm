@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using StreamMesh.Core.Media;
+using StreamMesh.Core.Media.Web;
 using StreamMesh.Models;
 using StreamMesh.UI.Windows;
 using UserControl = System.Windows.Controls.UserControl;
@@ -129,8 +130,58 @@ namespace StreamMesh.UI.Views
                 ImdbId = item.ImdbId,
                 EpgId = item.EpgId,
                 Language = string.IsNullOrWhiteSpace(item.Language) ? "und" : item.Language,
-                PlaylistUrl = sourceType == "GEILTO" ? "geil://search" : ""
+                IsVerified = sourceType == "WEBSTREAM",
+                PlaylistUrl = sourceType == "GEILTO" ? "geil://search" : (sourceType == "WEBSTREAM" ? "webstream://search" : "")
             };
+        }
+
+        private static async Task<Channel?> VerifyAndPrepareSearchChannelAsync(SearchResultItem item)
+        {
+            var ch = CreateChannelFromSearchResult(item);
+            if (string.Equals(ch.SourceType, "WEBSTREAM", StringComparison.OrdinalIgnoreCase))
+            {
+                ch.IsVerified = true;
+                return ch;
+            }
+
+            if (string.Equals(ch.SourceType, "GEILTO", StringComparison.OrdinalIgnoreCase))
+            {
+                if (GeilToService.TryParseGeilUrl(ch.Url, out var geilInfo))
+                {
+                    if (geilInfo.Kind == GeilUrlKind.Movie || geilInfo.Kind == GeilUrlKind.SeriesEpisode)
+                    {
+                        var verified = await GeilToService.Instance.GetVerifiedVodSourcesAsync(
+                            geilInfo.MediaType,
+                            geilInfo.TmdbId,
+                            geilInfo.Kind == GeilUrlKind.SeriesEpisode ? geilInfo.Season : null,
+                            geilInfo.Kind == GeilUrlKind.SeriesEpisode ? geilInfo.Episode : null,
+                            maxToVerify: 5).ConfigureAwait(false);
+                        if (verified.Count == 0) return null;
+
+                        ch.Url = string.Join(",", verified.Take(4).Select(s =>
+                            GeilToService.BuildVodSourceCandidateUrl(
+                                s.EmbedUrl,
+                                s.DisplayLabel,
+                                s.PrimaryLanguage,
+                                s.Quality,
+                                geilInfo.MediaType,
+                                geilInfo.TmdbId,
+                                geilInfo.Kind == GeilUrlKind.SeriesEpisode ? geilInfo.Season : null,
+                                geilInfo.Kind == GeilUrlKind.SeriesEpisode ? geilInfo.Episode : null)));
+                        ch.IsVerified = true;
+                        return ch;
+                    }
+
+                    var res = await GeilToService.Instance.ResolveGeilUrlAsync(ch.Url).ConfigureAwait(false);
+                    if (!res.Success || string.IsNullOrWhiteSpace(res.Url)) return null;
+                    var probe = await VideoSourceVerifier.VerifyPlayableMediaAsync(res.Url, res.Headers, 6500).ConfigureAwait(false);
+                    if (!probe.IsPlayable) return null;
+                    ch.IsVerified = true;
+                    return ch;
+                }
+            }
+
+            return ch;
         }
 
         private async void AddAllToLibrary_Click(object sender, RoutedEventArgs e)
@@ -150,6 +201,7 @@ namespace StreamMesh.UI.Views
             try
             {
                 var channelsToAdd = new List<Channel>();
+                int skippedDead = 0;
 
                 foreach (var item in unaddedList)
                 {
@@ -160,16 +212,39 @@ namespace StreamMesh.UI.Views
                         try
                         {
                             var episodes = await GeilToService.Instance.GetSeriesEpisodeChannelsAsync(item.TmdbId);
-                            if (episodes.Count > 0)
+                            foreach (var ep in episodes.Take(10))
                             {
-                                channelsToAdd.AddRange(episodes);
-                                continue;
+                                if (GeilToService.TryParseGeilUrl(ep.Url, out var epInfo))
+                                {
+                                    var verifiedEps = await GeilToService.Instance.GetVerifiedVodSourcesAsync("series", epInfo.TmdbId, epInfo.Season, epInfo.Episode, 4);
+                                    if (verifiedEps.Count > 0)
+                                    {
+                                        ep.Url = string.Join(",", verifiedEps.Take(4).Select(s =>
+                                            GeilToService.BuildVodSourceCandidateUrl(s.EmbedUrl, s.DisplayLabel, s.PrimaryLanguage, s.Quality, "series", epInfo.TmdbId, epInfo.Season, epInfo.Episode)));
+                                        ep.IsVerified = true;
+                                        channelsToAdd.Add(ep);
+                                    }
+                                    else skippedDead++;
+                                }
                             }
+                            continue;
                         }
                         catch { }
                     }
 
-                    channelsToAdd.Add(CreateChannelFromSearchResult(item));
+                    var verifiedCh = await VerifyAndPrepareSearchChannelAsync(item);
+                    if (verifiedCh != null)
+                        channelsToAdd.Add(verifiedCh);
+                    else
+                        skippedDead++;
+                }
+
+                if (channelsToAdd.Count == 0)
+                {
+                    BtnAddAllToLibrary.IsEnabled = true;
+                    BtnAddAllToLibrary.Content = "➕ Tümünü Kütüphaneye Ekle";
+                    TxtResultCount.Text = $"⚠️ Seçilen içeriklerin hiçbiri canlı video testinden geçemedi ({skippedDead} açılmayan).";
+                    return;
                 }
 
                 await _db.SyncIncomingChannelsAsync(channelsToAdd);
@@ -181,9 +256,11 @@ namespace StreamMesh.UI.Views
                     item.AddButtonText = "✔ Eklendi";
                 }
 
-                BtnAddAllToLibrary.Content = $"✔ Tümü Eklendi ({channelsToAdd.Count} İçerik)";
+                BtnAddAllToLibrary.Content = $"✔ Tümü Eklendi ({channelsToAdd.Count} Çalışan)";
                 BtnAddAllToLibrary.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(16, 185, 129));
-                TxtResultCount.Text = $"{channelsToAdd.Count} yeni içerik başarıyla kütüphanenize eklendi!";
+                TxtResultCount.Text = skippedDead > 0
+                    ? $"{channelsToAdd.Count} çalışan içerik kütüphaneye eklendi ({skippedDead} açılmayan elendi)."
+                    : $"{channelsToAdd.Count} yeni çalışan içerik kütüphanenize eklendi!";
             }
             catch (Exception ex)
             {
@@ -276,19 +353,47 @@ namespace StreamMesh.UI.Views
                         string.Equals(item.Category, "Dizi", StringComparison.OrdinalIgnoreCase) &&
                         !string.IsNullOrWhiteSpace(item.TmdbId))
                     {
-                        item.AddButtonText = "⏳ Bölümler çekiliyor...";
+                        item.AddButtonText = "⏳ Çalışan bölümler test ediliyor...";
                         var episodes = await GeilToService.Instance.GetSeriesEpisodeChannelsAsync(item.TmdbId);
-                        if (episodes.Count > 0)
+                        var workingEps = new List<Channel>();
+                        foreach (var ep in episodes.Take(12))
                         {
-                            await _db.SyncIncomingChannelsAsync(episodes);
+                            if (GeilToService.TryParseGeilUrl(ep.Url, out var epInfo))
+                            {
+                                var verifiedEps = await GeilToService.Instance.GetVerifiedVodSourcesAsync("series", epInfo.TmdbId, epInfo.Season, epInfo.Episode, 4);
+                                if (verifiedEps.Count > 0)
+                                {
+                                    ep.Url = string.Join(",", verifiedEps.Take(4).Select(s =>
+                                        GeilToService.BuildVodSourceCandidateUrl(s.EmbedUrl, s.DisplayLabel, s.PrimaryLanguage, s.Quality, "series", epInfo.TmdbId, epInfo.Season, epInfo.Episode)));
+                                    ep.IsVerified = true;
+                                    workingEps.Add(ep);
+                                }
+                            }
+                        }
+
+                        if (workingEps.Count > 0)
+                        {
+                            await _db.SyncIncomingChannelsAsync(workingEps);
                             StreamMesh.Core.Database.DatabaseEngine.NotifyDatabaseUpdated();
                             item.IsAdded = true;
-                            item.AddButtonText = $"✔ {episodes.Count} Bölüm Eklendi";
+                            item.AddButtonText = $"✔ {workingEps.Count} Çalışan Bölüm Eklendi";
                             return;
                         }
+
+                        item.AddButtonText = "❌ Çalışan Yok";
+                        MessageBox.Show("Bu dizinin test edilen bölümlerinde canlı çalışan Türkçe/Almanca video bulunamadı.", "Bilgi", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        return;
                     }
 
-                    var channel = CreateChannelFromSearchResult(item);
+                    item.AddButtonText = "⏳ Video test ediliyor...";
+                    var channel = await VerifyAndPrepareSearchChannelAsync(item);
+                    if (channel == null)
+                    {
+                        item.AddButtonText = "❌ Açılamadı";
+                        MessageBox.Show($"'{item.Name}' için canlı video testi başarısız oldu, kütüphaneye eklenmedi.", "Çalışmayan Kaynak", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        return;
+                    }
+
                     var db = StreamMesh.Core.Database.DatabaseEngine.Instance;
                     await db.SaveChannelAsync(channel);
 

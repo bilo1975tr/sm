@@ -9,6 +9,7 @@ using System.Windows;
 using StreamMesh.Models;
 using StreamMesh.Core.Database;
 using StreamMesh.Core.Media;
+using StreamMesh.Core.Media.Web;
 using StreamMesh.Core.Plugins;
 using StreamMesh.Core.Utils;
 
@@ -27,6 +28,7 @@ namespace StreamMesh.UI.ViewModels
         public ObservableCollection<IPlugin> DisplayedPlugins { get; } = new ObservableCollection<IPlugin>();
         public ObservableCollection<PluginSettingItem> SelectedPluginSettings { get; } = new ObservableCollection<PluginSettingItem>();
         public ObservableCollection<KeyValuePair<string, string>> SelectedPluginStats { get; } = new ObservableCollection<KeyValuePair<string, string>>();
+        public ObservableCollection<WebSiteDisplayItem> SelectedPluginSites { get; } = new ObservableCollection<WebSiteDisplayItem>();
         public ObservableCollection<string> PluginCategories { get; } = new ObservableCollection<string>
         {
             "Tümü",
@@ -40,6 +42,7 @@ namespace StreamMesh.UI.ViewModels
         };
 
         private IPlugin? _selectedPlugin;
+        private bool _isExecutingPluginAction;
         public IPlugin? SelectedPlugin
         {
             get => _selectedPlugin;
@@ -47,7 +50,15 @@ namespace StreamMesh.UI.ViewModels
             {
                 if (_selectedPlugin != value)
                 {
+                    if (_selectedPlugin != null)
+                    {
+                        _selectedPlugin.PropertyChanged -= SelectedPlugin_PropertyChanged;
+                    }
                     _selectedPlugin = value;
+                    if (_selectedPlugin != null)
+                    {
+                        _selectedPlugin.PropertyChanged += SelectedPlugin_PropertyChanged;
+                    }
                     OnPropertyChanged();
                     OnPropertyChanged(nameof(HasSelectedPlugin));
                     OnPropertyChanged(nameof(SelectedPluginName));
@@ -59,9 +70,40 @@ namespace StreamMesh.UI.ViewModels
                     OnPropertyChanged(nameof(SelectedPluginStatusText));
                     OnPropertyChanged(nameof(SelectedPluginStatusBadgeColor));
                     OnPropertyChanged(nameof(SelectedPluginActionLabel));
+                    OnPropertyChanged(nameof(MediaIntelligenceToolsVisibility));
+                    OnPropertyChanged(nameof(AiSiteToolsVisibility));
+                    OnPropertyChanged(nameof(MetadataToolsVisibility));
+                    OnPropertyChanged(nameof(NetworkToolsVisibility));
+                    OnPropertyChanged(nameof(WebSitesSummaryVisibility));
                     RefreshSelectedPluginDetails();
                 }
             }
+        }
+
+        private void SelectedPlugin_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (sender is not IPlugin plugin || sender != _selectedPlugin) return;
+            bool statusChanged = string.IsNullOrEmpty(e.PropertyName) ||
+                                 e.PropertyName == nameof(IPlugin.Status) ||
+                                 e.PropertyName == nameof(IPlugin.StatusText) ||
+                                 e.PropertyName == nameof(IPlugin.StatusBadgeColor) ||
+                                 e.PropertyName == nameof(IPlugin.StatusMessage);
+            if (!statusChanged) return;
+
+            var disp = System.Windows.Application.Current?.Dispatcher;
+            if (disp == null) return;
+
+            disp.InvokeAsync(() =>
+            {
+                if (_selectedPlugin != plugin) return;
+                OnPropertyChanged(nameof(SelectedPluginStatusText));
+                OnPropertyChanged(nameof(SelectedPluginStatusBadgeColor));
+
+                if (_isExecutingPluginAction && !string.IsNullOrWhiteSpace(plugin.StatusMessage))
+                {
+                    PluginActionFeedback = $"🔄 {plugin.StatusMessage}";
+                }
+            });
         }
 
         public bool HasSelectedPlugin => SelectedPlugin != null;
@@ -73,10 +115,44 @@ namespace StreamMesh.UI.ViewModels
         public string SelectedPluginCategory => SelectedPlugin?.Category ?? "";
         public string SelectedPluginStatusText => SelectedPlugin?.StatusText ?? "";
         public string SelectedPluginStatusBadgeColor => SelectedPlugin?.StatusBadgeColor ?? "#475569";
+        public Visibility MediaIntelligenceToolsVisibility =>
+            string.Equals(SelectedPlugin?.Id, "media_intelligence", StringComparison.OrdinalIgnoreCase)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+
+        public Visibility AiSiteToolsVisibility =>
+            string.Equals(SelectedPlugin?.Id, "web_streaming_hub", StringComparison.OrdinalIgnoreCase)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+
+        public Visibility MetadataToolsVisibility =>
+            string.Equals(SelectedPlugin?.Id, "metadata_enricher", StringComparison.OrdinalIgnoreCase)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+
+        public Visibility NetworkToolsVisibility =>
+            string.Equals(SelectedPlugin?.Id, "local_network_server", StringComparison.OrdinalIgnoreCase)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+
+        public Visibility WebSitesSummaryVisibility =>
+            string.Equals(SelectedPlugin?.Id, "web_streaming_hub", StringComparison.OrdinalIgnoreCase)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+
+        public Visibility WebSitesEmptyVisibility =>
+            WebSitesSummaryVisibility == Visibility.Visible && SelectedPluginSites.Count == 0
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+
         public string SelectedPluginActionLabel => SelectedPlugin?.Id switch
         {
             "geil_to_provider" => "Kütüphaneye Aktar & Test Et",
+            "web_streaming_hub" => "Siteyi Analiz Et / Siteleri Tara",
+            "metadata_enricher" => "Meta Veri Bağlantısını Test Et",
+            "local_network_server" => "Sunucu Portunu Test Et",
             "github_sync" => "Bulut Listelerini Güncelle",
+            "media_intelligence" => "Kütüphaneyi Analiz Et (AI)",
             _ => "Eklenti Testini Çalıştır"
         };
 
@@ -231,6 +307,7 @@ namespace StreamMesh.UI.ViewModels
         {
             SelectedPluginSettings.Clear();
             SelectedPluginStats.Clear();
+            SelectedPluginSites.Clear();
 
             if (SelectedPlugin != null)
             {
@@ -244,6 +321,96 @@ namespace StreamMesh.UI.ViewModels
                 {
                     SelectedPluginStats.Add(kvp);
                 }
+
+                RefreshSelectedPluginSites();
+            }
+
+            OnPropertyChanged(nameof(MediaIntelligenceToolsVisibility));
+            OnPropertyChanged(nameof(AiSiteToolsVisibility));
+            OnPropertyChanged(nameof(MetadataToolsVisibility));
+            OnPropertyChanged(nameof(NetworkToolsVisibility));
+            OnPropertyChanged(nameof(WebSitesSummaryVisibility));
+            OnPropertyChanged(nameof(WebSitesEmptyVisibility));
+        }
+
+        private void RefreshSelectedPluginSites()
+        {
+            if (SelectedPlugin is not WebStreamingHubPlugin hubPlugin) return;
+
+            var customSites = SmartSiteAnalyzerAi.LoadCustomSites();
+            foreach (var s in customSites)
+            {
+                string filmText = s.VerifiedMoviesCount > 0
+                    ? $"Film: {s.DetectedMoviesCount} algılandı ({s.VerifiedMoviesCount} çalışan)"
+                    : $"Film: {s.DetectedMoviesCount}";
+                string seriesText = s.VerifiedSeriesCount > 0
+                    ? $"Dizi: {s.DetectedSeriesCount} algılandı ({s.VerifiedSeriesCount} çalışan)"
+                    : $"Dizi: {s.DetectedSeriesCount}";
+                string liveText = s.VerifiedLiveCount > 0
+                    ? $"Canlı TV: {s.DetectedLiveCount} algılandı ({s.VerifiedLiveCount} çalışan)"
+                    : $"Canlı TV: {s.DetectedLiveCount}";
+
+                SelectedPluginSites.Add(new WebSiteDisplayItem
+                {
+                    SiteId = s.SiteId,
+                    DisplayName = s.DisplayName,
+                    BaseUrl = s.BaseUrl,
+                    LanguageBadge = (s.DefaultLanguage ?? "tr").ToUpperInvariant(),
+                    SourceTypeBadge = "Özel AI",
+                    IsSiteEnabled = s.IsEnabled,
+                    FilmCountText = filmText,
+                    SeriesCountText = seriesText,
+                    LiveCountText = liveText,
+                    RejectedText = $"Elenen Ölü: {s.RejectedDeadCount}",
+                    NotesText = string.IsNullOrWhiteSpace(s.AiNotes) ? "AI Web Site Profili" : s.AiNotes,
+                    IsCustomSite = true
+                });
+            }
+
+            var builtInStats = SmartSiteAnalyzerAi.LoadBuiltInSiteStats();
+            var trSites = hubPlugin.GetBuiltInSitesWithOverrides("tr");
+            var deSites = hubPlugin.GetBuiltInSitesWithOverrides("de");
+
+            foreach (var prof in trSites.Concat(deSites))
+            {
+                builtInStats.TryGetValue(prof.SiteId, out var st);
+                int detMovies = st?.DetectedMoviesCount ?? 0;
+                int detSeries = st?.DetectedSeriesCount ?? 0;
+                int detLive = st?.DetectedLiveCount ?? 0;
+                int movies = st?.VerifiedMoviesCount ?? 0;
+                int series = st?.VerifiedSeriesCount ?? 0;
+                int live = st?.VerifiedLiveCount ?? 0;
+                int rejected = st?.RejectedDeadCount ?? 0;
+                bool hasSynced = st != null;
+                string langCode = (prof.DefaultLanguage ?? "tr").ToUpperInvariant();
+
+                string builtInFilmText = hasSynced
+                    ? (detMovies > 0 ? $"Film: {detMovies:N0} algılandı ({movies:N0} çalışan)" : $"Film: {movies:N0} çalışan")
+                    : (prof.SupportsMovies ? "Film: henüz taranmadı" : "Film: 0");
+                string builtInSeriesText = hasSynced
+                    ? (detSeries > 0 ? $"Dizi: {detSeries:N0} algılandı ({series:N0} çalışan)" : $"Dizi: {series:N0} çalışan")
+                    : (prof.SupportsSeries ? "Dizi: henüz taranmadı" : "Dizi: 0");
+                string builtInLiveText = hasSynced
+                    ? (detLive > 0 ? $"Canlı TV: {detLive:N0} algılandı ({live:N0} çalışan)" : $"Canlı TV: {live:N0} çalışan")
+                    : (prof.SupportsLiveTv ? "Canlı TV: henüz taranmadı" : "Canlı TV: 0");
+
+                SelectedPluginSites.Add(new WebSiteDisplayItem
+                {
+                    SiteId = prof.SiteId,
+                    DisplayName = prof.DisplayName,
+                    BaseUrl = prof.BaseUrl,
+                    LanguageBadge = langCode,
+                    SourceTypeBadge = langCode == "TR" ? "Hazır TR" : "Hazır DE",
+                    IsSiteEnabled = prof.IsEnabled,
+                    FilmCountText = builtInFilmText,
+                    SeriesCountText = builtInSeriesText,
+                    LiveCountText = builtInLiveText,
+                    RejectedText = hasSynced ? $"Elenen Ölü: {rejected}" : (prof.IsEnabled ? "Tarama bekliyor" : "Devre dışı"),
+                    NotesText = prof.MirrorUrls.Count > 1
+                        ? "Aynalar: " + string.Join(", ", prof.MirrorUrls)
+                        : prof.AiNotes,
+                    IsCustomSite = false
+                });
             }
         }
 
@@ -294,18 +461,37 @@ namespace StreamMesh.UI.ViewModels
             RefreshSelectedPluginDetails();
         }
 
-        public async Task ExecuteSelectedPluginActionAsync(string actionName)
+        public async Task ExecuteSelectedPluginActionAsync(string actionName, Dictionary<string, object>? parameters = null)
         {
             if (SelectedPlugin == null) return;
-            PluginActionFeedback = "⚡ İşlem yürütülüyor...";
-            string result = await PluginManager.Instance.ExecutePluginActionAsync(SelectedPlugin.Id, actionName).ConfigureAwait(false);
-            System.Windows.Application.Current?.Dispatcher.InvokeAsync(() =>
+            var targetPlugin = SelectedPlugin;
+            _isExecutingPluginAction = true;
+            PluginActionFeedback = "🔄 İşlem başlatılıyor...";
+            try
             {
-                PluginActionFeedback = result;
-                OnPropertyChanged(nameof(SelectedPluginStatusText));
-                OnPropertyChanged(nameof(SelectedPluginStatusBadgeColor));
-                RefreshSelectedPluginDetails();
-            });
+                string result = await PluginManager.Instance.ExecutePluginActionAsync(targetPlugin.Id, actionName, parameters).ConfigureAwait(false);
+                _isExecutingPluginAction = false;
+                var disp = System.Windows.Application.Current?.Dispatcher;
+                if (disp != null)
+                {
+                    await disp.InvokeAsync(() =>
+                    {
+                        _isExecutingPluginAction = false;
+                        PluginActionFeedback = result;
+                        OnPropertyChanged(nameof(SelectedPluginStatusText));
+                        OnPropertyChanged(nameof(SelectedPluginStatusBadgeColor));
+                        RefreshSelectedPluginDetails();
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                _isExecutingPluginAction = false;
+                System.Windows.Application.Current?.Dispatcher.InvokeAsync(() =>
+                {
+                    PluginActionFeedback = $"❌ İşlem hatası: {ex.Message}";
+                });
+            }
         }
 
         public void RefreshCounters()
@@ -458,5 +644,24 @@ namespace StreamMesh.UI.ViewModels
 
         public Visibility DefaultBadgeVisibility => IsDefault ? Visibility.Visible : Visibility.Collapsed;
         public Visibility MakeDefaultButtonVisibility => IsDefault ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    public class WebSiteDisplayItem
+    {
+        public string SiteId { get; set; } = "";
+        public string DisplayName { get; set; } = "";
+        public string BaseUrl { get; set; } = "";
+        public string LanguageBadge { get; set; } = "TR";
+        public string SourceTypeBadge { get; set; } = "Özel AI";
+        public bool IsSiteEnabled { get; set; } = true;
+        public string FilmCountText { get; set; } = "";
+        public string SeriesCountText { get; set; } = "";
+        public string LiveCountText { get; set; } = "";
+        public string RejectedText { get; set; } = "";
+        public string NotesText { get; set; } = "";
+        public bool IsCustomSite { get; set; }
+
+        public Visibility RemoveButtonVisibility => IsCustomSite ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility NotesVisibility => string.IsNullOrWhiteSpace(NotesText) ? Visibility.Collapsed : Visibility.Visible;
     }
 }

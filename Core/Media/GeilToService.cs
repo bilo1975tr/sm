@@ -13,6 +13,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using StreamMesh.Core.Media.Web;
 using StreamMesh.Core.Network;
 using StreamMesh.Core.Plugins;
 using StreamMesh.Core.Utils;
@@ -142,25 +143,38 @@ namespace StreamMesh.Core.Media
 
         private readonly ConcurrentDictionary<string, (List<GeilVodSourceItem> Items, DateTime ExpiresAt)> _vodSourcesCache = new(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, (List<GeilSubtitleItem> Items, DateTime ExpiresAt)> _subtitleCache = new(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, (GeilResolvedStream Stream, DateTime ExpiresAt)> _resolvedVodCache = new(StringComparer.OrdinalIgnoreCase);
 
         static GeilToService()
         {
+            var followCookies = new CookieContainer();
             var followHandler = new HttpClientHandler
             {
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
                 AllowAutoRedirect = true,
                 MaxAutomaticRedirections = 8,
-                UseCookies = false
+                UseCookies = true,
+                CookieContainer = followCookies,
+                ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
             };
-            _handshakeClient = new HttpClient(followHandler) { Timeout = TimeSpan.FromSeconds(15) };
+            _handshakeClient = new HttpClient(followHandler) { Timeout = TimeSpan.FromSeconds(12) };
 
+            var noRedirectCookies = new CookieContainer();
             var noRedirectHandler = new HttpClientHandler
             {
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
                 AllowAutoRedirect = false,
-                UseCookies = false
+                UseCookies = true,
+                CookieContainer = noRedirectCookies,
+                ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
             };
-            _handshakeNoRedirectClient = new HttpClient(noRedirectHandler) { Timeout = TimeSpan.FromSeconds(15) };
+            _handshakeNoRedirectClient = new HttpClient(noRedirectHandler) { Timeout = TimeSpan.FromSeconds(12) };
+        }
+
+        public void InvalidateVodEmbedCache(string? embedUrl)
+        {
+            if (string.IsNullOrWhiteSpace(embedUrl)) return;
+            _resolvedVodCache.TryRemove(embedUrl.Trim(), out _);
         }
 
         private GeilToService() { }
@@ -557,7 +571,7 @@ namespace StreamMesh.Core.Media
         }
 
         public async Task<List<Channel>> FetchVodMoviesAsync(
-            int maxPages = 5,
+            int maxPages = 500,
             Action<string>? onProgress = null,
             CancellationToken ct = default)
         {
@@ -566,7 +580,7 @@ namespace StreamMesh.Core.Media
             string? cursor = null;
             var seenCursors = new HashSet<string>(StringComparer.Ordinal);
 
-            int safePages = Math.Clamp(maxPages, 1, 25);
+            int safePages = maxPages <= 0 ? 9999 : Math.Clamp(maxPages, 1, 2000);
             for (int page = 1; page <= safePages; page++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -574,22 +588,24 @@ namespace StreamMesh.Core.Media
                     ? $"{TmdbAddonBase}/catalog/video/movie.json"
                     : $"{TmdbAddonBase}/catalog/video/movie.json?cursor={Uri.EscapeDataString(cursor)}";
 
-                onProgress?.Invoke($"Film kataloğu çekiliyor (Sayfa {page}/{safePages})...");
+                onProgress?.Invoke($"Film kataloğu çekiliyor (Sayfa {page}, toplam: {movies.Count:N0})...");
                 string json = await GetJsonAbsoluteAsync(url, ct, 18).ConfigureAwait(false);
                 var root = JObject.Parse(json);
                 if (root["items"] is not JArray items || items.Count == 0)
                     break;
 
+                int addedInPage = 0;
                 foreach (var obj in items.OfType<JObject>())
                 {
                     var ch = MapTmdbMovieObjectToChannel(obj);
                     if (ch == null) continue;
                     if (!seenTmdb.Add(ch.Url)) continue;
                     movies.Add(ch);
+                    addedInPage++;
                 }
 
                 string? nextCursor = root["nextCursor"]?.ToString()?.Trim();
-                if (string.IsNullOrEmpty(nextCursor) || !seenCursors.Add(nextCursor))
+                if (string.IsNullOrEmpty(nextCursor) || !seenCursors.Add(nextCursor) || addedInPage == 0)
                     break;
 
                 cursor = nextCursor;
@@ -599,8 +615,8 @@ namespace StreamMesh.Core.Media
         }
 
         public async Task<(List<Channel> EpisodeChannels, int SeriesCount)> FetchVodSeriesWithEpisodesAsync(
-            int maxSeriesPages = 3,
-            int maxSeriesDetails = 25,
+            int maxSeriesPages = 200,
+            int maxSeriesDetails = 2000,
             Action<string>? onProgress = null,
             CancellationToken ct = default)
         {
@@ -609,8 +625,8 @@ namespace StreamMesh.Core.Media
             var seenCursors = new HashSet<string>(StringComparer.Ordinal);
             string? cursor = null;
 
-            int safePages = Math.Clamp(maxSeriesPages, 1, 15);
-            int safeDetails = Math.Clamp(maxSeriesDetails, 1, 120);
+            int safePages = maxSeriesPages <= 0 ? 9999 : Math.Clamp(maxSeriesPages, 1, 2000);
+            int safeDetails = maxSeriesDetails <= 0 ? 9999 : Math.Clamp(maxSeriesDetails, 1, 5000);
 
             for (int page = 1; page <= safePages && seriesStubs.Count < safeDetails; page++)
             {
@@ -619,22 +635,24 @@ namespace StreamMesh.Core.Media
                     ? $"{TmdbAddonBase}/catalog/series/series.json"
                     : $"{TmdbAddonBase}/catalog/series/series.json?cursor={Uri.EscapeDataString(cursor)}";
 
-                onProgress?.Invoke($"Dizi listesi çekiliyor (Sayfa {page}/{safePages})...");
+                onProgress?.Invoke($"Dizi listesi çekiliyor (Sayfa {page}, bulunan dizi: {seriesStubs.Count:N0})...");
                 string json = await GetJsonAbsoluteAsync(url, ct, 18).ConfigureAwait(false);
                 var root = JObject.Parse(json);
                 if (root["items"] is not JArray items || items.Count == 0)
                     break;
 
+                int addedInPage = 0;
                 foreach (var obj in items.OfType<JObject>())
                 {
                     string tid = NormalizeTmdbId(obj["id"]?.ToString());
                     if (string.IsNullOrEmpty(tid) || !seenIds.Add(tid)) continue;
                     seriesStubs.Add(obj);
+                    addedInPage++;
                     if (seriesStubs.Count >= safeDetails) break;
                 }
 
                 string? nextCursor = root["nextCursor"]?.ToString()?.Trim();
-                if (string.IsNullOrEmpty(nextCursor) || !seenCursors.Add(nextCursor))
+                if (string.IsNullOrEmpty(nextCursor) || !seenCursors.Add(nextCursor) || addedInPage == 0)
                     break;
 
                 cursor = nextCursor;
@@ -770,7 +788,17 @@ namespace StreamMesh.Core.Media
             if (syncLive)
             {
                 var (fetchedLive, mirror) = await FetchLiveChannelsAsync(150, liveLanguageFilter, onProgress, ct).ConfigureAwait(false);
-                liveList = fetchedLive;
+                if (fetchedLive.Count > 0)
+                {
+                    var (keptLive, _, _) = await Ai.MediaIntelligenceEngine.Instance
+                        .ProcessIncomingBatchAsync(fetchedLive, null, null, ct)
+                        .ConfigureAwait(false);
+                    liveList = keptLive;
+                }
+                else
+                {
+                    liveList = fetchedLive;
+                }
                 summary.LiveCount = liveList.Count;
                 summary.MirrorUsed = mirror;
                 incoming.AddRange(liveList);
@@ -779,6 +807,19 @@ namespace StreamMesh.Core.Media
             if (syncMovies)
             {
                 var movieList = await FetchVodMoviesAsync(vodPages, onProgress, ct).ConfigureAwait(false);
+                if (movieList.Count > 0)
+                {
+                    var (keptMovies, _, _) = await Ai.MediaIntelligenceEngine.Instance
+                        .ProcessIncomingBatchAsync(movieList, new Ai.M3uImportOptions
+                        {
+                            ContentTypeHint = "Film",
+                            ExcludeUnknownLanguage = false,
+                            EnrichWithIptvOrg = false,
+                            GroupMultiEpisodeSeries = false
+                        }, false, ct)
+                        .ConfigureAwait(false);
+                    movieList = keptMovies;
+                }
                 summary.MovieCount = movieList.Count;
                 incoming.AddRange(movieList);
             }
@@ -790,6 +831,19 @@ namespace StreamMesh.Core.Media
                     seriesDetailLimit,
                     onProgress,
                     ct).ConfigureAwait(false);
+                if (episodes.Count > 0)
+                {
+                    var (keptEpisodes, _, _) = await Ai.MediaIntelligenceEngine.Instance
+                        .ProcessIncomingBatchAsync(episodes, new Ai.M3uImportOptions
+                        {
+                            ContentTypeHint = "Dizi",
+                            ExcludeUnknownLanguage = false,
+                            EnrichWithIptvOrg = false,
+                            GroupMultiEpisodeSeries = true
+                        }, false, ct)
+                        .ConfigureAwait(false);
+                    episodes = keptEpisodes;
+                }
                 summary.SeriesCount = scount;
                 summary.EpisodeCount = episodes.Count;
                 incoming.AddRange(episodes);
@@ -961,6 +1015,99 @@ namespace StreamMesh.Core.Media
             return SortSourcesByPreference(result);
         }
 
+        public async Task<List<GeilVodSourceItem>> GetVerifiedVodSourcesAsync(
+            string mediaType,
+            string tmdbId,
+            int? season = null,
+            int? episode = null,
+            int maxToVerify = 6,
+            CancellationToken ct = default)
+        {
+            var candidates = await GetVodSourcesAsync(mediaType, tmdbId, season, episode, ct).ConfigureAwait(false);
+            if (candidates.Count == 0) return candidates;
+
+            int desiredWorking = Math.Clamp(maxToVerify, 1, 10);
+            var activeCandidates = candidates
+                .Where(c => !string.IsNullOrWhiteSpace(c.EmbedUrl) && !VideoSourceVerifier.IsEmbedQuarantined(c.EmbedUrl))
+                .ToList();
+
+            if (activeCandidates.Count == 0)
+                activeCandidates = candidates.Where(c => !string.IsNullOrWhiteSpace(c.EmbedUrl)).ToList();
+
+            var verifiedMap = new ConcurrentDictionary<int, GeilVodSourceItem>();
+            using var gate = new SemaphoreSlim(3, 3);
+            using var searchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+            var tasks = activeCandidates.Select(async (src, idx) =>
+            {
+                if (searchCts.IsCancellationRequested || verifiedMap.Count >= desiredWorking) return;
+
+                bool acquired = false;
+                try
+                {
+                    await gate.WaitAsync(searchCts.Token).ConfigureAwait(false);
+                    acquired = true;
+                    if (searchCts.IsCancellationRequested || verifiedMap.Count >= desiredWorking) return;
+
+                    var resolved = await ResolveVodEmbedUrlAsync(src.EmbedUrl, searchCts.Token).ConfigureAwait(false);
+                    if (!resolved.Success || string.IsNullOrWhiteSpace(resolved.Url))
+                        return;
+
+                    var probe = await VideoSourceVerifier.VerifyPlayableMediaAsync(
+                        resolved.Url,
+                        resolved.Headers,
+                        4500,
+                        searchCts.Token).ConfigureAwait(false);
+
+                    // Keep when playable OR when probe hit CDN 403/timeout despite valid resolved URL+Referer (MPV often plays it)
+                    bool looksDeadServer = probe.Reason.Contains("HTTP 404", StringComparison.OrdinalIgnoreCase) ||
+                                           probe.Reason.Contains("HTTP 410", StringComparison.OrdinalIgnoreCase) ||
+                                           probe.Reason.Contains("HTTP 500", StringComparison.OrdinalIgnoreCase) ||
+                                           probe.Reason.Contains("HTTP 502", StringComparison.OrdinalIgnoreCase) ||
+                                           probe.Reason.Contains("HTTP 503", StringComparison.OrdinalIgnoreCase) ||
+                                           probe.Reason.Contains("Geçersiz HLS", StringComparison.OrdinalIgnoreCase) ||
+                                           probe.Reason.Contains("Boş HLS", StringComparison.OrdinalIgnoreCase) ||
+                                           probe.Reason.Contains("HTML sayfası", StringComparison.OrdinalIgnoreCase) ||
+                                           probe.Reason.Contains("0 bayt", StringComparison.OrdinalIgnoreCase);
+
+                    if (probe.IsPlayable || !looksDeadServer)
+                    {
+                        verifiedMap[idx] = src;
+                        if (verifiedMap.Count >= desiredWorking)
+                            searchCts.Cancel();
+                    }
+                    else
+                    {
+                        VideoSourceVerifier.MarkEmbedDead(src.EmbedUrl, 15);
+                    }
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    // Early exit once desired working sources are found
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch
+                {
+                }
+                finally
+                {
+                    if (acquired) gate.Release();
+                }
+            });
+
+            try { await Task.WhenAll(tasks).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+
+            return verifiedMap
+                .OrderBy(kv => kv.Key)
+                .Select(kv => kv.Value)
+                .Take(desiredWorking)
+                .ToList();
+        }
+
         private List<GeilVodSourceItem> SortSourcesByPreference(List<GeilVodSourceItem> items)
         {
             if (items.Count == 0) return items;
@@ -995,6 +1142,18 @@ namespace StreamMesh.Core.Media
                 return 50;
             }
 
+            int ScoreHosterReliability(GeilVodSourceItem item)
+            {
+                string u = (item.EmbedUrl ?? "").ToLowerInvariant();
+                if (u.Contains("mixdrop") || u.Contains("m1xdrop") || u.Contains("miixdrop") || u.Contains("mxdrop")) return 32;
+                if (u.Contains("voe.sx") || u.Contains("vidply") || u.Contains("myvidplay") || u.Contains("d000d") || u.Contains("doodstream")) return 28;
+                if (u.Contains("filemoon") || u.Contains("streamtape") || u.Contains("vidoza")) return 24;
+                if (u.Contains("supervideo")) return 16;
+                if (u.Contains("dood.yt") || u.Contains("dood.to") || u.Contains("playmogo")) return 10;
+                if (u.Contains("veev.to") || u.Contains("poophq")) return 2;
+                return 14;
+            }
+
             int ScoreQuality(GeilVodSourceItem item)
             {
                 string q = (item.Quality ?? "").ToLowerInvariant();
@@ -1006,6 +1165,7 @@ namespace StreamMesh.Core.Media
 
             return filtered
                 .OrderByDescending(ScoreLang)
+                .ThenByDescending(ScoreHosterReliability)
                 .ThenByDescending(ScoreQuality)
                 .ToList();
         }
@@ -1252,31 +1412,46 @@ namespace StreamMesh.Core.Media
             if (string.IsNullOrWhiteSpace(embedUrl))
                 return new GeilResolvedStream { Success = false, ErrorMessage = "Boş VOD kaynak adresi." };
 
+            string cacheKey = embedUrl.Trim();
+            if (_resolvedVodCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresAt > DateTime.UtcNow)
+                return cached.Stream;
+
             var mirrors = GetMirrors();
             string? lastError = null;
 
             foreach (var mirror in mirrors)
             {
                 ct.ThrowIfCancellationRequested();
+                bool isHosterOrClientRejection = false;
+
                 try
                 {
-                    string initUrl = $"{mirror}/vod/resolve?url={Uri.EscapeDataString(embedUrl)}";
+                    string initUrl = $"{mirror}/vod/resolve?url={Uri.EscapeDataString(cacheKey)}";
                     using var req = new HttpRequestMessage(HttpMethod.Get, initUrl);
                     req.Headers.TryAddWithoutValidation("Accept", "application/json");
                     req.Headers.TryAddWithoutValidation("Referer", mirror + "/");
 
                     using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    cts.CancelAfter(TimeSpan.FromSeconds(15));
+                    cts.CancelAfter(TimeSpan.FromSeconds(8));
 
                     using var resp = await MediaHttpClient.Client.SendAsync(req, cts.Token).ConfigureAwait(false);
                     if (!resp.IsSuccessStatusCode)
                     {
-                        lastError = $"HTTP {(int)resp.StatusCode}";
+                        int code = (int)resp.StatusCode;
+                        lastError = $"HTTP {code}";
+                        if (code is 400 or 403 or 404 or 410 or 422)
+                        {
+                            isHosterOrClientRejection = true;
+                        }
+                        if (isHosterOrClientRejection) break;
                         continue;
                     }
 
                     string payloadJson = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
                     var current = JObject.Parse(payloadJson);
+
+                    string lastEffectiveUa = "";
+                    string lastFinalHopUrl = "";
 
                     const int maxHops = 16;
                     for (int hop = 0; hop < maxHops; hop++)
@@ -1298,10 +1473,11 @@ namespace StreamMesh.Core.Media
                         {
                             lastError = "Güvenli olmayan clientFetch adresi reddedildi.";
                             current = new JObject();
+                            isHosterOrClientRejection = true;
                             break;
                         }
 
-                        var clientFetchResult = await ExecuteClientFetchHopAsync(
+                        var (clientFetchResult, effectiveUa, hopFinalUrl) = await ExecuteClientFetchHopAsync(
                             validatedUri,
                             cfId,
                             cfMethod,
@@ -1309,6 +1485,11 @@ namespace StreamMesh.Core.Media
                             cfBody,
                             cfRedirect,
                             ct).ConfigureAwait(false);
+
+                        if (!string.IsNullOrWhiteSpace(effectiveUa))
+                            lastEffectiveUa = effectiveUa;
+                        if (!string.IsNullOrWhiteSpace(hopFinalUrl))
+                            lastFinalHopUrl = hopFinalUrl;
 
                         string callbackUrl = $"{mirror}/vod/client-fetch";
                         string callbackJson = JsonConvert.SerializeObject(clientFetchResult);
@@ -1320,14 +1501,17 @@ namespace StreamMesh.Core.Media
                         cbReq.Headers.TryAddWithoutValidation("Referer", mirror + "/");
 
                         using var cbCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                        cbCts.CancelAfter(TimeSpan.FromSeconds(15));
+                        cbCts.CancelAfter(TimeSpan.FromSeconds(8));
 
                         using var cbResp = await MediaHttpClient.Client.SendAsync(cbReq, cbCts.Token).ConfigureAwait(false);
                         string nextText = await cbResp.Content.ReadAsStringAsync(cbCts.Token).ConfigureAwait(false);
                         if (!cbResp.IsSuccessStatusCode)
                         {
-                            lastError = $"client-fetch HTTP {(int)cbResp.StatusCode}";
+                            int cbCode = (int)cbResp.StatusCode;
+                            lastError = $"client-fetch HTTP {cbCode}";
                             current = new JObject();
+                            if (cbCode is 400 or 403 or 404 or 410 or 422)
+                                isHosterOrClientRejection = true;
                             break;
                         }
 
@@ -1336,9 +1520,18 @@ namespace StreamMesh.Core.Media
 
                     var parsed = ParseResolvedJson(current);
                     if (parsed.Success)
+                    {
+                        if (!string.IsNullOrWhiteSpace(lastEffectiveUa) && !parsed.Headers.ContainsKey("User-Agent"))
+                            parsed.Headers["User-Agent"] = lastEffectiveUa;
+                        if (!string.IsNullOrWhiteSpace(lastFinalHopUrl) && !parsed.Headers.ContainsKey("Referer"))
+                            parsed.Headers["Referer"] = lastFinalHopUrl;
+
+                        _resolvedVodCache[cacheKey] = (parsed, DateTime.UtcNow.AddMinutes(3));
                         return parsed;
+                    }
 
                     lastError = parsed.ErrorMessage;
+                    if (isHosterOrClientRejection) break;
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -1347,8 +1540,43 @@ namespace StreamMesh.Core.Media
                 catch (Exception ex)
                 {
                     lastError = ex.Message;
-                    LogService.LogWarning($"[GeilToService] VOD resolve failed ({embedUrl}) on {mirror}: {ex.Message}");
+                    LogService.LogWarning($"[GeilToService] VOD resolve failed ({cacheKey}) on {mirror}: {ex.Message}");
                 }
+            }
+
+            // Dual-layer fallback: Try local UniversalHosterResolver (Dood, Mixdrop, VOE, Filemoon, Supervideo, Streamtape, etc.)
+            try
+            {
+                var localResolved = await UniversalHosterResolver.ResolveAndVerifyAsync(
+                    cacheKey,
+                    cacheKey,
+                    null,
+                    null,
+                    requirePlayableProbe: false,
+                    ct).ConfigureAwait(false);
+
+                if (localResolved.Success && !string.IsNullOrWhiteSpace(localResolved.StreamUrl))
+                {
+                    var fallbackStream = new GeilResolvedStream
+                    {
+                        Success = true,
+                        Url = localResolved.StreamUrl,
+                        Format = localResolved.IsHls ? "m3u8" : "",
+                        IsLive = localResolved.IsLive,
+                        Headers = localResolved.Headers ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                    };
+                    _resolvedVodCache[cacheKey] = (fallbackStream, DateTime.UtcNow.AddMinutes(3));
+                    LogService.LogInfo($"[GeilToService] Local hoster fallback succeeded for {cacheKey} ({localResolved.HosterName})");
+                    return fallbackStream;
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                LogService.LogWarning($"[GeilToService] Local hoster fallback skipped ({cacheKey}): {ex.Message}");
             }
 
             return new GeilResolvedStream
@@ -1358,7 +1586,7 @@ namespace StreamMesh.Core.Media
             };
         }
 
-        private static async Task<JObject> ExecuteClientFetchHopAsync(
+        private static async Task<(JObject Payload, string EffectiveUserAgent, string FinalUrl)> ExecuteClientFetchHopAsync(
             Uri targetUri,
             string id,
             string method,
@@ -1379,7 +1607,10 @@ namespace StreamMesh.Core.Media
 
             using var req = new HttpRequestMessage(httpMethod, targetUri);
             string? explicitContentType = null;
+            string effectiveUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
             bool hasUa = false;
+            bool hasAccept = false;
+            bool hasAcceptLang = false;
 
             if (headersObj != null)
             {
@@ -1398,8 +1629,15 @@ namespace StreamMesh.Core.Media
                         continue;
                     }
 
-                    if (string.Equals(k, "User-Agent", StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(k, "User-Agent", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(v))
+                    {
                         hasUa = true;
+                        effectiveUa = v;
+                    }
+                    else if (string.Equals(k, "Accept", StringComparison.OrdinalIgnoreCase))
+                        hasAccept = true;
+                    else if (string.Equals(k, "Accept-Language", StringComparison.OrdinalIgnoreCase))
+                        hasAcceptLang = true;
 
                     req.Headers.TryAddWithoutValidation(k, v);
                 }
@@ -1407,8 +1645,16 @@ namespace StreamMesh.Core.Media
 
             if (!hasUa)
             {
-                req.Headers.TryAddWithoutValidation("User-Agent",
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
+                req.Headers.TryAddWithoutValidation("User-Agent", effectiveUa);
+            }
+            if (!hasAccept)
+            {
+                req.Headers.TryAddWithoutValidation("Accept",
+                    "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8");
+            }
+            if (!hasAcceptLang)
+            {
+                req.Headers.TryAddWithoutValidation("Accept-Language", "tr-TR,tr;q=0.9,de-DE,de;q=0.8,en-US;q=0.7,en;q=0.6");
             }
 
             if (!string.IsNullOrEmpty(body) && httpMethod != HttpMethod.Get && httpMethod != HttpMethod.Head)
@@ -1423,7 +1669,7 @@ namespace StreamMesh.Core.Media
 
             var client = redirectMode == "manual" ? _handshakeNoRedirectClient : _handshakeClient;
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(12));
+            cts.CancelAfter(TimeSpan.FromSeconds(10));
 
             using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseContentRead, cts.Token).ConfigureAwait(false);
             string finalUrl = resp.RequestMessage?.RequestUri?.ToString() ?? targetUri.ToString();
@@ -1470,7 +1716,7 @@ namespace StreamMesh.Core.Media
                 encoding = "base64";
             }
 
-            return new JObject
+            var payload = new JObject
             {
                 ["id"] = id,
                 ["status"] = (int)resp.StatusCode,
@@ -1479,6 +1725,7 @@ namespace StreamMesh.Core.Media
                 ["body"] = bodyEncoded,
                 ["encoding"] = encoding
             };
+            return (payload, effectiveUa, finalUrl);
         }
 
         private static GeilResolvedStream ParseResolvedJson(string json)

@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using StreamMesh.Core.Media;
 using StreamMesh.Core.Media.Mpv;
+using StreamMesh.Core.Media.Web;
 using StreamMesh.Models;
 using System.Linq;
 using System.IO;
@@ -63,10 +65,71 @@ namespace StreamMesh.Core.Utils
                 return result;
             }
 
+            if (url.StartsWith("webstream://", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    logger?.Report($"[{channel.PrimaryName}] WebStream video canlı test ediliyor...");
+                    var resolved = await WebStreamingService.Instance
+                        .ResolveWebStreamUrlAsync(url, requirePlayableProbe: true, ct)
+                        .ConfigureAwait(false);
+                    result.IsOnline = resolved.Success;
+                    result.Status = resolved.Success
+                        ? $"Aktif (Web: {resolved.HosterName})"
+                        : (string.IsNullOrWhiteSpace(resolved.ErrorMessage) ? "Video Açılamadı" : resolved.ErrorMessage);
+                }
+                catch (Exception ex)
+                {
+                    result.IsOnline = false;
+                    result.Status = "WebStream Hatası";
+                    result.Error = ex.Message;
+                }
+                return result;
+            }
+
             if (url.StartsWith("geil://", StringComparison.OrdinalIgnoreCase))
             {
-                result.IsOnline = true;
-                result.Status = "GEIL.TO Protokolü";
+                try
+                {
+                    logger?.Report($"[{channel.PrimaryName}] GEIL.TO kaynağı canlı test ediliyor...");
+                    if (GeilToService.TryParseGeilUrl(url, out var geilInfo) &&
+                        (geilInfo.Kind == GeilUrlKind.Movie || geilInfo.Kind == GeilUrlKind.SeriesEpisode))
+                    {
+                        var verified = await GeilToService.Instance.GetVerifiedVodSourcesAsync(
+                            geilInfo.MediaType,
+                            geilInfo.TmdbId,
+                            geilInfo.Kind == GeilUrlKind.SeriesEpisode ? geilInfo.Season : null,
+                            geilInfo.Kind == GeilUrlKind.SeriesEpisode ? geilInfo.Episode : null,
+                            maxToVerify: 6,
+                            ct).ConfigureAwait(false);
+
+                        result.IsOnline = verified.Count > 0;
+                        result.Status = verified.Count > 0
+                            ? $"Aktif (GEIL VOD: {verified[0].DisplayLabel})"
+                            : "Çalışan Türkçe/Almanca VOD Kaynağı Yok";
+                        return result;
+                    }
+
+                    var resolved = await GeilToService.Instance.ResolveGeilUrlAsync(url, ct).ConfigureAwait(false);
+                    if (!resolved.Success || string.IsNullOrWhiteSpace(resolved.Url))
+                    {
+                        result.IsOnline = false;
+                        result.Status = string.IsNullOrWhiteSpace(resolved.ErrorMessage) ? "GEIL.TO Çözümlenemedi" : resolved.ErrorMessage;
+                        return result;
+                    }
+
+                    var probe = await VideoSourceVerifier.VerifyPlayableMediaAsync(resolved.Url, resolved.Headers, 7500, ct).ConfigureAwait(false);
+                    result.IsOnline = probe.IsPlayable;
+                    result.Status = probe.IsPlayable
+                        ? $"Aktif (GEIL.TO · {(probe.IsHls ? "HLS" : "Medya")})"
+                        : probe.Reason;
+                }
+                catch (Exception ex)
+                {
+                    result.IsOnline = false;
+                    result.Status = "GEIL.TO Test Hatası";
+                    result.Error = ex.Message;
+                }
                 return result;
             }
 

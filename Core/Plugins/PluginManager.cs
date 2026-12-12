@@ -27,20 +27,22 @@ namespace StreamMesh.Core.Plugins
         private void RegisterDefaults()
         {
             _plugins.Add(new StreamResolutionPlugin());
+            _plugins.Add(new P2PStatsPlugin());
             _plugins.Add(new LocalNetworkServerPlugin());
             _plugins.Add(new EpgPlugin());
-            _plugins.Add(new MetadataPlugin());
-            _plugins.Add(new LogoPlugin());
+            _plugins.Add(new GlobalSearchPlugin());
             _plugins.Add(new XtreamPlugin());
-            _plugins.Add(new M3uPlaylistPlugin());
             _plugins.Add(new GitHubSyncPlugin());
-            _plugins.Add(new SsdpDiscoveryPlugin());
+            _plugins.Add(new GeilToPlugin());
+            _plugins.Add(new HdFilmCehennemiPlugin());
+            _plugins.Add(new DiziyouPlugin());
+            _plugins.Add(new ArtidijitalmedyaPlugin());
+            _plugins.Add(new WebStreamingHubPlugin());
+            _plugins.Add(new MetadataPlugin());
+            _plugins.Add(new MediaIntelligencePlugin());
             _plugins.Add(new UpdatePlugin());
-            _plugins.Add(new P2PStatsPlugin());
             _plugins.Add(new MaintenancePlugin());
             _plugins.Add(new UserAuthPlugin());
-            _plugins.Add(new GlobalSearchPlugin());
-            _plugins.Add(new GeilToPlugin());
         }
 
         public void LoadAllSettings()
@@ -89,7 +91,15 @@ namespace StreamMesh.Core.Plugins
 
         public IPlugin? GetPluginById(string id)
         {
-            return _plugins.FirstOrDefault(x => string.Equals(x.Id, id, StringComparison.OrdinalIgnoreCase));
+            if (string.IsNullOrWhiteSpace(id)) return null;
+            string canonicalId = id.ToLowerInvariant() switch
+            {
+                "ssdp_discovery" => "local_network_server",
+                "logo_manager" => "metadata_enricher",
+                "turkish_web_sites" or "german_web_sites" or "ai_web_site_discovery" => "web_streaming_hub",
+                _ => id
+            };
+            return _plugins.FirstOrDefault(x => string.Equals(x.Id, canonicalId, StringComparison.OrdinalIgnoreCase));
         }
 
         public IEnumerable<IPlugin> GetAllPlugins() => _plugins;
