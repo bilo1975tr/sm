@@ -26,6 +26,8 @@ namespace StreamMesh.Core.Media
         private const string DefaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 
         private static readonly Regex ExtInfRegex = new(@"#EXTINF:\s*([0-9.]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex BandwidthRegex = new(@"BANDWIDTH=(\d+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex SegIndexRegex = new(@"^/seg/(\d+)\.ts$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex AceHashRegex = new(@"^[a-fA-F0-9]{40}$", RegexOptions.Compiled);
         private static readonly Regex SessionQueryRegex = new(@"[?&]session=([^&]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
@@ -49,10 +51,7 @@ namespace StreamMesh.Core.Media
             {
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
                 CookieContainer = _cookieContainer,
-                UseCookies = true,
-#if DEBUG
-                ServerCertificateCustomValidationCallback = (_, _, _, _) => true
-#endif
+                UseCookies = true
             };
             _httpClient = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
             _httpClient.DefaultRequestHeaders.Add("User-Agent", DefaultUserAgent);
@@ -115,22 +114,9 @@ namespace StreamMesh.Core.Media
             if (!string.IsNullOrEmpty(aceHash))
             {
                 string aceSessionId = $"ace_{aceHash}";
-                if (_sessions.TryGetValue(aceSessionId, out var existingAce))
+                if (_sessions.TryGetValue(aceSessionId, out var existingAce) && existingAce.Segments.Count > 0)
                     return existingAce;
-
-                var aceSession = AceStreamService.Instance.GetSharedSession(aceHash);
-                if (aceSession != null)
-                {
-                    return _sessions.GetOrAdd(aceSessionId, id => new HlsSessionInfo
-                    {
-                        SessionId = id,
-                        OriginalUrl = originalUrl,
-                        MediaPlaylistUrl = $"acestream://{aceHash}",
-                        IsLive = true,
-                        TargetDuration = 3.0,
-                        StartWallClockTime = aceSession.StartedAt
-                    });
-                }
+                return null;
             }
 
             if (_sessions.TryGetValue(EncodeSessionId(originalUrl), out var encoded))
@@ -169,15 +155,46 @@ namespace StreamMesh.Core.Media
             }
         }
 
+        public (double EarliestSec, double LatestSec) GetSeekableWindowSeconds(HlsSessionInfo? session)
+        {
+            if (session == null) return (0, 0);
+            lock (session.SyncLock)
+            {
+                if (session.Segments.Count == 0) return (0, 0);
+
+                double latestSec = session.TotalDurationSeconds;
+                double liveTailCutoff = Math.Max(0, latestSec - Math.Max(20.0, session.TargetDuration * 3.0));
+                int earliestIdx = session.Segments.Count - 1;
+
+                for (int i = session.Segments.Count - 1; i >= 0; i--)
+                {
+                    var seg = session.Segments[i];
+                    if (seg.IsExpired) break;
+
+                    bool inCache = !string.IsNullOrEmpty(seg.Url) && _segmentCache.ContainsKey(seg.Url);
+                    bool nearLiveEdge = seg.EndTimeSeconds >= liveTailCutoff;
+                    if (!inCache && !nearLiveEdge) break;
+
+                    earliestIdx = i;
+                }
+
+                double earliestSec = session.Segments[earliestIdx].StartTimeSeconds;
+                return (Math.Max(0, earliestSec), Math.Max(earliestSec, latestSec));
+            }
+        }
+
         public string GetAceStreamProxyUrl(string contentIdOrUrl, int startSec = -1)
         {
-            Start();
             string hash = ExtractAceHash(contentIdOrUrl);
-            if (string.IsNullOrEmpty(hash)) hash = contentIdOrUrl;
-            string sessionId = $"ace_{hash}";
-            return startSec >= 0
-                ? $"http://127.0.0.1:{_port}/playlist.m3u8?session={sessionId}&start={startSec}&t={DateTime.UtcNow.Ticks}"
-                : $"http://127.0.0.1:{_port}/playlist.m3u8?session={sessionId}&start=-1";
+            if (!string.IsNullOrEmpty(hash) && _sessions.TryGetValue($"ace_{hash}", out var existing) && existing.Segments.Count > 0)
+            {
+                Start();
+                string sessionId = $"ace_{hash}";
+                return startSec >= 0
+                    ? $"http://127.0.0.1:{_port}/playlist.m3u8?session={sessionId}&start={startSec}&t={DateTime.UtcNow.Ticks}"
+                    : $"http://127.0.0.1:{_port}/playlist.m3u8?session={sessionId}&start=-1";
+            }
+            return contentIdOrUrl;
         }
 
         public void Start()
@@ -222,6 +239,34 @@ namespace StreamMesh.Core.Media
             catch { }
             _isRunning = false;
             ClearChannelCache();
+        }
+
+        public void RemoveSession(string? urlOrSessionId)
+        {
+            if (string.IsNullOrWhiteSpace(urlOrSessionId)) return;
+
+            var session = GetSession(urlOrSessionId);
+            if (session != null)
+            {
+                if (_sessions.TryRemove(session.SessionId, out var removed))
+                {
+                    try
+                    {
+                        removed.PollerCts?.Cancel();
+                        removed.PollerCts?.Dispose();
+                    }
+                    catch { }
+                }
+            }
+            else if (_sessions.TryRemove(urlOrSessionId, out var removedDirect))
+            {
+                try
+                {
+                    removedDirect.PollerCts?.Cancel();
+                    removedDirect.PollerCts?.Dispose();
+                }
+                catch { }
+            }
         }
 
         public void ClearChannelCache()
@@ -398,6 +443,12 @@ namespace StreamMesh.Core.Media
                 string mediaPlaylistUrl = targetUrl;
                 if (manifestContent.Contains("#EXT-X-STREAM-INF"))
                 {
+                    if (HasSeparateAudioRendition(manifestContent))
+                    {
+                        LogService.LogInfo($"[HLS PROXY] Multi-audio HLS rendition detected ({GetShortUrl(targetUrl)}), passing directly to libmpv.");
+                        return null;
+                    }
+
                     string targetVariant = ResolveMasterVariant(manifestContent, targetUrl);
                     if (!string.IsNullOrEmpty(targetVariant) && targetVariant != targetUrl)
                     {
@@ -406,9 +457,17 @@ namespace StreamMesh.Core.Media
                         using var request = new HttpRequestMessage(HttpMethod.Get, targetVariant);
                         ApplyRequestHeaders(request, session, customReferer);
                         using var response = await _httpClient.SendAsync(request, ctsVariant.Token).ConfigureAwait(false);
-                        manifestContent = await response.Content.ReadAsStringAsync(ctsVariant.Token).ConfigureAwait(false);
+                        if (!response.IsSuccessStatusCode) return null;
+                        manifestContent = await ReadBoundedTextAsync(response.Content, 2 * 1024 * 1024, ctsVariant.Token).ConfigureAwait(false);
+                        if (!manifestContent.Contains("#EXTM3U")) return null;
                         MergeResponseCookies(response, session);
                     }
+                }
+
+                if (HasUnsupportedHlsFeatures(manifestContent))
+                {
+                    LogService.LogInfo($"[HLS PROXY] Encrypted/fMP4/ByteRange HLS detected ({GetShortUrl(mediaPlaylistUrl)}), passing directly to libmpv.");
+                    return null;
                 }
 
                 session.MediaPlaylistUrl = mediaPlaylistUrl;
@@ -433,13 +492,45 @@ namespace StreamMesh.Core.Media
             }
         }
 
+        private static bool HasSeparateAudioRendition(string manifest)
+        {
+            if (string.IsNullOrEmpty(manifest)) return false;
+            return manifest.Contains("#EXT-X-MEDIA:", StringComparison.OrdinalIgnoreCase) &&
+                   manifest.Contains("TYPE=AUDIO", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool HasUnsupportedHlsFeatures(string manifest)
+        {
+            if (string.IsNullOrEmpty(manifest)) return false;
+            if (manifest.Contains("#EXT-X-MAP:", StringComparison.OrdinalIgnoreCase) ||
+                manifest.Contains("#EXT-X-BYTERANGE:", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (manifest.Contains("#EXT-X-KEY:", StringComparison.OrdinalIgnoreCase))
+            {
+                using var reader = new StringReader(manifest);
+                string? line;
+                while ((line = reader.ReadLine()) != null)
+                {
+                    if (line.StartsWith("#EXT-X-KEY:", StringComparison.OrdinalIgnoreCase) &&
+                        !line.Contains("METHOD=NONE", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         public string GetProxyPlaybackUrl(string originalM3u8Url, double startOffsetSeconds = -1)
         {
-            if (!_isRunning) Start();
-
             string aceHash = ExtractAceHash(originalM3u8Url);
             if (!string.IsNullOrEmpty(aceHash))
                 return GetAceStreamProxyUrl(originalM3u8Url, (int)startOffsetSeconds);
+
+            if (!_isRunning) Start();
 
             var qMatch = SessionQueryRegex.Match(originalM3u8Url);
             string sessionId = qMatch.Success
@@ -525,16 +616,40 @@ namespace StreamMesh.Core.Media
         {
             using var reader = new StringReader(masterContent);
             string? line;
+            string? bestUrl = null;
+            long bestBandwidth = -1;
+
             while ((line = reader.ReadLine()) != null)
             {
-                if (line.StartsWith("#EXT-X-STREAM-INF"))
+                string trimmed = line.Trim();
+                if (!trimmed.StartsWith("#EXT-X-STREAM-INF", StringComparison.OrdinalIgnoreCase)) continue;
+
+                long bandwidth = 0;
+                var bwMatch = BandwidthRegex.Match(trimmed);
+                if (bwMatch.Success && long.TryParse(bwMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsedBw))
+                    bandwidth = parsedBw;
+
+                string? uriLine;
+                while ((uriLine = reader.ReadLine()) != null)
                 {
-                    string? uriLine = reader.ReadLine()?.Trim();
-                    if (!string.IsNullOrEmpty(uriLine) && !uriLine.StartsWith("#"))
-                        return MakeAbsoluteUrl(baseUrl, uriLine);
+                    uriLine = uriLine.Trim();
+                    if (string.IsNullOrEmpty(uriLine)) continue;
+                    if (uriLine.StartsWith("#"))
+                    {
+                        uriLine = null;
+                        break;
+                    }
+                    string candidateUrl = MakeAbsoluteUrl(baseUrl, uriLine);
+                    if (bestUrl == null || bandwidth > bestBandwidth)
+                    {
+                        bestUrl = candidateUrl;
+                        bestBandwidth = bandwidth;
+                    }
+                    break;
                 }
             }
-            return baseUrl;
+
+            return bestUrl ?? baseUrl;
         }
 
         private void ParseMediaPlaylist(HlsSessionInfo session, string content, string baseUrl)
@@ -545,6 +660,8 @@ namespace StreamMesh.Core.Media
             bool isEndList = false;
             bool pendingDiscontinuity = false;
             double targetDuration = 6.0;
+            long upstreamMediaSequence = 0;
+            bool hasUpstreamMediaSequence = false;
             DateTime? currentProgramTime = null;
             var parsed = new List<HlsSegment>();
 
@@ -553,25 +670,34 @@ namespace StreamMesh.Core.Media
                 line = line.Trim();
                 if (string.IsNullOrEmpty(line)) continue;
 
-                if (line.StartsWith("#EXT-X-TARGETDURATION:"))
+                if (line.StartsWith("#EXT-X-TARGETDURATION:", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (double.TryParse(line.Substring(22).Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double td))
+                    if (double.TryParse(line.Substring(22).Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double td) && td > 0)
                         targetDuration = td;
                 }
-                else if (line.StartsWith("#EXT-X-PROGRAM-DATE-TIME:"))
+                else if (line.StartsWith("#EXT-X-MEDIA-SEQUENCE:", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (long.TryParse(line.Substring(22).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long seq))
+                    {
+                        upstreamMediaSequence = seq;
+                        hasUpstreamMediaSequence = true;
+                    }
+                }
+                else if (line.StartsWith("#EXT-X-PROGRAM-DATE-TIME:", StringComparison.OrdinalIgnoreCase))
                 {
                     if (DateTime.TryParse(line.Substring(25).Trim(), null, DateTimeStyles.RoundtripKind, out DateTime dt))
                         currentProgramTime = dt.ToLocalTime();
                 }
-                else if (line.StartsWith("#EXT-X-DISCONTINUITY", StringComparison.OrdinalIgnoreCase))
+                else if (line.StartsWith("#EXT-X-DISCONTINUITY", StringComparison.OrdinalIgnoreCase) &&
+                         !line.StartsWith("#EXT-X-DISCONTINUITY-SEQUENCE", StringComparison.OrdinalIgnoreCase))
                 {
                     pendingDiscontinuity = true;
                 }
-                else if (line.StartsWith("#EXT-X-ENDLIST"))
+                else if (line.StartsWith("#EXT-X-ENDLIST", StringComparison.OrdinalIgnoreCase))
                 {
                     isEndList = true;
                 }
-                else if (line.StartsWith("#EXTINF:"))
+                else if (line.StartsWith("#EXTINF:", StringComparison.OrdinalIgnoreCase))
                 {
                     var match = ExtInfRegex.Match(line);
                     pendingDuration = match.Success && double.TryParse(match.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out double dur)
@@ -586,7 +712,8 @@ namespace StreamMesh.Core.Media
                         Url = MakeAbsoluteUrl(baseUrl, line),
                         DurationSeconds = segDur,
                         ProgramDateTime = currentProgramTime,
-                        HasDiscontinuity = pendingDiscontinuity
+                        HasDiscontinuity = pendingDiscontinuity,
+                        UpstreamSequenceNumber = hasUpstreamMediaSequence ? upstreamMediaSequence + parsed.Count : -1
                     });
 
                     if (currentProgramTime.HasValue)
@@ -606,16 +733,20 @@ namespace StreamMesh.Core.Media
                 if (session.Segments.Count == 0)
                 {
                     double curTime = 0;
+                    int discSeq = 0;
                     for (int i = 0; i < parsed.Count; i++)
                     {
                         var s = parsed[i];
+                        if (i > 0 && s.HasDiscontinuity) discSeq++;
                         s.Index = i;
-                        s.SequenceNumber = i; // Strictly monotonic local sequence for FFmpeg stability
+                        s.SequenceNumber = i;
+                        s.DiscontinuitySequence = discSeq;
                         s.StartTimeSeconds = curTime;
                         curTime += s.DurationSeconds;
                         session.Segments.Add(s);
                     }
                     session.MediaSequence = parsed.Count;
+                    session.CurrentDiscontinuitySequence = discSeq;
                     session.TotalDurationSeconds = curTime;
 
                     if (session.Segments.Count > 0)
@@ -623,23 +754,26 @@ namespace StreamMesh.Core.Media
                         session.StartWallClockTime = session.Segments[0].ProgramDateTime ?? DateTime.Now.AddSeconds(-session.TotalDurationSeconds);
                     }
                 }
-                else
+                else if (parsed.Count > 0)
                 {
-                    var existingUrls = new HashSet<string>(session.Segments.Select(s => s.Url));
+                    var toAppend = SelectNewSegmentsForAppend(session.Segments, parsed, hasUpstreamMediaSequence);
                     double curTime = session.Segments[^1].EndTimeSeconds;
                     int nextIdx = session.Segments[^1].Index + 1;
                     long nextSeq = session.Segments[^1].SequenceNumber + 1;
+                    int discSeq = session.CurrentDiscontinuitySequence;
 
-                    foreach (var s in parsed)
+                    foreach (var s in toAppend)
                     {
-                        if (!existingUrls.Add(s.Url)) continue;
+                        if (s.HasDiscontinuity) discSeq++;
                         s.Index = nextIdx++;
-                        s.SequenceNumber = nextSeq++; // Monotonic increment prevents demuxer stalls on upstream resets
+                        s.SequenceNumber = nextSeq++;
+                        s.DiscontinuitySequence = discSeq;
                         s.StartTimeSeconds = curTime;
                         curTime += s.DurationSeconds;
                         session.Segments.Add(s);
                     }
                     session.MediaSequence = nextSeq;
+                    session.CurrentDiscontinuitySequence = discSeq;
                     session.TotalDurationSeconds = curTime;
 
                     if (session.Segments.Count > MaxTrackedHistorySegments)
@@ -649,6 +783,8 @@ namespace StreamMesh.Core.Media
                         for (int i = 0; i < session.Segments.Count; i++) session.Segments[i].Index = i;
                         if (session.SeekAnchorIndex >= 0)
                             session.SeekAnchorIndex = Math.Max(0, session.SeekAnchorIndex - trimCount);
+                        if (session.LastRequestedSegmentIndex >= 0)
+                            session.LastRequestedSegmentIndex = Math.Max(0, session.LastRequestedSegmentIndex - trimCount);
                         if (session.Segments.Count > 0 && session.Segments[0].ProgramDateTime.HasValue)
                             session.StartWallClockTime = session.Segments[0].ProgramDateTime!.Value;
                     }
@@ -656,6 +792,70 @@ namespace StreamMesh.Core.Media
 
                 session.HasDvrWindow = session.TotalDurationSeconds >= 30;
             }
+        }
+
+        private static List<HlsSegment> SelectNewSegmentsForAppend(
+            List<HlsSegment> existing,
+            List<HlsSegment> parsed,
+            bool hasUpstreamSeq)
+        {
+            if (parsed.Count == 0) return parsed;
+            if (existing.Count == 0) return parsed;
+
+            long lastUpstreamSeq = existing[^1].UpstreamSequenceNumber;
+            if (hasUpstreamSeq && lastUpstreamSeq >= 0)
+            {
+                long firstParsedSeq = parsed[0].UpstreamSequenceNumber;
+                long lastParsedSeq = parsed[^1].UpstreamSequenceNumber;
+
+                if (lastParsedSeq > lastUpstreamSeq)
+                {
+                    var result = parsed.Where(s => s.UpstreamSequenceNumber > lastUpstreamSeq).ToList();
+                    if (firstParsedSeq > lastUpstreamSeq + 1 && result.Count > 0)
+                        result[0].HasDiscontinuity = true;
+                    return result;
+                }
+
+                if (lastParsedSeq == lastUpstreamSeq &&
+                    string.Equals(existing[^1].Url, parsed[^1].Url, StringComparison.Ordinal))
+                {
+                    return new List<HlsSegment>();
+                }
+
+                if (lastParsedSeq + 2 < lastUpstreamSeq)
+                {
+                    // Upstream sequence counter restarted (encoder reboot / channel switch)
+                    parsed[0].HasDiscontinuity = true;
+                    return parsed;
+                }
+            }
+
+            // Fallback overlap alignment (handles CDN URL reuse or missing EXT-X-MEDIA-SEQUENCE)
+            int maxOverlap = Math.Min(existing.Count, parsed.Count);
+            for (int overlap = maxOverlap; overlap >= 1; overlap--)
+            {
+                bool allMatch = true;
+                int existingStart = existing.Count - overlap;
+                for (int i = 0; i < overlap; i++)
+                {
+                    var exSeg = existing[existingStart + i];
+                    var newSeg = parsed[i];
+                    if (!string.Equals(exSeg.Url, newSeg.Url, StringComparison.Ordinal) ||
+                        Math.Abs(exSeg.DurationSeconds - newSeg.DurationSeconds) > 0.15)
+                    {
+                        allMatch = false;
+                        break;
+                    }
+                }
+                if (allMatch)
+                {
+                    return overlap == parsed.Count ? new List<HlsSegment>() : parsed.Skip(overlap).ToList();
+                }
+            }
+
+            // No overlap found with tail; verify it's not identical before appending as discontinuity
+            parsed[0].HasDiscontinuity = true;
+            return parsed;
         }
 
         private async Task ListenLoop(CancellationToken ct)
@@ -686,6 +886,7 @@ namespace StreamMesh.Core.Media
                 {
                     string sessionId = query["session"] ?? "";
                     int startSec = int.TryParse(query["start"], out int parsedStart) ? parsedStart : -1;
+                    string seekNonce = query["t"] ?? "";
 
                     if (!_sessions.TryGetValue(sessionId, out var session))
                     {
@@ -703,7 +904,7 @@ namespace StreamMesh.Core.Media
 
                     if (session != null)
                     {
-                        byte[] m3u8Bytes = GenerateManifest(session, startSec);
+                        byte[] m3u8Bytes = GenerateManifest(session, startSec, seekNonce);
                         res.ContentType = "application/vnd.apple.mpegurl";
                         res.Headers["Cache-Control"] = "no-store, no-cache";
                         res.StatusCode = 200;
@@ -720,6 +921,19 @@ namespace StreamMesh.Core.Media
                     {
                         string segUrl = Encoding.UTF8.GetString(Convert.FromBase64String(encodedUrl));
                         _sessions.TryGetValue(sessionId, out var session);
+
+                        if (session != null)
+                        {
+                            var idxMatch = SegIndexRegex.Match(path);
+                            if (idxMatch.Success && int.TryParse(idxMatch.Groups[1].Value, out int segIdx))
+                            {
+                                lock (session.SyncLock)
+                                {
+                                    if (segIdx > session.LastRequestedSegmentIndex)
+                                        session.LastRequestedSegmentIndex = segIdx;
+                                }
+                            }
+                        }
 
                         byte[]? data = await FetchOrGetSegmentAsync(segUrl, session?.CustomReferer, session).ConfigureAwait(false);
                         if (data != null)
@@ -749,7 +963,7 @@ namespace StreamMesh.Core.Media
             }
         }
 
-        private byte[] GenerateManifest(HlsSessionInfo session, int startSec)
+        private byte[] GenerateManifest(HlsSessionInfo session, int startSec, string? seekNonce = null)
         {
             var sb = new StringBuilder(2048);
             sb.Append("#EXTM3U\r\n#EXT-X-VERSION:3\r\n");
@@ -764,49 +978,52 @@ namespace StreamMesh.Core.Media
                 if (!session.IsLive)
                 {
                     sb.Append("#EXT-X-PLAYLIST-TYPE:VOD\r\n");
-                    segmentsToServe = session.Segments.ToList();
+                    segmentsToServe = session.Segments.Where(s => !s.IsExpired).ToList();
                 }
                 else if (isTeleportMode)
                 {
-                    int targetIdx = session.Segments.FindIndex(s => s.EndTimeSeconds >= startSec);
+                    int targetIdx = session.Segments.FindIndex(s => !s.IsExpired && s.EndTimeSeconds >= startSec);
                     if (targetIdx < 0) targetIdx = Math.Max(0, session.Segments.Count - 1);
 
-                    if (session.SeekAnchorIndex == -1 || Math.Abs(session.LastAnchorStartSec - startSec) > 1.0)
+                    bool isNewSeekNonce = !string.IsNullOrEmpty(seekNonce) && !string.Equals(session.LastSeekNonce, seekNonce, StringComparison.Ordinal);
+                    if (session.SeekAnchorIndex == -1 || Math.Abs(session.LastAnchorStartSec - startSec) > 0.1 || isNewSeekNonce)
                     {
                         session.SeekAnchorIndex = targetIdx;
+                        session.LastRequestedSegmentIndex = targetIdx;
                         session.SeekAnchorTicks = session.IsPaused && session.PausedAtTicks > 0 ? session.PausedAtTicks : DateTime.UtcNow.Ticks;
                         session.LastAnchorStartSec = startSec;
+                        session.LastSeekNonce = seekNonce ?? "";
                     }
 
-                    long refTicks = session.IsPaused && session.PausedAtTicks > 0 ? session.PausedAtTicks : DateTime.UtcNow.Ticks;
-                    double elapsed = Math.Max(0, (refTicks - session.SeekAnchorTicks) / (double)TimeSpan.TicksPerSecond);
+                    // Advance window according to mpv's actual requested segment index (never outrun buffering)
+                    int cursorBasedStart = session.LastRequestedSegmentIndex >= session.SeekAnchorIndex
+                        ? Math.Max(session.SeekAnchorIndex, session.LastRequestedSegmentIndex - 3)
+                        : session.SeekAnchorIndex;
+                    int windowStart = Math.Clamp(cursorBasedStart, 0, Math.Max(0, session.Segments.Count - 1));
 
-                    int windowStart = Math.Clamp(session.SeekAnchorIndex, 0, Math.Max(0, session.Segments.Count - 1));
-                    double accumSec = 0;
-                    while (windowStart < session.Segments.Count - 1)
-                    {
-                        double segDur = Math.Max(0.5, session.Segments[windowStart].DurationSeconds);
-                        if (accumSec + segDur > elapsed) break;
-                        accumSec += segDur;
-                        windowStart++;
-                    }
-
-                    if (!session.IsPaused && (windowStart >= session.Segments.Count - 3 || windowStart < session.SeekAnchorIndex))
+                    if (!session.IsPaused && session.LastRequestedSegmentIndex >= session.Segments.Count - 2)
                     {
                         session.SeekAnchorIndex = -1;
-                        segmentsToServe = session.Segments.TakeLast(14).ToList();
+                        session.LastRequestedSegmentIndex = -1;
+                        session.LastSeekNonce = string.Empty;
+                        segmentsToServe = session.Segments.Where(s => !s.IsExpired).TakeLast(14).ToList();
                     }
                     else
                     {
-                        segmentsToServe = session.Segments.Skip(windowStart).Take(16).ToList();
+                        segmentsToServe = session.Segments.Skip(windowStart).Where(s => !s.IsExpired).Take(16).ToList();
                     }
                 }
                 else
                 {
-                    segmentsToServe = session.Segments.TakeLast(14).ToList();
+                    session.SeekAnchorIndex = -1;
+                    session.LastRequestedSegmentIndex = -1;
+                    session.LastSeekNonce = string.Empty;
+                    segmentsToServe = session.Segments.Where(s => !s.IsExpired).TakeLast(14).ToList();
                 }
 
                 long firstSeq = segmentsToServe.Count > 0 ? segmentsToServe[0].SequenceNumber : 0;
+                int firstDiscSeq = segmentsToServe.Count > 0 ? segmentsToServe[0].DiscontinuitySequence : session.CurrentDiscontinuitySequence;
+                sb.Append($"#EXT-X-DISCONTINUITY-SEQUENCE:{firstDiscSeq}\r\n");
                 sb.Append($"#EXT-X-MEDIA-SEQUENCE:{firstSeq}\r\n");
 
                 string encodedSession = WebUtility.UrlEncode(session.SessionId);
@@ -847,6 +1064,19 @@ namespace StreamMesh.Core.Media
                 ApplyRequestHeaders(request, session, referer ?? session?.CustomReferer);
 
                 using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+                if (response.StatusCode == HttpStatusCode.NotFound || response.StatusCode == HttpStatusCode.Gone)
+                {
+                    if (session != null)
+                    {
+                        lock (session.SyncLock)
+                        {
+                            foreach (var seg in session.Segments.Where(s => string.Equals(s.Url, url, StringComparison.Ordinal)))
+                                seg.IsExpired = true;
+                        }
+                    }
+                    return null;
+                }
+
                 response.EnsureSuccessStatusCode();
 
                 byte[] bytes = await response.Content.ReadAsByteArrayAsync(cts.Token).ConfigureAwait(false);

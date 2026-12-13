@@ -458,9 +458,26 @@ namespace StreamMesh.Core.Media
                             }
                         }
 
-                        // tvg-language
+                        // tvg-language / tvg-country
                         var langMatch = System.Text.RegularExpressions.Regex.Match(sanitizedLine, @"(?:tvg-language|tvg-lang|language)=[""']([^""']+)[""']", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                         if (langMatch.Success) current.Language = langMatch.Groups[1].Value.Trim();
+                        if (string.IsNullOrWhiteSpace(current.Language) || string.Equals(current.Language, "und", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var countryMatch = System.Text.RegularExpressions.Regex.Match(sanitizedLine, @"tvg-country=[""']([^""']+)[""']", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                            if (countryMatch.Success)
+                            {
+                                string cc = countryMatch.Groups[1].Value.Split(',', ';')[0].Trim().ToLowerInvariant();
+                                if (cc.Length == 2)
+                                {
+                                    current.Language = cc switch
+                                    {
+                                        "gb" or "uk" or "us" or "au" or "ca" or "nz" or "ie" => "en",
+                                        "at" or "ch" => "de",
+                                        _ => cc
+                                    };
+                                }
+                            }
+                        }
 
                         // Group Title
                         var groupMatch = System.Text.RegularExpressions.Regex.Match(sanitizedLine, @"group-title=[""']([^""']+)[""']", System.Text.RegularExpressions.RegexOptions.IgnoreCase);

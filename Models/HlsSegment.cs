@@ -13,7 +13,10 @@ namespace StreamMesh.Models
         public double StartTimeSeconds { get; set; }
         public double EndTimeSeconds => StartTimeSeconds + DurationSeconds;
         public long SequenceNumber { get; set; }
+        public long UpstreamSequenceNumber { get; set; } = -1;
+        public int DiscontinuitySequence { get; set; }
         public DateTime? ProgramDateTime { get; set; }
         public bool HasDiscontinuity { get; set; }
+        public bool IsExpired { get; set; }
     }
 }

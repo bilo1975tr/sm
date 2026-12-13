@@ -219,34 +219,92 @@ namespace StreamMesh.Core.Media
             return true;
         }
 
+        private static bool MatchesCountryOrLangTag(string name, string cat, string group, string lang, string tag)
+        {
+            if (string.IsNullOrWhiteSpace(tag)) return false;
+
+            if (name.Contains($"[{tag}]") || name.Contains($"[ {tag} ]") ||
+                name.Contains($"({tag})") || name.Contains($"( {tag} )") ||
+                name.Contains($"|{tag}|") || name.Contains($"| {tag} |") ||
+                name.StartsWith($"{tag}:") || name.StartsWith($"{tag} -") ||
+                name.StartsWith($"{tag}•") || name.StartsWith($"{tag} |") ||
+                name.EndsWith($" {tag}") ||
+                group.Contains($"[{tag}]") || group.Contains($"({tag})") ||
+                cat.Contains($"[{tag}]") || cat.Contains($"({tag})"))
+            {
+                return true;
+            }
+
+            switch (tag)
+            {
+                case "de":
+                    return lang is "de" or "deu" or "ger" ||
+                           group.Contains("deutsch") || group.Contains("germany") || group.Contains("almanya") ||
+                           cat.Contains("deutsch") || cat.Contains("germany") || cat.Contains("almanya");
+                case "tr":
+                    return lang is "tr" or "tur" ||
+                           group.Contains("turk") || group.Contains("türk") ||
+                           cat.Contains("turk") || cat.Contains("türk");
+                case "en":
+                case "uk":
+                case "gb":
+                case "us":
+                    if (tag == "en" && (lang is "en" or "eng" || group.Contains("english") || cat.Contains("english")))
+                        return true;
+                    if (tag is "uk" or "gb" && (lang is "gb" or "uk" || group.Contains("united kingdom") || group.Contains("uk ") || group == "uk" || cat.Contains("united kingdom")))
+                        return true;
+                    if (tag == "us" && (lang == "us" || group.Contains("united states") || group.Contains("usa") || cat.Contains("usa")))
+                        return true;
+                    return false;
+                case "fr":
+                    return lang is "fr" or "fra" or "fre" || group.Contains("france") || group.Contains("french") || cat.Contains("france");
+                case "es":
+                    return lang is "es" or "spa" || group.Contains("spain") || group.Contains("españa") || group.Contains("espana") || cat.Contains("spain");
+                case "it":
+                    return lang is "it" or "ita" || group.Contains("italy") || group.Contains("italia") || cat.Contains("italy");
+                case "ru":
+                    return lang is "ru" or "rus" || group.Contains("russia") || cat.Contains("russia");
+                case "nl":
+                    return lang is "nl" or "nld" or "dut" || group.Contains("netherlands") || group.Contains("holland") || cat.Contains("netherlands");
+                case "pl":
+                    return lang is "pl" or "pol" || group.Contains("poland") || cat.Contains("poland");
+                case "pt":
+                    return lang is "pt" or "por" || group.Contains("portugal") || group.Contains("brazil") || cat.Contains("portugal");
+                case "ar":
+                    return lang is "ar" or "ara" || group.Contains("arab") || cat.Contains("arab");
+                case "az":
+                    return lang is "az" or "aze" || group.Contains("azerbaijan") || group.Contains("azerbaycan");
+                case "ro":
+                    return lang is "ro" or "ron" or "rum" || group.Contains("romania");
+                case "gr":
+                case "el":
+                    return lang is "el" or "gre" or "ell" || group.Contains("greece");
+                default:
+                    return !string.IsNullOrEmpty(lang) && lang == tag;
+            }
+        }
+
         private static bool MatchesSingleTerm(string name, string cat, string group, string link, string lang, string term)
         {
             if (string.IsNullOrWhiteSpace(term)) return true;
 
             // 1. Köşeli veya parantezli etiket aramaları: [de], (de), [tr], [4k], vb.
-            if (term.StartsWith("[") && term.EndsWith("]"))
+            if ((term.StartsWith("[") && term.EndsWith("]")) || (term.StartsWith("(") && term.EndsWith(")")))
             {
-                string innerTag = term.Trim('[', ']').Trim();
+                string innerTag = term.Trim('[', ']', '(', ')').Trim();
                 if (string.IsNullOrWhiteSpace(innerTag)) return false;
 
-                if (name.Contains(term) || name.Contains($"[{innerTag}]") || name.Contains($"[ {innerTag} ]") ||
-                    group.Contains(term) || group.Contains($"[{innerTag}]") ||
-                    cat.Contains(term) || cat.Contains($"[{innerTag}]"))
-                {
+                if (name.Contains(term) || group.Contains(term) || cat.Contains(term))
                     return true;
-                }
 
-                return false;
-            }
+                if (MatchesCountryOrLangTag(name, cat, group, lang, innerTag))
+                    return true;
 
-            if (term.StartsWith("(") && term.EndsWith(")"))
-            {
-                string innerTag = term.Trim('(', ')').Trim();
-                if (string.IsNullOrWhiteSpace(innerTag)) return false;
-
-                if (name.Contains(term) || name.Contains($"({innerTag})") || name.Contains($"( {innerTag} )") ||
-                    group.Contains(term) || group.Contains($"({innerTag})") ||
-                    cat.Contains(term) || cat.Contains($"({innerTag})"))
+                // Teknik etiketler ([4k], [fhd], [uhd], [hd]) için kelime eşleşmesi
+                if (innerTag.Length >= 2 &&
+                    innerTag is not ("de" or "tr" or "fr" or "es" or "it" or "en" or "ru" or "nl" or "pl" or "pt" or "ar" or "az" or "uk" or "us" or "gb") &&
+                    (Regex.IsMatch(name, $@"\b{Regex.Escape(innerTag)}\b", RegexOptions.IgnoreCase) ||
+                     Regex.IsMatch(group, $@"\b{Regex.Escape(innerTag)}\b", RegexOptions.IgnoreCase)))
                 {
                     return true;
                 }
@@ -261,49 +319,31 @@ namespace StreamMesh.Core.Media
                 return name.Contains(exact) || group.Contains(exact) || cat.Contains(exact);
             }
 
-            // 2. Kısa kodlar (<= 3 karakter, örn. "de", "tr", "fr", "es", "it", "4k", "hd")
+            // 2. Kısa kodlar (<= 3 karakter, örn. "de", "tr", "fr", "trt", "rtl", "sky", "4k", "hd")
             if (term.Length <= 3)
             {
-                if (name.Contains($"[{term}]") || name.Contains($"({term})") || 
-                    name.Contains($"|{term}|") || name.Contains($"| {term} |") ||
-                    name.StartsWith($"{term}:") || name.StartsWith($"{term} -") ||
-                    group.Contains($"[{term}]") || group.Contains($"({term})") ||
-                    cat.Contains($"[{term}]") || cat.Contains($"({term})"))
+                bool isShortPrepositionOrLangCode = term is "de" or "tr" or "fr" or "es" or "it" or "en" or "da" or "la" or "el" or "al" or "le" or "uk" or "us" or "nl" or "ru" or "pl" or "pt" or "ar" or "az";
+
+                if (term == "de" &&
+                    (name.Contains("liga") || name.Contains("campeones") || name.Contains("deportes") ||
+                     name.Contains("copa") || name.Contains("tour") || name.Contains("france") ||
+                     name.Contains("espana") || name.Contains("movistar")) &&
+                    !name.Contains("[de]") && !name.Contains("(de)") && lang is not ("de" or "deu" or "ger"))
+                {
+                    return false;
+                }
+
+                if (MatchesCountryOrLangTag(name, cat, group, lang, term))
                 {
                     return true;
                 }
 
-                if (term == "de")
+                if (!isShortPrepositionOrLangCode)
                 {
-                    if (name.Contains("liga") || name.Contains("campeones") || name.Contains("deportes") || 
-                        name.Contains("copa") || name.Contains("tour") || name.Contains("france") || 
-                        name.Contains("espana") || name.Contains("movistar"))
-                    {
-                        return false;
-                    }
-
-                    if (group.Contains("deutsch") || group.Contains("germany") || 
-                        cat.Contains("deutsch") || cat.Contains("germany") || 
-                        lang.Contains("de") || lang.Contains("ger"))
-                    {
-                        return true;
-                    }
-                }
-                else if (term == "tr")
-                {
-                    if (group.Contains("turk") || cat.Contains("turk") || lang.Contains("tr") || lang.Contains("tur"))
-                        return true;
-                }
-                else if (term == "fr")
-                {
-                    if (group.Contains("france") || cat.Contains("france") || lang.Contains("fr") || lang.Contains("fra"))
-                        return true;
-                }
-
-                if (term != "de" && term != "fr" && term != "es" && term != "it" && term != "en" && term != "da")
-                {
-                    if (Regex.IsMatch(name, $@"\b{Regex.Escape(term)}\b", RegexOptions.IgnoreCase) ||
-                        Regex.IsMatch(group, $@"\b{Regex.Escape(term)}\b", RegexOptions.IgnoreCase))
+                    // 3 harfli kanal adları ("trt", "rtl", "sky", "ard", "zdf", "atv", "ntv") -> "TRT1", "TRTSpor", "RTL2" gibi önekleri de yakala
+                    if (Regex.IsMatch(name, $@"\b{Regex.Escape(term)}", RegexOptions.IgnoreCase) ||
+                        Regex.IsMatch(group, $@"\b{Regex.Escape(term)}", RegexOptions.IgnoreCase) ||
+                        Regex.IsMatch(cat, $@"\b{Regex.Escape(term)}", RegexOptions.IgnoreCase))
                     {
                         return true;
                     }

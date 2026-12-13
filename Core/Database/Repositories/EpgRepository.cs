@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,6 +19,29 @@ namespace StreamMesh.Core.Database.Repositories
         {
             _connectionString = connectionString;
             _dbLock = dbLock;
+        }
+
+        private static string FormatDbUtc(DateTime dt)
+        {
+            DateTime utc = dt.Kind switch
+            {
+                DateTimeKind.Utc => dt,
+                DateTimeKind.Local => dt.ToUniversalTime(),
+                _ => DateTime.SpecifyKind(dt, DateTimeKind.Local).ToUniversalTime()
+            };
+            return utc.ToString("yyyy-MM-ddTHH:mm:ss'Z'", CultureInfo.InvariantCulture);
+        }
+
+        private static bool TryParseDbLocal(string? raw, out DateTime localTime)
+        {
+            localTime = DateTime.MinValue;
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+            if (DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var dto))
+            {
+                localTime = dto.ToLocalTime().DateTime;
+                return true;
+            }
+            return false;
         }
 
         public async Task SaveEpgProgramsAsync(List<EpgProgram> programs)
@@ -45,8 +69,8 @@ namespace StreamMesh.Core.Database.Repositories
                         pName.Value = prog.ChannelName ?? "";
                         pTitle.Value = prog.Title ?? "";
                         pDesc.Value = prog.Description ?? "";
-                        pStart.Value = prog.StartTime.ToString("o");
-                        pEnd.Value = prog.EndTime.ToString("o");
+                        pStart.Value = FormatDbUtc(prog.StartTime);
+                        pEnd.Value = FormatDbUtc(prog.EndTime);
                         pSrc.Value = prog.SourceUrl ?? "";
                         cmd.ExecuteNonQuery();
                     }
@@ -65,7 +89,7 @@ namespace StreamMesh.Core.Database.Repositories
                 {
                     await connection.OpenAsync();
                     var cmd = connection.CreateCommand();
-                    string limit = DateTime.Now.AddDays(-daysBack).ToString("o");
+                    string limit = FormatDbUtc(DateTime.UtcNow.AddDays(-daysBack));
                     cmd.CommandText = "DELETE FROM EpgPrograms WHERE EndTime < @limit";
                     cmd.Parameters.AddWithValue("@limit", limit);
                     int count = await cmd.ExecuteNonQueryAsync();
@@ -229,7 +253,7 @@ namespace StreamMesh.Core.Database.Repositories
                     string sql;
                     if (includeCurrentProgram)
                     {
-                        cmd.Parameters.AddWithValue("@now", DateTime.Now.ToString("o"));
+                        cmd.Parameters.AddWithValue("@now", FormatDbUtc(DateTime.UtcNow));
                         sql = $@"
                             WITH matched AS (
                                 SELECT DISTINCT ec.EpgId, ec.Name, ec.SourceUrl
@@ -327,9 +351,9 @@ namespace StreamMesh.Core.Database.Repositories
                 await connection.OpenAsync();
                 var shifts = GetSourceTimeShifts(connection);
                 var cmd = connection.CreateCommand();
-                var now = DateTime.Now;
-                var startWin = now.AddHours(-6).ToString("o");
-                var endWin = now.AddHours(6).ToString("o");
+                var nowUtc = DateTime.UtcNow;
+                var startWin = FormatDbUtc(nowUtc.AddHours(-16));
+                var endWin = FormatDbUtc(nowUtc.AddHours(16));
 
                 cmd.CommandText = "SELECT ChannelName, Title, Description, StartTime, EndTime, SourceUrl FROM EpgPrograms WHERE StartTime <= @EndWin AND EndTime >= @StartWin";
                 cmd.Parameters.AddWithValue("@StartWin", startWin);
@@ -341,9 +365,15 @@ namespace StreamMesh.Core.Database.Repositories
                     string srcUrl = reader.IsDBNull(5) ? "" : reader.GetString(5);
                     int shift = shifts.TryGetValue(srcUrl, out int s) ? s : 0;
 
-                    var ep = new EpgProgram { ChannelName = reader.GetString(0), Title = reader.GetString(1), Description = reader.GetString(2), SourceUrl = srcUrl };
-                    if (DateTime.TryParse(reader.GetString(3), out DateTime st)) ep.StartTime = st.AddHours(shift);
-                    if (DateTime.TryParse(reader.GetString(4), out DateTime et)) ep.EndTime = et.AddHours(shift);
+                    var ep = new EpgProgram
+                    {
+                        ChannelName = reader.GetString(0),
+                        Title = reader.IsDBNull(1) ? "" : reader.GetString(1),
+                        Description = reader.IsDBNull(2) ? "" : reader.GetString(2),
+                        SourceUrl = srcUrl
+                    };
+                    if (TryParseDbLocal(reader.IsDBNull(3) ? null : reader.GetString(3), out DateTime st)) ep.StartTime = st.AddHours(shift);
+                    if (TryParseDbLocal(reader.IsDBNull(4) ? null : reader.GetString(4), out DateTime et)) ep.EndTime = et.AddHours(shift);
                     list.Add(ep);
                 }
             }
@@ -358,8 +388,8 @@ namespace StreamMesh.Core.Database.Repositories
                 await connection.OpenAsync().ConfigureAwait(false);
                 var shifts = GetSourceTimeShifts(connection);
                 var cmd = connection.CreateCommand();
-                var startWin = start.AddHours(-4).ToString("o");
-                var endWin = end.AddHours(4).ToString("o");
+                var startWin = FormatDbUtc(start.AddHours(-14));
+                var endWin = FormatDbUtc(end.AddHours(14));
 
                 cmd.CommandText = "SELECT ChannelName, Title, Description, StartTime, EndTime, SourceUrl FROM EpgPrograms WHERE StartTime <= @EndWin AND EndTime >= @StartWin ORDER BY StartTime ASC LIMIT 12000";
                 cmd.Parameters.AddWithValue("@StartWin", startWin);
@@ -378,8 +408,8 @@ namespace StreamMesh.Core.Database.Repositories
                         Description = reader.IsDBNull(2) ? "" : reader.GetString(2),
                         SourceUrl = srcUrl
                     };
-                    if (DateTime.TryParse(reader.GetString(3), out DateTime st)) ep.StartTime = st.AddHours(shift);
-                    if (DateTime.TryParse(reader.GetString(4), out DateTime et)) ep.EndTime = et.AddHours(shift);
+                    if (TryParseDbLocal(reader.IsDBNull(3) ? null : reader.GetString(3), out DateTime st)) ep.StartTime = st.AddHours(shift);
+                    if (TryParseDbLocal(reader.IsDBNull(4) ? null : reader.GetString(4), out DateTime et)) ep.EndTime = et.AddHours(shift);
 
                     if (ep.EndTime >= start && ep.StartTime <= end)
                     {
@@ -402,9 +432,9 @@ namespace StreamMesh.Core.Database.Repositories
             {
                 await connection.OpenAsync();
                 var shifts = GetSourceTimeShifts(connection);
-                var now = DateTime.Now;
-                var startWin = now.AddHours(-12).ToString("o");
-                var endWin = now.AddHours(48).ToString("o");
+                var nowUtc = DateTime.UtcNow;
+                var startWin = FormatDbUtc(nowUtc.AddHours(-18));
+                var endWin = FormatDbUtc(nowUtc.AddHours(54));
 
                 // Chunk names into batches of 80 (80 * 4 = 320 OR conditions, well below SQLite 1000 limit)
                 const int chunkSize = 80;
@@ -430,9 +460,15 @@ namespace StreamMesh.Core.Database.Repositories
                         string srcUrl = reader.IsDBNull(5) ? "" : reader.GetString(5);
                         int shift = shifts.TryGetValue(srcUrl, out int s) ? s : 0;
 
-                        var ep = new EpgProgram { ChannelName = reader.GetString(0), Title = reader.GetString(1), Description = reader.GetString(2), SourceUrl = srcUrl };
-                        if (DateTime.TryParse(reader.GetString(3), out DateTime st)) ep.StartTime = st.AddHours(shift);
-                        if (DateTime.TryParse(reader.GetString(4), out DateTime et)) ep.EndTime = et.AddHours(shift);
+                        var ep = new EpgProgram
+                        {
+                            ChannelName = reader.GetString(0),
+                            Title = reader.IsDBNull(1) ? "" : reader.GetString(1),
+                            Description = reader.IsDBNull(2) ? "" : reader.GetString(2),
+                            SourceUrl = srcUrl
+                        };
+                        if (TryParseDbLocal(reader.IsDBNull(3) ? null : reader.GetString(3), out DateTime st)) ep.StartTime = st.AddHours(shift);
+                        if (TryParseDbLocal(reader.IsDBNull(4) ? null : reader.GetString(4), out DateTime et)) ep.EndTime = et.AddHours(shift);
                         list.Add(ep);
                     }
                 }

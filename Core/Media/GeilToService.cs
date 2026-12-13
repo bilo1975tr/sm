@@ -154,8 +154,7 @@ namespace StreamMesh.Core.Media
                 AllowAutoRedirect = true,
                 MaxAutomaticRedirections = 8,
                 UseCookies = true,
-                CookieContainer = followCookies,
-                ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+                CookieContainer = followCookies
             };
             _handshakeClient = new HttpClient(followHandler) { Timeout = TimeSpan.FromSeconds(12) };
 
@@ -165,8 +164,7 @@ namespace StreamMesh.Core.Media
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
                 AllowAutoRedirect = false,
                 UseCookies = true,
-                CookieContainer = noRedirectCookies,
-                ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+                CookieContainer = noRedirectCookies
             };
             _handshakeNoRedirectClient = new HttpClient(noRedirectHandler) { Timeout = TimeSpan.FromSeconds(12) };
         }

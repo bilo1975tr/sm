@@ -617,14 +617,17 @@ namespace StreamMesh.Core.Database.Repositories
         public void DeleteChannelById(string channelId)
         {
             if (string.IsNullOrEmpty(channelId)) return;
-            using (var connection = new SqliteConnection(_connectionString))
+            _dbLock.Wait();
+            try
             {
+                using var connection = new SqliteConnection(_connectionString);
                 connection.Open();
-                var cmd = connection.CreateCommand();
+                using var cmd = connection.CreateCommand();
                 cmd.CommandText = "DELETE FROM Channels WHERE Id = @id";
                 cmd.Parameters.AddWithValue("@id", channelId);
                 cmd.ExecuteNonQuery();
             }
+            finally { _dbLock.Release(); }
         }
 
         public async Task DeleteChannelsAsync(List<string> ids)
@@ -690,9 +693,11 @@ namespace StreamMesh.Core.Database.Repositories
             LogService.LogInfo("ChannelRepository: Global aggregation and cleanup starting...");
             try
             {
-                using (var connection = new SqliteConnection(_connectionString))
+                await _dbLock.WaitAsync().ConfigureAwait(false);
+                try
                 {
-                    await connection.OpenAsync();
+                    using var connection = new SqliteConnection(_connectionString);
+                    await connection.OpenAsync().ConfigureAwait(false);
                     using var cmd = connection.CreateCommand();
                     cmd.CommandText = @"
                         DELETE FROM Channels
@@ -706,12 +711,13 @@ namespace StreamMesh.Core.Database.Repositories
                            OR Url LIKE '%var %'
                            OR Url LIKE '%function%';
                     ";
-                    int purged = await cmd.ExecuteNonQueryAsync();
+                    int purged = await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
                     if (purged > 0)
                     {
                         LogService.LogInfo($"ChannelRepository: Purged {purged} corrupt/non-stream channels from database.");
                     }
                 }
+                finally { _dbLock.Release(); }
             }
             catch (Exception ex)
             {

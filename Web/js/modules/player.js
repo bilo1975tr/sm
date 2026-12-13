@@ -6,8 +6,11 @@ import { switchMediaTab } from './categoryFilter.js';
 
 let videoEventsBound = false;
 let lastSavedProgressAt = 0;
+let activePlaybackToken = 0;
+let syncWatchdogTimer = null;
 
 const CONTINUE_STORAGE_KEY = 'streammesh_continue_watching';
+const DIRECT_MEDIA_EXT_REGEX = /\.(mp4|m4v|mkv|webm|mov|avi|ogg)(\?|$)/i;
 
 export function initContinueWatching() {
     try {
@@ -61,6 +64,20 @@ function getVideoElement() {
     return document.getElementById('playerVideo');
 }
 
+function stopSyncWatchdog() {
+    if (syncWatchdogTimer !== null) {
+        clearInterval(syncWatchdogTimer);
+        syncWatchdogTimer = null;
+    }
+}
+
+function clearTransientVideoHandlers(video) {
+    if (!video) return;
+    video.onloadeddata = null;
+    video.onloadedmetadata = null;
+    video.onerror = null;
+}
+
 function syncTransportButtons(video) {
     const playPauseBtn = document.getElementById('playPauseBtn');
     const muteBtn = document.getElementById('muteBtn');
@@ -80,10 +97,24 @@ function bindVideoStateEvents(video) {
     video.addEventListener('volumechange', () => syncTransportButtons(video));
 }
 
+function isDirectMediaFile(streamUrl, channel) {
+    const cleanUrl = (streamUrl || '').split('#')[0];
+    if (DIRECT_MEDIA_EXT_REGEX.test(cleanUrl) && !cleanUrl.toLowerCase().includes('.m3u8')) {
+        return true;
+    }
+    if (channel && !channel.isLive && channel.url && DIRECT_MEDIA_EXT_REGEX.test(channel.url) && !channel.url.toLowerCase().includes('.m3u8')) {
+        return true;
+    }
+    return false;
+}
+
 /**
- * Initiates playback with intelligent candidate failover.
+ * Initiates playback with intelligent candidate failover and A/V sync stabilization.
  */
 export function playMedia(ch) {
+    const playbackToken = ++activePlaybackToken;
+    stopSyncWatchdog();
+
     appState.activeChannel = ch;
     recordWatchHistory(ch);
     if (window.renderChannelList) window.renderChannelList();
@@ -120,7 +151,7 @@ export function playMedia(ch) {
         activeSub.innerHTML = `Kategori: <strong>${escapeHtml(ch.group || ch.category)}</strong> • ${escapeHtml(ch.quality)} • ${escapeHtml(ch.sourceType)}`;
     }
     if (liveTagText) liveTagText.innerText = ch.isLive ? 'CANLI YAYIN' : 'VOD VİDEO';
-    if (resolutionBadge) resolutionBadge.innerText = ch.quality + ' · ' + (ch.url && ch.url.endsWith('.mp4') ? 'MP4' : 'HLS/VOD');
+    if (resolutionBadge) resolutionBadge.innerText = ch.quality + ' · ' + (ch.url && DIRECT_MEDIA_EXT_REGEX.test(ch.url) ? 'MP4' : 'HLS/VOD');
 
     if (epgNowTitle) epgNowTitle.innerText = ch.epg || (ch.isLive ? 'Canlı Yayın' : ch.name);
     if (epgNowTime) epgNowTime.innerText = ch.epgTime ? `(${ch.epgTime})` : '';
@@ -130,13 +161,15 @@ export function playMedia(ch) {
             : (ch.isLive ? 'Sonraki: Yayın Akışı' : 'İsteğe Bağlı İçerik (VOD)');
     }
 
-    // Clean previous Hls.js instance
+    // Clean previous Hls.js instance and transient handlers
     if (appState.hlsInstance) {
-        try { appState.hlsInstance.destroy(); } catch (e) {}
+        try { appState.hlsInstance.destroy(); } catch {}
         appState.hlsInstance = null;
     }
 
+    clearTransientVideoHandlers(video);
     video.pause();
+    video.playbackRate = 1.0;
     video.removeAttribute('src');
     video.load();
     syncTransportButtons(video);
@@ -153,30 +186,55 @@ export function playMedia(ch) {
     if (title) title.innerText = 'Yayın Başlatılıyor...';
     if (desc) desc.innerText = `${ch.name} akış kaynağı hazırlanıyor...`;
 
-    // Build priority stream candidates list
+    // Build priority stream candidates list (deduplicated)
     const candidates = [];
+    const seenCandidates = new Set();
+    const addCandidate = (u) => {
+        if (!u || typeof u !== 'string') return;
+        const trimmed = u.trim();
+        if (!trimmed || seenCandidates.has(trimmed)) return;
+        seenCandidates.add(trimmed);
+        candidates.push(trimmed);
+    };
 
-    // 1. AceStream handling
     const isLoopbackClient = window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+    const isHttpsPage = window.location.protocol === 'https:';
+
     if (ch.sourceType === 'ACESTREAM' || (ch.url && ch.url.startsWith('acestream://'))) {
         let hash = (ch.url || '').replace('acestream://', '').trim();
         if (hash.includes('infohash=')) {
             hash = hash.split('infohash=')[1].split('&')[0];
         }
-        if (ch.streamUrl) candidates.push(ch.streamUrl);
+        addCandidate(ch.streamUrl);
         if (isLoopbackClient && hash) {
-            candidates.push(`http://127.0.0.1:6878/ace/getstream?infohash=${encodeURIComponent(hash)}`);
+            addCandidate(`http://127.0.0.1:6878/ace/getstream?infohash=${encodeURIComponent(hash)}`);
         }
     } else {
-        // 2. Regular TV / VOD
-        if (ch.streamUrl) candidates.push(ch.streamUrl);
-        if (ch.url && ch.url !== ch.streamUrl && !ch.url.includes('127.0.0.1')) candidates.push(ch.url);
-        if (ch.url) candidates.push(`/api/proxy?url=${encodeURIComponent(ch.url)}`);
+        const rawUrl = (ch.url || '').trim();
+        const isDirectHttps = rawUrl.startsWith('https://') && !rawUrl.includes('127.0.0.1') && !rawUrl.includes('localhost');
+        const isSafeDirect = rawUrl && (!isHttpsPage || isDirectHttps) && !rawUrl.includes('127.0.0.1');
+
+        // Prefer direct HTTPS CDN when CORS is open (eliminates proxy jitter & double buffering hop)
+        if (isDirectHttps) {
+            addCandidate(rawUrl);
+        }
+        addCandidate(ch.streamUrl);
+        if (isSafeDirect) {
+            addCandidate(rawUrl);
+        }
+        if (rawUrl && !rawUrl.startsWith('/')) {
+            addCandidate(`/api/proxy?url=${encodeURIComponent(rawUrl)}`);
+        }
     }
 
     let candidateIndex = 0;
 
+    function isStale() {
+        return playbackToken !== activePlaybackToken;
+    }
+
     function hideOverlay() {
+        if (isStale()) return;
         const ov = document.getElementById('playerOverlay');
         if (ov) {
             ov.style.display = 'none';
@@ -185,6 +243,7 @@ export function playMedia(ch) {
     }
 
     video.onplaying = () => {
+        if (isStale()) return;
         hideOverlay();
         syncTransportButtons(video);
         const saved = appState.continueWatchingMap.get(ch.id);
@@ -192,8 +251,11 @@ export function playMedia(ch) {
             try { video.currentTime = saved.lastTimeSec; } catch {}
         }
     };
-    video.oncanplay = () => hideOverlay();
+    video.oncanplay = () => {
+        if (!isStale()) hideOverlay();
+    };
     video.ontimeupdate = () => {
+        if (isStale()) return;
         if (video.currentTime > 0) hideOverlay();
         if (!ch.isLive && video.currentTime > 5) {
             const nowMs = Date.now();
@@ -205,35 +267,114 @@ export function playMedia(ch) {
     };
 
     function startPlaybackWithGracefulFallback() {
+        if (isStale()) return;
         video.play().then(() => {
+            if (isStale()) return;
             hideOverlay();
             syncTransportButtons(video);
         }).catch(err => {
+            if (isStale()) return;
             console.warn('[StreamMesh Player] Sesli otomatik oynatma kısıtlandı, sessiz deneniyor...', err);
             video.muted = true;
             syncTransportButtons(video);
             video.play().then(() => {
+                if (isStale()) return;
                 hideOverlay();
                 syncTransportButtons(video);
                 showToast('Otomatik oynatma için ses kısıldı. Açmak için [🔊 Ses] butonuna dokunun.');
-            }).catch(handleAutoplayBlock);
+            }).catch(() => {
+                if (!isStale()) handleAutoplayBlock();
+            });
         });
     }
 
+    function startSyncWatchdog(hlsInstance) {
+        stopSyncWatchdog();
+        let lastObservedTime = -1;
+        let stalledTicks = 0;
+
+        syncWatchdogTimer = setInterval(() => {
+            if (isStale() || !video) {
+                stopSyncWatchdog();
+                return;
+            }
+            if (video.paused || video.seeking) {
+                stalledTicks = 0;
+                lastObservedTime = video.currentTime;
+                return;
+            }
+
+            const nowTime = video.currentTime;
+            const buffered = video.buffered;
+
+            // Jump cleanly over small MSE buffer holes that otherwise freeze video while audio moves
+            if (buffered && buffered.length > 0) {
+                let insideBufferedRange = false;
+                let nextRangeStart = null;
+                let maxBufferedEnd = 0;
+
+                for (let i = 0; i < buffered.length; i++) {
+                    const start = buffered.start(i);
+                    const end = buffered.end(i);
+                    if (end > maxBufferedEnd) maxBufferedEnd = end;
+                    if (nowTime >= start - 0.05 && nowTime <= end + 0.05) {
+                        insideBufferedRange = true;
+                    } else if (start > nowTime && (nextRangeStart === null || start < nextRangeStart)) {
+                        nextRangeStart = start;
+                    }
+                }
+
+                if (!insideBufferedRange && nextRangeStart !== null && (nextRangeStart - nowTime) < 2.0) {
+                    try {
+                        video.currentTime = nextRangeStart + 0.05;
+                        stalledTicks = 0;
+                        return;
+                    } catch {}
+                }
+
+                // Detect live-edge stall when buffered frames exist ahead
+                if (Math.abs(nowTime - lastObservedTime) < 0.01 && video.readyState >= 2) {
+                    stalledTicks++;
+                    if (stalledTicks >= 2 && maxBufferedEnd > nowTime + 0.3) {
+                        try {
+                            const jumpTarget = ch.isLive && hlsInstance?.liveSyncPosition
+                                ? Math.min(maxBufferedEnd - 0.5, Math.max(nowTime + 0.25, hlsInstance.liveSyncPosition))
+                                : Math.min(maxBufferedEnd - 0.2, nowTime + 0.25);
+                            video.currentTime = jumpTarget;
+                            stalledTicks = 0;
+                        } catch {}
+                    }
+                } else {
+                    stalledTicks = 0;
+                }
+            }
+
+            lastObservedTime = nowTime;
+        }, 1500);
+    }
+
     function loadDirectVideo(streamUrl, onFail) {
+        if (isStale()) return;
+        clearTransientVideoHandlers(video);
         let loaded = false;
+        let failed = false;
 
         video.onloadeddata = () => {
+            if (isStale() || failed) return;
             loaded = true;
             hideOverlay();
             startPlaybackWithGracefulFallback();
         };
 
         video.onerror = () => {
+            if (isStale() || failed) return;
             const err = video.error;
             const msg = err ? `Hata Kodu: ${err.code}` : 'Video yüklenemedi';
             console.warn('[Native Video Error]', msg);
-            if (!loaded) onFail(msg);
+            if (!loaded) {
+                failed = true;
+                onFail(msg);
+            }
         };
 
         video.src = streamUrl;
@@ -241,89 +382,201 @@ export function playMedia(ch) {
     }
 
     function loadStreamUrl(streamUrl, onFail) {
+        if (isStale()) return;
+        stopSyncWatchdog();
+        clearTransientVideoHandlers(video);
+
         if (appState.hlsInstance) {
-            try { appState.hlsInstance.destroy(); } catch (e) {}
+            try { appState.hlsInstance.destroy(); } catch {}
             appState.hlsInstance = null;
         }
 
-        const isExplicitDirectFile = (streamUrl.endsWith('.mp4') || streamUrl.endsWith('.mkv') || streamUrl.endsWith('.webm') || streamUrl.endsWith('.avi')) && !streamUrl.includes('.m3u8');
-        const shouldUseHls = !isExplicitDirectFile && window.Hls && window.Hls.isSupported();
+        const directFile = isDirectMediaFile(streamUrl, ch);
+        const shouldUseHls = !directFile && window.Hls && window.Hls.isSupported();
 
         if (shouldUseHls) {
             let hasResolved = false;
-            appState.hlsInstance = new window.Hls({
-                enableWorker: true,
-                lowLatencyMode: true,
-                manifestLoadingMaxRetry: 4,
-                manifestLoadingRetryDelay: 800,
-                fragLoadingMaxRetry: 4,
-                maxBufferLength: 30,
-                maxMaxBufferLength: 60
-            });
+            let hasFailed = false;
+            let networkRetries = 0;
+            let mediaRetries = 0;
+            let initialAudioSampleRate = null;
+            let sampleRateSwitchCount = 0;
+            let lastMediaRecoverAt = 0;
+            const MAX_FATAL_RETRIES = 3;
 
-            appState.hlsInstance.on(window.Hls.Events.MANIFEST_PARSED, () => {
+            const hls = new window.Hls({
+                enableWorker: true,
+                lowLatencyMode: false,
+                capLevelToPlayerSize: true,
+                abrEwmaDefaultEstimate: 8500000,
+                abrBandWidthFactor: 0.9,
+                abrBandWidthUpFactor: 0.7,
+                stretchShortVideoTrack: true,
+                maxAudioFramesDrift: 1,
+                forceKeyFrameOnDiscontinuity: true,
+                liveSyncDurationCount: 3,
+                liveMaxLatencyDurationCount: 8,
+                backBufferLength: 45,
+                maxBufferLength: 24,
+                maxMaxBufferLength: 45,
+                maxBufferHole: 0.4,
+                highBufferWatchdogPeriod: 2,
+                nudgeOffset: 0.1,
+                nudgeMaxRetry: 5,
+                appendErrorMaxRetry: 4,
+                manifestLoadingMaxRetry: 3,
+                manifestLoadingRetryDelay: 600,
+                fragLoadingMaxRetry: 4
+            });
+            appState.hlsInstance = hls;
+
+            const failOnce = (reason) => {
+                if (hasFailed || isStale()) return;
+                hasFailed = true;
+                stopSyncWatchdog();
+                if (appState.hlsInstance === hls) {
+                    appState.hlsInstance = null;
+                }
+                try { hls.destroy(); } catch {}
+                onFail(reason);
+            };
+
+            hls.on(window.Hls.Events.MANIFEST_PARSED, (event, data) => {
+                if (isStale() || hasFailed) return;
                 hasResolved = true;
-                hideOverlay();
+
+                // Cap preview decoding at 1080p (prevents 1440p 50fps decode frame drops in preview)
+                // and pick a consistent initial level (avoiding 360p 44.1kHz -> 1080p 48kHz sample-rate jumps)
+                const levels = data?.levels || hls.levels || [];
+                if (levels.length > 1) {
+                    let max1080Idx = -1;
+                    let bestHeight = -1;
+                    let bestBitrate = -1;
+                    for (let i = 0; i < levels.length; i++) {
+                        const h = levels[i]?.height || 0;
+                        const bw = levels[i]?.bitrate || 0;
+                        if (h > 0 && h <= 1080) {
+                            if (h > bestHeight || (h === bestHeight && bw > bestBitrate)) {
+                                bestHeight = h;
+                                bestBitrate = bw;
+                                max1080Idx = i;
+                            }
+                        }
+                    }
+                    if (max1080Idx >= 0) {
+                        hls.autoLevelCapping = max1080Idx;
+                        hls.startLevel = max1080Idx;
+                        hls.loadLevel = max1080Idx;
+                    }
+                }
+
+                startSyncWatchdog(hls);
                 startPlaybackWithGracefulFallback();
             });
 
-            appState.hlsInstance.on(window.Hls.Events.FRAG_BUFFERED, () => {
-                hasResolved = true;
-                hideOverlay();
-            });
-
-            appState.hlsInstance.on(window.Hls.Events.FRAG_LOADED, () => {
-                hasResolved = true;
-                hideOverlay();
-            });
-
-            appState.hlsInstance.on(window.Hls.Events.ERROR, (event, data) => {
-                if (data.fatal) {
-                    switch (data.type) {
-                        case window.Hls.ErrorTypes.NETWORK_ERROR:
-                            if (!hasResolved) {
-                                try { appState.hlsInstance.destroy(); } catch (e) {}
-                                appState.hlsInstance = null;
-                                onFail(data.details || 'Ağ Hatası');
-                            } else {
-                                appState.hlsInstance.startLoad();
-                            }
-                            break;
-                        case window.Hls.ErrorTypes.MEDIA_ERROR:
-                            appState.hlsInstance.recoverMediaError();
-                            break;
-                        default:
-                            if (data.details === 'manifestParsingError') {
-                                try { appState.hlsInstance.destroy(); } catch (e) {}
-                                appState.hlsInstance = null;
-                                loadDirectVideo(streamUrl, onFail);
-                                return;
-                            }
-                            if (!hasResolved) {
-                                try { appState.hlsInstance.destroy(); } catch (e) {}
-                                appState.hlsInstance = null;
-                                onFail(data.details || 'HLS Akış Hatası');
-                            }
-                            break;
+            hls.on(window.Hls.Events.FRAG_PARSING_INIT_SEGMENT, (event, data) => {
+                if (isStale() || hasFailed) return;
+                const audioTrack = data?.tracks?.audio;
+                const sr = audioTrack?.metadata?.sampleRate || audioTrack?.sampleRate || null;
+                if (!sr) return;
+                if (initialAudioSampleRate === null) {
+                    initialAudioSampleRate = sr;
+                } else if (sr !== initialAudioSampleRate) {
+                    sampleRateSwitchCount++;
+                    initialAudioSampleRate = sr;
+                    const now = Date.now();
+                    if (sampleRateSwitchCount >= 2 && hls.currentLevel >= 0) {
+                        // Prevent repeated 44.1kHz <-> 48kHz ABR ping-pong on streams with inconsistent variant audio
+                        hls.autoLevelCapping = hls.currentLevel;
+                        hls.nextLevel = hls.currentLevel;
+                    }
+                    if (now - lastMediaRecoverAt > 10000) {
+                        lastMediaRecoverAt = now;
+                        try { hls.recoverMediaError(); } catch {}
                     }
                 }
             });
 
-            appState.hlsInstance.attachMedia(video);
-            appState.hlsInstance.loadSource(streamUrl);
-        } else if (video.canPlayType('application/vnd.apple.mpegurl') && !isExplicitDirectFile) {
-            video.src = streamUrl;
+            hls.on(window.Hls.Events.FRAG_BUFFERED, () => {
+                if (isStale() || hasFailed) return;
+                hasResolved = true;
+                networkRetries = 0;
+                mediaRetries = 0;
+            });
+
+            hls.on(window.Hls.Events.FRAG_LOADED, () => {
+                if (!isStale()) hasResolved = true;
+            });
+
+            hls.on(window.Hls.Events.ERROR, (event, data) => {
+                if (isStale() || hasFailed) return;
+
+                if (!data.fatal) {
+                    if (data.details === 'bufferStalledError' && video.readyState >= 2 && video.buffered?.length > 0 && !video.paused) {
+                        const end = video.buffered.end(video.buffered.length - 1);
+                        if (end > video.currentTime + 0.35) {
+                            try { video.currentTime = Math.min(end - 0.15, video.currentTime + 0.25); } catch {}
+                        }
+                    }
+                    return;
+                }
+
+                switch (data.type) {
+                    case window.Hls.ErrorTypes.NETWORK_ERROR:
+                        if (!hasResolved || networkRetries >= MAX_FATAL_RETRIES) {
+                            failOnce(data.details || 'Ağ Hatası');
+                        } else {
+                            networkRetries++;
+                            hls.startLoad();
+                        }
+                        break;
+                    case window.Hls.ErrorTypes.MEDIA_ERROR:
+                        if (mediaRetries >= MAX_FATAL_RETRIES) {
+                            failOnce(data.details || 'Medya Çözümleme Hatası');
+                        } else {
+                            mediaRetries++;
+                            if (mediaRetries === 2) {
+                                try { hls.swapAudioCodec(); } catch {}
+                            }
+                            hls.recoverMediaError();
+                        }
+                        break;
+                    default:
+                        if (data.details === 'manifestParsingError' && !streamUrl.toLowerCase().includes('.m3u8')) {
+                            if (appState.hlsInstance === hls) {
+                                appState.hlsInstance = null;
+                            }
+                            try { hls.destroy(); } catch {}
+                            hasFailed = true;
+                            loadDirectVideo(streamUrl, onFail);
+                            return;
+                        }
+                        failOnce(data.details || 'HLS Akış Hatası');
+                        break;
+                }
+            });
+
+            hls.attachMedia(video);
+            hls.loadSource(streamUrl);
+        } else if (video.canPlayType('application/vnd.apple.mpegurl') && !directFile) {
             video.onloadedmetadata = () => {
+                if (isStale()) return;
                 hideOverlay();
+                startSyncWatchdog(null);
                 startPlaybackWithGracefulFallback();
             };
-            video.onerror = () => onFail('Safari HLS Hatası');
+            video.onerror = () => {
+                if (!isStale()) onFail('Safari HLS Hatası');
+            };
+            video.src = streamUrl;
+            video.load();
         } else {
             loadDirectVideo(streamUrl, onFail);
         }
     }
 
     function tryNextCandidate(reason) {
+        if (isStale()) return;
         if (candidateIndex >= candidates.length) {
             console.error('All playback candidates exhausted for channel:', ch.name);
             showOverlayError('Yayın Akışı Alınamadı', `${ch.name} kaynağı yanıt vermedi. (${reason || 'Hata'}).`);
@@ -334,6 +587,7 @@ export function playMedia(ch) {
         if (desc) desc.innerText = `Kaynak [${candidateIndex}/${candidates.length}] bağlanıyor...`;
 
         loadStreamUrl(currentUrl, (errReason) => {
+            if (isStale()) return;
             console.warn(`Candidate failed (${errReason}), switching to next...`);
             tryNextCandidate(errReason);
         });
@@ -432,7 +686,14 @@ export function togglePlayPause() {
 export function seekVideo(seconds) {
     const video = getVideoElement();
     if (!video) return;
-    video.currentTime = Math.max(0, video.currentTime + seconds);
+    let minSeek = 0;
+    let maxSeek = Number.isFinite(video.duration) ? video.duration : Infinity;
+    if (video.seekable && video.seekable.length > 0) {
+        minSeek = video.seekable.start(0);
+        maxSeek = video.seekable.end(video.seekable.length - 1);
+    }
+    const target = Math.min(maxSeek, Math.max(minSeek, video.currentTime + seconds));
+    video.currentTime = target;
     showToast(`${seconds > 0 ? '+' : ''}${seconds}s`);
 }
 

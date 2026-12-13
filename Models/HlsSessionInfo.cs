@@ -19,6 +19,7 @@ namespace StreamMesh.Models
         public DateTime StartWallClockTime { get; set; } = DateTime.Now;
         public DateTime LastRefreshedUtc { get; set; } = DateTime.UtcNow;
         public long MediaSequence { get; set; } = 0;
+        public int CurrentDiscontinuitySequence { get; set; } = 0;
         public double TargetDuration { get; set; } = 6.0;
         public bool IsLive { get; set; } = true;
         public CancellationTokenSource? PollerCts { get; set; }
@@ -30,6 +31,8 @@ namespace StreamMesh.Models
         public int SeekAnchorIndex { get; set; } = -1;
         public long SeekAnchorTicks { get; set; } = 0;
         public double LastAnchorStartSec { get; set; } = -1;
+        public int LastRequestedSegmentIndex { get; set; } = -1;
+        public string LastSeekNonce { get; set; } = string.Empty;
         public bool IsPaused { get; set; } = false;
         public long PausedAtTicks { get; set; } = 0;
     }

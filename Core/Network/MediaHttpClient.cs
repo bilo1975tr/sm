@@ -10,7 +10,6 @@ namespace StreamMesh.Core.Network
     public static class MediaHttpClient
     {
         private static readonly HttpClient _client;
-        private static readonly HttpClient _relaxedSslClient;
 
         static MediaHttpClient()
         {
@@ -25,23 +24,10 @@ namespace StreamMesh.Core.Network
             _client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36");
             _client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("*/*"));
             _client.Timeout = TimeSpan.FromSeconds(15);
-
-            var relaxedHandler = new HttpClientHandler
-            {
-                AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate | System.Net.DecompressionMethods.Brotli,
-                AllowAutoRedirect = true,
-                MaxConnectionsPerServer = 50,
-                ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
-            };
-
-            _relaxedSslClient = new HttpClient(relaxedHandler);
-            _relaxedSslClient.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36");
-            _relaxedSslClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("*/*"));
-            _relaxedSslClient.Timeout = TimeSpan.FromSeconds(15);
         }
 
         public static HttpClient Client => _client;
-        public static HttpClient RelaxedSslClient => _relaxedSslClient;
+        public static HttpClient RelaxedSslClient => _client;
 
         public static async Task<string> GetStringAsync(string url, int timeoutSec = 15, CancellationToken ct = default)
         {
@@ -78,7 +64,7 @@ namespace StreamMesh.Core.Network
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(timeoutSec));
 
-            var req = new HttpRequestMessage(HttpMethod.Get, url);
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
             string ua = customUserAgent ?? (url.Contains("get.php") || url.Contains("player_api.php") || url.Contains("type=m3u")
                 ? "IPTVSmartersPro/1.0.0 (Linux;Android 11) StreamMesh/1.0"
                 : "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 StreamMesh/1.0");

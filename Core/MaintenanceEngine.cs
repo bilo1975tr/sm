@@ -46,9 +46,16 @@ namespace StreamMesh.Core
                         "netsh advfirewall firewall add rule name=\"StreamMesh HLS Timeshift\" dir=in action=allow protocol=TCP localport=48931-48950 profile=any & " +
                         "netsh advfirewall firewall add rule name=\"AceStream Ports\" dir=in action=allow protocol=TCP localport=6878,8621 profile=any";
 
-                    RunHiddenCmd(combinedCmd);
-                    db.SetSetting("FirewallConfiguredPath", exePath);
-                    LogService.LogInfo("[FIREWALL] Güvenlik duvarı kuralları başarıyla denetlendi ve kaydedildi.");
+                    int exitCode = RunHiddenCmd(combinedCmd);
+                    if (exitCode == 0)
+                    {
+                        db.SetSetting("FirewallConfiguredPath", exePath);
+                        LogService.LogInfo("[FIREWALL] Güvenlik duvarı kuralları başarıyla denetlendi ve kaydedildi.");
+                    }
+                    else
+                    {
+                        LogService.LogWarning($"[FIREWALL] Güvenlik duvarı kuralları eklenemedi (Çıkış kodu: {exitCode}).");
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -57,7 +64,7 @@ namespace StreamMesh.Core
             });
         }
 
-        private static void RunHiddenCmd(string command)
+        private static int RunHiddenCmd(string command)
         {
             try
             {
@@ -70,9 +77,11 @@ namespace StreamMesh.Core
                     WindowStyle = ProcessWindowStyle.Hidden
                 };
                 using var proc = Process.Start(psi);
-                proc?.WaitForExit(3000);
+                if (proc == null) return -1;
+                if (!proc.WaitForExit(3000)) return -1;
+                return proc.ExitCode;
             }
-            catch { }
+            catch { return -1; }
         }
 
         private static string GetWritableMpvDir()
@@ -455,7 +464,7 @@ namespace StreamMesh.Core
         {
             try
             {
-                using var stream = File.OpenWrite(path);
+                using var stream = File.Create(path);
                 using var writer = new BinaryWriter(stream);
                 writer.Write((ushort)0);
                 writer.Write((ushort)1);

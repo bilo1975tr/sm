@@ -89,17 +89,27 @@ namespace StreamMesh.Core.Media.Ace
             try
             {
                 var procs = Process.GetProcesses();
-                foreach (var p in procs)
+                try
                 {
-                    try
+                    foreach (var p in procs)
                     {
-                        string name = p.ProcessName.ToLowerInvariant();
-                        if (name.Contains("ace_engine") || name.Contains("ace_console") || name.Contains("acestream") || name.Contains("ace_player") || name.Contains("ace_web"))
+                        try
                         {
-                            return true;
+                            string name = p.ProcessName.ToLowerInvariant();
+                            if (name.Contains("ace_engine") || name.Contains("ace_console") || name.Contains("acestream") || name.Contains("ace_player") || name.Contains("ace_web"))
+                            {
+                                return true;
+                            }
                         }
+                        catch { }
                     }
-                    catch { }
+                }
+                finally
+                {
+                    foreach (var p in procs)
+                    {
+                        try { p.Dispose(); } catch { }
+                    }
                 }
             }
             catch { }
@@ -112,17 +122,27 @@ namespace StreamMesh.Core.Media.Ace
             try
             {
                 var procs = Process.GetProcesses();
-                foreach (var p in procs)
+                try
                 {
-                    try
+                    foreach (var p in procs)
                     {
-                        string name = p.ProcessName.ToLowerInvariant();
-                        if (name.Contains("ace_engine") || name.Contains("ace_console") || name.Contains("acestream") || name.Contains("ace_player") || name.Contains("ace_web"))
+                        try
                         {
-                            count++;
+                            string name = p.ProcessName.ToLowerInvariant();
+                            if (name.Contains("ace_engine") || name.Contains("ace_console") || name.Contains("acestream") || name.Contains("ace_player") || name.Contains("ace_web"))
+                            {
+                                count++;
+                            }
                         }
+                        catch { }
                     }
-                    catch { }
+                }
+                finally
+                {
+                    foreach (var p in procs)
+                    {
+                        try { p.Dispose(); } catch { }
+                    }
                 }
             }
             catch { }
@@ -138,7 +158,7 @@ namespace StreamMesh.Core.Media.Ace
             {
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
                 cts.CancelAfter(350);
-                var resp = await HttpClient.GetAsync($"{baseUrl}/server/api?method=get_version", cts.Token).ConfigureAwait(false);
+                using var resp = await HttpClient.GetAsync($"{baseUrl}/server/api?method=get_version", cts.Token).ConfigureAwait(false);
                 if (resp.IsSuccessStatusCode) return true;
             }
             catch { }
@@ -149,7 +169,7 @@ namespace StreamMesh.Core.Media.Ace
             {
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
                 cts.CancelAfter(350);
-                var resp = await HttpClient.GetAsync($"{baseUrl}/webui/api/service?method=get_version", cts.Token).ConfigureAwait(false);
+                using var resp = await HttpClient.GetAsync($"{baseUrl}/webui/api/service?method=get_version", cts.Token).ConfigureAwait(false);
                 if (resp.IsSuccessStatusCode) return true;
             }
             catch { }
@@ -207,7 +227,7 @@ namespace StreamMesh.Core.Media.Ace
                             CreateNoWindow = true,
                             WindowStyle = ProcessWindowStyle.Hidden
                         };
-                        Process.Start(psi);
+                        using var startedProc = Process.Start(psi);
 
                         for (int i = 0; i < 6; i++)
                         {
@@ -451,22 +471,14 @@ namespace StreamMesh.Core.Media.Ace
 
                 foreach (var proc in Process.GetProcessesByName("ace_engine"))
                 {
-                    try
-                    {
-                        proc.Kill();
-                        proc.Dispose();
-                    }
-                    catch { }
+                    try { proc.Kill(); } catch { }
+                    finally { try { proc.Dispose(); } catch { } }
                 }
 
                 foreach (var proc in Process.GetProcessesByName("ace_console"))
                 {
-                    try
-                    {
-                        proc.Kill();
-                        proc.Dispose();
-                    }
-                    catch { }
+                    try { proc.Kill(); } catch { }
+                    finally { try { proc.Dispose(); } catch { } }
                 }
 
                 LogService.LogInfo("[ACEENGINE] AceStream engine process(es) terminated on application exit.");

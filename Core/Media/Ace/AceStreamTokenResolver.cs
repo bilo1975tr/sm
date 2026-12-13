@@ -122,7 +122,7 @@ namespace StreamMesh.Core.Media.Ace
                 using var cts = new CancellationTokenSource(2500);
                 using var req = new HttpRequestMessage(HttpMethod.Get, $"{AceProcessManager.AceStreamBaseUrl}/server/api?method=get_api_access_token");
                 req.Headers.TryAddWithoutValidation("User-Agent", "StreamMesh/2.1");
-                var resp = await HttpClient.SendAsync(req, cts.Token).ConfigureAwait(false);
+                using var resp = await HttpClient.SendAsync(req, cts.Token).ConfigureAwait(false);
                 if (resp.IsSuccessStatusCode)
                 {
                     string text = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
@@ -180,7 +180,7 @@ namespace StreamMesh.Core.Media.Ace
             return false;
         }
 
-        public static async Task<int> GetStreamPeersAsync(string streamUrl)
+        public static async Task<int> GetStreamPeersAsync(string streamUrl, int httpPort = AceProcessManager.BaseHttpPort)
         {
             string id = AceIdExtractor.ExtractAceId(streamUrl);
             if (string.IsNullOrWhiteSpace(id)) return 0;
@@ -188,9 +188,18 @@ namespace StreamMesh.Core.Media.Ace
             try
             {
                 using var cts = new CancellationTokenSource(1500);
-                string query = $"{AceProcessManager.AceStreamBaseUrl}/webui/api/service?method=get_stream_peers&id={id}";
+                string query = $"{AceProcessManager.GetBaseUrlForPort(httpPort)}/webui/api/service?method=get_stream_peers&id={id}";
                 var resp = await HttpClient.GetStringAsync(query, cts.Token).ConfigureAwait(false);
                 if (int.TryParse(resp, out int p)) return p;
+
+                if (!string.IsNullOrWhiteSpace(resp) && resp.TrimStart().StartsWith("{"))
+                {
+                    var obj = JObject.Parse(resp);
+                    int? jsonPeers = (int?)obj["result"]?["peers"]
+                        ?? (int?)obj["peers"]
+                        ?? (int?)obj["result"];
+                    if (jsonPeers.HasValue) return jsonPeers.Value;
+                }
             }
             catch { }
             return 0;
@@ -202,9 +211,8 @@ namespace StreamMesh.Core.Media.Ace
             {
                 string baseUrl = AceProcessManager.GetBaseUrlForPort(httpPort);
                 using var cts = new CancellationTokenSource(1200);
-                var t1 = HttpClient.GetAsync($"{baseUrl}/webui/api/service?method=stop_all", cts.Token);
-                var t2 = HttpClient.GetAsync($"{baseUrl}/server/api?method=stop_all", cts.Token);
-                await Task.WhenAll(t1, t2).ConfigureAwait(false);
+                using var r1 = await HttpClient.GetAsync($"{baseUrl}/webui/api/service?method=stop_all", cts.Token).ConfigureAwait(false);
+                using var r2 = await HttpClient.GetAsync($"{baseUrl}/server/api?method=stop_all", cts.Token).ConfigureAwait(false);
             }
             catch { }
         }

@@ -235,31 +235,54 @@ namespace StreamMesh.Core.Database
                 }
             }
 
-            string[] otherCols = {
-                "ALTER TABLE EpgPrograms ADD COLUMN SourceUrl TEXT DEFAULT ''",
-                "ALTER TABLE M3uSources ADD COLUMN IsDefault INTEGER DEFAULT 0",
-                "ALTER TABLE M3uSources ADD COLUMN OptionsJson TEXT DEFAULT ''",
-                "ALTER TABLE IptvAccounts ADD COLUMN MaxConnections INTEGER DEFAULT 1",
-                "ALTER TABLE IptvAccounts ADD COLUMN ActiveConnections INTEGER DEFAULT 0",
-                "ALTER TABLE IptvAccounts ADD COLUMN TotalLiveStreams INTEGER DEFAULT 0",
-                "ALTER TABLE IptvAccounts ADD COLUMN TotalVodStreams INTEGER DEFAULT 0",
-                "ALTER TABLE IptvAccounts ADD COLUMN TotalSeriesStreams INTEGER DEFAULT 0",
-                "ALTER TABLE IptvAccounts ADD COLUMN ServerVersion TEXT DEFAULT ''",
-                "ALTER TABLE IptvAccounts ADD COLUMN ServerTimezone TEXT DEFAULT ''",
-                "ALTER TABLE IptvAccounts ADD COLUMN AllowedFormats TEXT DEFAULT ''",
-                "ALTER TABLE IptvAccounts ADD COLUMN IsTrial INTEGER DEFAULT 0",
-                "ALTER TABLE IptvAccounts ADD COLUMN LastChecked TEXT DEFAULT ''"
+            var existingOtherCols = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var tableName in new[] { "EpgPrograms", "M3uSources", "IptvAccounts" })
+            {
+                var cols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using var infoCmd = connection.CreateCommand();
+                infoCmd.CommandText = $"PRAGMA table_info({tableName});";
+                using var infoReader = await infoCmd.ExecuteReaderAsync().ConfigureAwait(false);
+                while (await infoReader.ReadAsync().ConfigureAwait(false))
+                {
+                    cols.Add(infoReader.GetString(1));
+                }
+                existingOtherCols[tableName] = cols;
+            }
+
+            (string table, string col, string sql)[] otherCols = {
+                ("EpgPrograms", "SourceUrl", "ALTER TABLE EpgPrograms ADD COLUMN SourceUrl TEXT DEFAULT ''"),
+                ("M3uSources", "IsDefault", "ALTER TABLE M3uSources ADD COLUMN IsDefault INTEGER DEFAULT 0"),
+                ("M3uSources", "OptionsJson", "ALTER TABLE M3uSources ADD COLUMN OptionsJson TEXT DEFAULT ''"),
+                ("IptvAccounts", "MaxConnections", "ALTER TABLE IptvAccounts ADD COLUMN MaxConnections INTEGER DEFAULT 1"),
+                ("IptvAccounts", "ActiveConnections", "ALTER TABLE IptvAccounts ADD COLUMN ActiveConnections INTEGER DEFAULT 0"),
+                ("IptvAccounts", "TotalLiveStreams", "ALTER TABLE IptvAccounts ADD COLUMN TotalLiveStreams INTEGER DEFAULT 0"),
+                ("IptvAccounts", "TotalVodStreams", "ALTER TABLE IptvAccounts ADD COLUMN TotalVodStreams INTEGER DEFAULT 0"),
+                ("IptvAccounts", "TotalSeriesStreams", "ALTER TABLE IptvAccounts ADD COLUMN TotalSeriesStreams INTEGER DEFAULT 0"),
+                ("IptvAccounts", "ServerVersion", "ALTER TABLE IptvAccounts ADD COLUMN ServerVersion TEXT DEFAULT ''"),
+                ("IptvAccounts", "ServerTimezone", "ALTER TABLE IptvAccounts ADD COLUMN ServerTimezone TEXT DEFAULT ''"),
+                ("IptvAccounts", "AllowedFormats", "ALTER TABLE IptvAccounts ADD COLUMN AllowedFormats TEXT DEFAULT ''"),
+                ("IptvAccounts", "IsTrial", "ALTER TABLE IptvAccounts ADD COLUMN IsTrial INTEGER DEFAULT 0"),
+                ("IptvAccounts", "LastChecked", "ALTER TABLE IptvAccounts ADD COLUMN LastChecked TEXT DEFAULT ''")
             };
 
-            foreach (var sql in otherCols)
+            foreach (var (table, col, sql) in otherCols)
             {
+                if (existingOtherCols.TryGetValue(table, out var cols) && cols.Contains(col))
+                    continue;
+
                 try
                 {
                     using var cmdAlter = connection.CreateCommand();
                     cmdAlter.CommandText = sql;
                     await cmdAlter.ExecuteNonQueryAsync().ConfigureAwait(false);
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    if (!ex.Message.Contains("duplicate column name", StringComparison.OrdinalIgnoreCase))
+                    {
+                        LogService.LogWarning($"Database: Column migration warning ({table}.{col}): {ex.Message}");
+                    }
+                }
             }
         }
     }

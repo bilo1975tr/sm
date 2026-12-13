@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using StreamMesh.Core.Media;
+using StreamMesh.Core.Media.Ace;
 using StreamMesh.Core.Media.Web;
 using StreamMesh.Models;
 using StreamMesh.UI.Windows;
@@ -19,6 +21,7 @@ namespace StreamMesh.UI.Views
     public partial class SearchAceStreamView : UserControl
     {
         private readonly GlobalSearchEngine _searchEngine = new GlobalSearchEngine();
+        private CancellationTokenSource? _searchCts;
 
         public SearchAceStreamView()
         {
@@ -52,23 +55,54 @@ namespace StreamMesh.UI.Views
                 return;
             }
 
+            _searchCts?.Cancel();
+            _searchCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _searchCts = cts;
+            var token = cts.Token;
+
             SearchProgressBar.Visibility = Visibility.Visible;
             TxtResultCount.Text = "Sonuçlar taranıyor...";
             BtnAddAllToLibrary.Visibility = Visibility.Collapsed;
 
             try
             {
-                var results = await _searchEngine.SearchGlobalAsync(query, filter);
+                var results = await _searchEngine.SearchGlobalAsync(query, filter, ct: token);
+                if (token.IsCancellationRequested) return;
 
                 // Kütüphanede zaten var olan kanalları tespit et ve butonlarını güncelle
                 try
                 {
                     var existingChannels = await _db.GetAllChannelsAsync();
-                    var existingUrls = new HashSet<string>(existingChannels.Where(c => !string.IsNullOrEmpty(c.Url)).Select(c => c.Url!.Trim()), StringComparer.OrdinalIgnoreCase);
+                    var existingUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var existingAceIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var ch in existingChannels)
+                    {
+                        if (!string.IsNullOrWhiteSpace(ch.Url))
+                        {
+                            existingUrls.Add(ch.Url.Trim());
+                            if (AceIdExtractor.IsAceStreamUrl(ch.Url))
+                            {
+                                string aceId = AceIdExtractor.ExtractAceId(ch.Url);
+                                if (!string.IsNullOrWhiteSpace(aceId))
+                                    existingAceIds.Add(aceId);
+                            }
+                        }
+                    }
 
                     foreach (var res in results)
                     {
-                        if (!string.IsNullOrWhiteSpace(res.Url) && existingUrls.Contains(res.Url.Trim()))
+                        if (string.IsNullOrWhiteSpace(res.Url)) continue;
+                        string resUrl = res.Url.Trim();
+                        bool alreadyAdded = existingUrls.Contains(resUrl);
+                        if (!alreadyAdded && AceIdExtractor.IsAceStreamUrl(resUrl))
+                        {
+                            string resAceId = AceIdExtractor.ExtractAceId(resUrl);
+                            if (!string.IsNullOrWhiteSpace(resAceId) && existingAceIds.Contains(resAceId))
+                                alreadyAdded = true;
+                        }
+
+                        if (alreadyAdded)
                         {
                             res.IsAdded = true;
                             res.AddButtonText = "✔ Eklendi";
@@ -76,6 +110,8 @@ namespace StreamMesh.UI.Views
                     }
                 }
                 catch { }
+
+                if (token.IsCancellationRequested) return;
 
                 ResultsList.ItemsSource = results;
                 TxtResultCount.Text = $"{results.Count} sonuç bulundu.";
@@ -85,8 +121,8 @@ namespace StreamMesh.UI.Views
                     int unaddedCount = results.Count(x => !x.IsAdded);
                     BtnAddAllToLibrary.Visibility = Visibility.Visible;
                     BtnAddAllToLibrary.IsEnabled = unaddedCount > 0;
-                    BtnAddAllToLibrary.Content = unaddedCount > 0 
-                        ? $"➕ Tümünü Kütüphaneye Ekle ({results.Count} Kanal)" 
+                    BtnAddAllToLibrary.Content = unaddedCount > 0
+                        ? $"➕ Tümünü Kütüphaneye Ekle ({results.Count} Kanal)"
                         : "✔ Tümü Zaten Kütüphanede";
                     BtnAddAllToLibrary.Background = unaddedCount > 0
                         ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(2, 132, 199))
@@ -97,6 +133,10 @@ namespace StreamMesh.UI.Views
                     BtnAddAllToLibrary.Visibility = Visibility.Collapsed;
                 }
             }
+            catch (OperationCanceledException)
+            {
+                // Yeni arama başlatıldığı için iptal edildi
+            }
             catch (Exception ex)
             {
                 TxtResultCount.Text = $"Arama sırasında hata: {ex.Message}";
@@ -104,7 +144,10 @@ namespace StreamMesh.UI.Views
             }
             finally
             {
-                SearchProgressBar.Visibility = Visibility.Collapsed;
+                if (ReferenceEquals(_searchCts, cts))
+                {
+                    SearchProgressBar.Visibility = Visibility.Collapsed;
+                }
             }
         }
 

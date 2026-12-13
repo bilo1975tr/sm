@@ -18,19 +18,32 @@ namespace StreamMesh.Core.Database
         private string ConnectionString => $"Data Source={_dbPath};Default Timeout=10;Pooling=True;";
 
         private static readonly System.Threading.SemaphoreSlim AsyncDbLock = new System.Threading.SemaphoreSlim(1, 1);
-        private static bool _suppressEvents = false;
+        private static readonly object _suppressLock = new object();
+        private static int _suppressDepth = 0;
         private static bool _hasPendingUpdate = false;
         public static bool SuppressEvents
         {
-            get => _suppressEvents;
+            get { lock (_suppressLock) return _suppressDepth > 0; }
             set
             {
-                _suppressEvents = value;
-                if (!_suppressEvents && _hasPendingUpdate)
+                bool shouldNotify = false;
+                lock (_suppressLock)
                 {
-                    _hasPendingUpdate = false;
-                    NotifyDatabaseUpdated();
+                    if (value)
+                    {
+                        _suppressDepth++;
+                    }
+                    else
+                    {
+                        if (_suppressDepth > 0) _suppressDepth--;
+                        if (_suppressDepth == 0 && _hasPendingUpdate)
+                        {
+                            _hasPendingUpdate = false;
+                            shouldNotify = true;
+                        }
+                    }
                 }
+                if (shouldNotify) NotifyDatabaseUpdated();
             }
         }
 
@@ -42,6 +55,7 @@ namespace StreamMesh.Core.Database
         private readonly IptvRepository _iptv;
         private readonly LogoRepository _logo;
 
+        private static readonly object _initLock = new object();
         private static readonly TaskCompletionSource<bool> _initTcs = new();
         private static bool _isInitializing = false;
 
@@ -50,8 +64,7 @@ namespace StreamMesh.Core.Database
 
         public DatabaseEngine()
         {
-            // V1.8.5: Database is now kept in the application folder for better reliability and speed.
-            _dbPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "database_v2.db");
+            _dbPath = ResolveWritableDatabasePath();
             _settings = new SettingsRepository(ConnectionString);
             _channels = new ChannelRepository(ConnectionString, AsyncDbLock);
             _epg = new EpgRepository(ConnectionString, AsyncDbLock);
@@ -61,9 +74,53 @@ namespace StreamMesh.Core.Database
             _logo = new LogoRepository(ConnectionString);
         }
 
+        private static string ResolveWritableDatabasePath()
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string portablePath = Path.Combine(baseDir, "database_v2.db");
+            string localDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StreamMesh");
+            string localPath = Path.Combine(localDir, "database_v2.db");
+
+            if (IsDirectoryWritable(baseDir))
+            {
+                return portablePath;
+            }
+
+            try
+            {
+                if (!Directory.Exists(localDir)) Directory.CreateDirectory(localDir);
+                if (File.Exists(portablePath) && !File.Exists(localPath))
+                {
+                    File.Copy(portablePath, localPath, overwrite: false);
+                }
+            }
+            catch (Exception ex)
+            {
+                LogService.LogWarning($"DatabaseEngine: LocalAppData fallback hazırlığı uyarısı: {ex.Message}");
+            }
+
+            LogService.LogInfo($"DatabaseEngine: Uygulama dizini yazılabilir değil, veritabanı konumu olarak '{localPath}' kullanılıyor.");
+            return localPath;
+        }
+
+        private static bool IsDirectoryWritable(string dirPath)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(dirPath) || !Directory.Exists(dirPath)) return false;
+                string probePath = Path.Combine(dirPath, $".write_probe_{Guid.NewGuid():N}.tmp");
+                using (File.Create(probePath, 1, FileOptions.DeleteOnClose)) { }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public async Task InitializeAsync()
         {
-            lock (_initTcs)
+            lock (_initLock)
             {
                 if (_isInitializing) return;
                 _isInitializing = true;
@@ -487,7 +544,7 @@ namespace StreamMesh.Core.Database
                     catch { }
                 }
 
-                if (addedAny && !SuppressEvents)
+                if (addedAny)
                 {
                     NotifyDatabaseUpdated();
                 }
@@ -553,10 +610,13 @@ namespace StreamMesh.Core.Database
             int affected = 0;
             try
             {
-                using var conn = new SqliteConnection(ConnectionString);
-                await conn.OpenAsync().ConfigureAwait(false);
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = @"
+                await AsyncDbLock.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    using var conn = new SqliteConnection(ConnectionString);
+                    await conn.OpenAsync().ConfigureAwait(false);
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = @"
                     UPDATE Channels
                     SET LogoUrl = '', Overview = '', BackdropUrl = '', [Cast] = '', ImdbId = ''
                     WHERE lower(Category) IN ('tv', 'canli', 'live', 'radyo', 'radio', 'kamera', 'camera', 'genel')
@@ -577,9 +637,15 @@ namespace StreamMesh.Core.Database
                           OR (ImdbId IS NOT NULL AND trim(ImdbId) != '')
                       );
                 ";
-                affected = await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
+                    affected = await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
+                }
+                finally
+                {
+                    AsyncDbLock.Release();
+                }
+
                 LogService.LogInfo($"[DatabaseEngine] Canlı TV kategori & kirli logo temizliği tamamlandı (Etkilenen: {affected}).");
-                if (affected > 0 && !SuppressEvents)
+                if (affected > 0)
                 {
                     NotifyDatabaseUpdated();
                 }
@@ -631,19 +697,34 @@ namespace StreamMesh.Core.Database
         // Utility
         public void ExecuteRawNonQuery(string sql)
         {
-            using (var connection = new SqliteConnection(ConnectionString)) { connection.Open(); var cmd = connection.CreateCommand(); cmd.CommandText = sql; cmd.ExecuteNonQuery(); }
+            AsyncDbLock.Wait();
+            try
+            {
+                using var connection = new SqliteConnection(ConnectionString);
+                connection.Open();
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = sql;
+                cmd.ExecuteNonQuery();
+            }
+            finally
+            {
+                AsyncDbLock.Release();
+            }
             NotifyDatabaseUpdated();
         }
 
         public static event EventHandler? OnDatabaseUpdated;
         public static void NotifyDatabaseUpdated()
         {
-            if (SuppressEvents)
+            lock (_suppressLock)
             {
-                _hasPendingUpdate = true;
-                return;
+                if (_suppressDepth > 0)
+                {
+                    _hasPendingUpdate = true;
+                    return;
+                }
+                _hasPendingUpdate = false;
             }
-            _hasPendingUpdate = false;
             OnDatabaseUpdated?.Invoke(null, EventArgs.Empty);
         }
 

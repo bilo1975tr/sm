@@ -434,10 +434,20 @@ namespace StreamMesh.Core.Network
                 }
                 else if (path == "/logs")
                 {
+                    if (!IsLoopbackRequest(req))
+                    {
+                        await WriteTextAsync(res, "Bu uç noktaya yalnızca yerel bağlantıdan erişilebilir.", statusCode: 403);
+                        return;
+                    }
                     await ServeLogs(req, res);
                 }
                 else if (path == "/debug")
                 {
+                    if (!IsLoopbackRequest(req))
+                    {
+                        await WriteTextAsync(res, "Bu uç noktaya yalnızca yerel bağlantıdan erişilebilir.", statusCode: 403);
+                        return;
+                    }
                     await ServeDebugInfo(res);
                 }
                 else if (path == "/api/play")
@@ -470,6 +480,11 @@ namespace StreamMesh.Core.Network
                 }
                 else if (path == "/api/logs/errors")
                 {
+                    if (!IsLoopbackRequest(req))
+                    {
+                        await WriteTextAsync(res, "Bu uç noktaya yalnızca yerel bağlantıdan erişilebilir.", statusCode: 403);
+                        return;
+                    }
                     await ServeApiLogsErrors(res);
                 }
                 else if (path == "/api/m3u/sources")
@@ -614,7 +629,7 @@ namespace StreamMesh.Core.Network
                     // Extract pipe headers from URL if present
                     var (cleanUrl, pipeHeaders) = HlsProxyEngine.ExtractHeadersFromUrl(targetUrl);
 
-                    var request = new HttpRequestMessage(HttpMethod.Get, cleanUrl);
+                    using var request = new HttpRequestMessage(HttpMethod.Get, cleanUrl);
                     ApplyHeadersToRequest(request, ch, pipeHeaders);
 
                     // Forward client Range header if requested (essential for HTML5 video seeking & VOD MP4/MKV)
@@ -623,7 +638,7 @@ namespace StreamMesh.Core.Network
                         request.Headers.TryAddWithoutValidation("Range", req.Headers["Range"]);
                     }
 
-                    var response = await _proxyClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+                    using var response = await _proxyClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
 
                     if (response.IsSuccessStatusCode)
                     {
@@ -683,8 +698,9 @@ namespace StreamMesh.Core.Network
             }
         }
 
-        private string RewriteHlsManifest(string manifestText, string baseUrl, string host)
+        private string RewriteHlsManifest(string manifestText, string baseUrl, string scheme, string host)
         {
+            var (cleanBaseUrl, _) = HlsProxyEngine.ExtractHeadersFromUrl(baseUrl);
             var lines = manifestText.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
             var rewritten = new List<string>();
 
@@ -705,9 +721,9 @@ namespace StreamMesh.Core.Network
                     {
                         try
                         {
-                            string uri = match.Groups[1].Value;
-                            var abs = new Uri(new Uri(baseUrl), uri).ToString();
-                            return $"URI=\"http://{host}/proxy?url={Uri.EscapeDataString(abs)}\"";
+                            var (rawUri, _) = HlsProxyEngine.ExtractHeadersFromUrl(match.Groups[1].Value);
+                            var abs = new Uri(new Uri(cleanBaseUrl), rawUri).ToString();
+                            return $"URI=\"{scheme}://{host}/proxy?url={Uri.EscapeDataString(abs)}\"";
                         }
                         catch
                         {
@@ -726,8 +742,9 @@ namespace StreamMesh.Core.Network
 
                 try
                 {
-                    var absUrl = new Uri(new Uri(baseUrl), trimmed).ToString();
-                    rewritten.Add($"http://{host}/proxy?url={Uri.EscapeDataString(absUrl)}");
+                    var (cleanSeg, _) = HlsProxyEngine.ExtractHeadersFromUrl(trimmed);
+                    var absUrl = new Uri(new Uri(cleanBaseUrl), cleanSeg).ToString();
+                    rewritten.Add($"{scheme}://{host}/proxy?url={Uri.EscapeDataString(absUrl)}");
                 }
                 catch
                 {
@@ -740,6 +757,7 @@ namespace StreamMesh.Core.Network
 
         private async Task RelayHttpResponseAsync(HttpResponseMessage response, string targetUrl, HttpListenerRequest req, HttpListenerResponse res, CancellationToken ct)
         {
+            string scheme = string.Equals(req.Url?.Scheme, "https", StringComparison.OrdinalIgnoreCase) ? "https" : "http";
             string host = req.Headers["Host"] ?? $"127.0.0.1:{_port}";
             string contentType = response.Content.Headers.ContentType?.ToString() ?? "";
             bool isM3u8 = contentType.Contains("mpegurl", StringComparison.OrdinalIgnoreCase) ||
@@ -749,7 +767,7 @@ namespace StreamMesh.Core.Network
             if (isM3u8)
             {
                 string rawManifest = await response.Content.ReadAsStringAsync(ct);
-                string rewritten = RewriteHlsManifest(rawManifest, targetUrl, host);
+                string rewritten = RewriteHlsManifest(rawManifest, targetUrl, scheme, host);
                 byte[] manifestBytes = Encoding.UTF8.GetBytes(rewritten);
                 res.ContentType = "application/vnd.apple.mpegurl; charset=utf-8";
                 res.StatusCode = (int)response.StatusCode;
@@ -762,7 +780,6 @@ namespace StreamMesh.Core.Network
                               targetUrl.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) ? "video/mp4" :
                               targetUrl.EndsWith(".mkv", StringComparison.OrdinalIgnoreCase) ? "video/x-matroska" : "video/mp2t";
             res.StatusCode = (int)response.StatusCode;
-            res.Headers.Add("Accept-Ranges", "bytes");
 
             if (response.Content.Headers.ContentRange != null)
             {
@@ -771,6 +788,7 @@ namespace StreamMesh.Core.Network
 
             if (response.Content.Headers.ContentLength.HasValue)
             {
+                res.Headers.Add("Accept-Ranges", "bytes");
                 res.ContentLength64 = response.Content.Headers.ContentLength.Value;
                 res.SendChunked = false;
             }
@@ -785,18 +803,31 @@ namespace StreamMesh.Core.Network
 
         private async Task ProxyDirectUrlAsync(string targetUrl, HttpListenerRequest req, HttpListenerResponse res, Channel? ch = null)
         {
+            var (cleanTargetUrl, pipeHeaders) = HlsProxyEngine.ExtractHeadersFromUrl(targetUrl);
+            if (!await IsAllowedProxyTargetAsync(cleanTargetUrl, allowInternalAceOrHls: ch != null || IsTrustedLocalStreamUrl(cleanTargetUrl)))
+            {
+                LogService.LogWarning($"MediaServer: Blocked unsafe proxy target: {cleanTargetUrl}");
+                res.StatusCode = 403;
+                await WriteTextAsync(res, "Bu hedef URL proxy üzerinden engellendi.", statusCode: 403);
+                return;
+            }
+
             using var headerCts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             try
             {
-                var request = new HttpRequestMessage(HttpMethod.Get, targetUrl);
+                using var request = new HttpRequestMessage(HttpMethod.Get, cleanTargetUrl);
                 if (ch != null)
                 {
-                    ApplyHeadersToRequest(request, ch, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+                    ApplyHeadersToRequest(request, ch, pipeHeaders);
                 }
                 else
                 {
                     string ua = req.Headers["User-Agent"] ?? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
                     request.Headers.TryAddWithoutValidation("User-Agent", ua);
+                    foreach (var kv in pipeHeaders)
+                    {
+                        request.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+                    }
                 }
                 if (!string.IsNullOrEmpty(req.Headers["Range"]))
                 {
@@ -805,12 +836,90 @@ namespace StreamMesh.Core.Network
 
                 // Timeout only bounds connection/headers; ongoing live/VOD stream copy runs until client closes or upstream ends.
                 using var response = await _proxyClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headerCts.Token);
-                await RelayHttpResponseAsync(response, targetUrl, req, res, CancellationToken.None);
+                await RelayHttpResponseAsync(response, cleanTargetUrl, req, res, CancellationToken.None);
             }
             catch (Exception ex)
             {
-                LogService.LogError($"ProxyDirectUrlAsync failed for {targetUrl}", ex);
+                LogService.LogError($"ProxyDirectUrlAsync failed for {cleanTargetUrl}", ex);
                 res.StatusCode = 502;
+            }
+        }
+
+        private static bool IsLoopbackRequest(HttpListenerRequest req)
+        {
+            var remoteIp = req.RemoteEndPoint?.Address;
+            if (remoteIp == null) return false;
+            if (remoteIp.IsIPv4MappedToIPv6) remoteIp = remoteIp.MapToIPv4();
+            return IPAddress.IsLoopback(remoteIp);
+        }
+
+        private static bool IsTrustedLocalStreamUrl(string url)
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+            if (!string.Equals(uri.Scheme, "http", StringComparison.OrdinalIgnoreCase)) return false;
+            bool isLoopHost = uri.IsLoopback ||
+                              string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+                              string.Equals(uri.Host, "127.0.0.1", StringComparison.Ordinal);
+            if (!isLoopHost) return false;
+            return (uri.Port >= 6878 && uri.Port <= 6898 && uri.AbsolutePath.StartsWith("/ace/", StringComparison.OrdinalIgnoreCase)) ||
+                   (uri.Port == 48931 && uri.AbsolutePath.StartsWith("/hls/", StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static bool IsRestrictedIpAddress(IPAddress ip)
+        {
+            if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+            if (IPAddress.IsLoopback(ip) || IPAddress.Any.Equals(ip) || IPAddress.IPv6Any.Equals(ip)) return true;
+
+            byte[] bytes = ip.GetAddressBytes();
+            if (ip.AddressFamily == AddressFamily.InterNetwork && bytes.Length == 4)
+            {
+                if (bytes[0] == 0) return true; // 0.0.0.0/8
+                if (bytes[0] == 10) return true; // 10.0.0.0/8
+                if (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127) return true; // 100.64.0.0/10 CGNAT
+                if (bytes[0] == 127) return true; // 127.0.0.0/8
+                if (bytes[0] == 169 && bytes[1] == 254) return true; // 169.254.0.0/16 Link-local & Metadata
+                if (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) return true; // 172.16.0.0/12
+                if (bytes[0] == 192 && bytes[1] == 168) return true; // 192.168.0.0/16
+                return false;
+            }
+
+            if (ip.AddressFamily == AddressFamily.InterNetworkV6 && bytes.Length == 16)
+            {
+                if (ip.IsIPv6LinkLocal || ip.IsIPv6Multicast || ip.IsIPv6SiteLocal) return true;
+                if ((bytes[0] & 0xFE) == 0xFC) return true; // fc00::/7 ULA
+            }
+            return false;
+        }
+
+        private static async Task<bool> IsAllowedProxyTargetAsync(string url, bool allowInternalAceOrHls)
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+            if (!string.Equals(uri.Scheme, "http", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (IsTrustedLocalStreamUrl(url)) return true;
+            if (allowInternalAceOrHls) return true;
+
+            if (IPAddress.TryParse(uri.Host, out var literalIp))
+            {
+                return !IsRestrictedIpAddress(literalIp);
+            }
+
+            if (string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            try
+            {
+                var addrs = await Dns.GetHostAddressesAsync(uri.DnsSafeHost).ConfigureAwait(false);
+                if (addrs.Length == 0) return false;
+                return addrs.All(ip => !IsRestrictedIpAddress(ip));
+            }
+            catch
+            {
+                return false;
             }
         }
 
@@ -904,7 +1013,10 @@ namespace StreamMesh.Core.Network
                     playbackUrl = $"http://{host}/stream/{ch.Id}";
                 }
 
-                sb.AppendLine($"#EXTINF:-1 tvg-id=\"{ch.EpgId}\" tvg-name=\"{ch.PrimaryName}\" tvg-logo=\"{ch.PrimaryLogoUrl}\" group-title=\"{groupTitle}\" streammesh-required=\"{streammeshRequired}\" streammesh-type=\"{streamType}\",{ch.PrimaryName}");
+                static string SanitizeAttr(string? s) => (s ?? "").Replace("\"", "'").Replace("\r", "").Replace("\n", "").Trim();
+                static string SanitizeTitle(string? s) => (s ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+
+                sb.AppendLine($"#EXTINF:-1 tvg-id=\"{SanitizeAttr(ch.EpgId)}\" tvg-name=\"{SanitizeAttr(ch.PrimaryName)}\" tvg-logo=\"{SanitizeAttr(ch.PrimaryLogoUrl)}\" group-title=\"{SanitizeAttr(groupTitle)}\" streammesh-required=\"{streammeshRequired}\" streammesh-type=\"{SanitizeAttr(streamType)}\",{SanitizeTitle(ch.PrimaryName)}");
                 sb.AppendLine(playbackUrl);
             }
 
@@ -1064,44 +1176,64 @@ namespace StreamMesh.Core.Network
 
         private async Task<string> ReadLastLinesAsync(string path, int lineCount)
         {
-            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (fs.Length == 0 || lineCount <= 0) return "";
+
+            long position = fs.Length;
+            int newlineCount = 0;
+            const int MaxLogReadBytes = 2 * 1024 * 1024;
+            int totalReadBytes = 0;
+            var chunks = new List<byte[]>();
+            var buffer = new byte[65536];
+
+            while (position > 0 && newlineCount <= lineCount && totalReadBytes < MaxLogReadBytes)
             {
-                if (fs.Length == 0) return "";
+                int toRead = (int)Math.Min(Math.Min(position, buffer.Length), MaxLogReadBytes - totalReadBytes);
+                if (toRead <= 0) break;
+                position -= toRead;
+                fs.Seek(position, SeekOrigin.Begin);
+                int read = await fs.ReadAsync(buffer, 0, toRead);
+                if (read <= 0) break;
 
-                long position = fs.Length;
-                int count = 0;
-                var result = new List<string>();
-                var buffer = new byte[65536];
-                var leftover = "";
+                var chunk = new byte[read];
+                Buffer.BlockCopy(buffer, 0, chunk, 0, read);
+                chunks.Add(chunk);
+                totalReadBytes += read;
 
-                while (position > 0 && count < lineCount)
+                for (int i = read - 1; i >= 0; i--)
                 {
-                    int toRead = (int)Math.Min(position, buffer.Length);
-                    position -= toRead;
-                    fs.Seek(position, SeekOrigin.Begin);
-                    await fs.ReadAsync(buffer, 0, toRead);
-
-                    string text = Encoding.UTF8.GetString(buffer, 0, toRead) + leftover;
-                    string[] lines = text.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
-
-                    leftover = lines[0];
-
-                    for (int i = lines.Length - 1; i >= 1; i--)
+                    if (chunk[i] == (byte)'\n')
                     {
-                        result.Add(lines[i]);
-                        count++;
-                        if (count >= lineCount) break;
+                        newlineCount++;
+                        if (newlineCount > lineCount) break;
                     }
                 }
-
-                if (count < lineCount && !string.IsNullOrEmpty(leftover))
-                {
-                    result.Add(leftover);
-                }
-
-                result.Reverse();
-                return string.Join(Environment.NewLine, result);
             }
+
+            chunks.Reverse();
+            byte[] combined = new byte[totalReadBytes];
+            int offset = 0;
+            foreach (var chunk in chunks)
+            {
+                Buffer.BlockCopy(chunk, 0, combined, offset, chunk.Length);
+                offset += chunk.Length;
+            }
+
+            // Skip partial leading UTF-8 continuation bytes if we stopped mid-file
+            int startIdx = 0;
+            if (position > 0)
+            {
+                while (startIdx < combined.Length && (combined[startIdx] & 0xC0) == 0x80)
+                {
+                    startIdx++;
+                }
+            }
+
+            string decoded = Encoding.UTF8.GetString(combined, startIdx, combined.Length - startIdx);
+            string[] lines = decoded.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
+            int skip = Math.Max(0, lines.Length - lineCount);
+            if (position > 0 && skip == 0 && lines.Length > 1) skip = 1;
+            return string.Join(Environment.NewLine, lines.Skip(skip));
         }
 
         private Task ServeDebugInfo(HttpListenerResponse res)
@@ -1336,7 +1468,10 @@ namespace StreamMesh.Core.Network
         private async Task ServeApiChannelsSearch(HttpListenerRequest req, HttpListenerResponse res)
         {
             string q = req.QueryString["q"] ?? "";
-            var results = await new GlobalSearchEngine().SearchGlobalAsync(q);
+            string source = req.QueryString["source"] ?? "Tümü";
+            string category = req.QueryString["category"] ?? "Tüm Kategoriler";
+            string lang = req.QueryString["lang"] ?? "Tüm Diller";
+            var results = await new GlobalSearchEngine().SearchGlobalAsync(q, source, category, lang);
             await WriteJsonAsync(res, results);
         }
 

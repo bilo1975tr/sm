@@ -118,7 +118,6 @@ namespace StreamMesh.Core.Media
 
                     int totalSaved = 0;
                     int channelCount = 0;
-                    int timeShift = _db.GetEpgSourceTimeShift(url);
                     var batch = new List<EpgProgram>();
                     var channelBatch = new List<(string epgId, string name, string logo, string url)>();
                     var channelMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -179,8 +178,9 @@ namespace StreamMesh.Core.Media
                                             SourceUrl = url
                                         };
 
-                                        if (TryParseXmlTime(startAttr, timeShift, out DateTime st)) prog.StartTime = st;
-                                        if (TryParseXmlTime(stopAttr, timeShift, out DateTime et)) prog.EndTime = et;
+                                        // Store unshifted canonical time; EpgRepository applies per-source TimeShiftHours once at query time
+                                        if (TryParseXmlTime(startAttr, 0, out DateTime st)) prog.StartTime = st;
+                                        if (TryParseXmlTime(stopAttr, 0, out DateTime et)) prog.EndTime = et;
 
                                         batch.Add(prog);
 
@@ -276,7 +276,12 @@ namespace StreamMesh.Core.Media
             }
             catch { }
 
-            return DateTime.TryParse(time, CultureInfo.InvariantCulture, DateTimeStyles.None, out result);
+            if (DateTime.TryParse(time, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out DateTime dtFallback))
+            {
+                result = dtFallback.AddHours(timeShift);
+                return true;
+            }
+            return false;
         }
     }
 }

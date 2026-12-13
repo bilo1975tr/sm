@@ -11,8 +11,18 @@ namespace StreamMesh.Core.Media.Iptv
         public static bool CanCatchup(Channel? channel, EpgProgram? program)
         {
             if (channel == null || program == null) return false;
-            if (program.EndTime > DateTime.Now) return false;
+            DateTime endLocal = program.EndTime.Kind == DateTimeKind.Utc ? program.EndTime.ToLocalTime() : program.EndTime;
+            if (endLocal > DateTime.Now) return false;
             return TryExtractXtreamStreamParts(channel, out _, out _, out _, out _);
+        }
+
+        public static long GetExpectedDurationMs(EpgProgram? program)
+        {
+            if (program == null) return 0;
+            DateTime startLocal = program.StartTime.Kind == DateTimeKind.Utc ? program.StartTime.ToLocalTime() : program.StartTime;
+            DateTime endLocal = program.EndTime.Kind == DateTimeKind.Utc ? program.EndTime.ToLocalTime() : program.EndTime;
+            double mins = Math.Clamp((endLocal - startLocal).TotalMinutes, 1, 360);
+            return (long)(mins * 60_000);
         }
 
         public static string? BuildCatchupUrl(Channel? channel, EpgProgram? program)
@@ -23,8 +33,10 @@ namespace StreamMesh.Core.Media.Iptv
                 return null;
             }
 
-            int durationMinutes = Math.Clamp((int)Math.Ceiling((program.EndTime - program.StartTime).TotalMinutes), 5, 360);
-            string startFormatted = program.StartTime.ToString("yyyy-MM-dd:HH-mm");
+            DateTime startLocal = program.StartTime.Kind == DateTimeKind.Utc ? program.StartTime.ToLocalTime() : program.StartTime;
+            DateTime endLocal = program.EndTime.Kind == DateTimeKind.Utc ? program.EndTime.ToLocalTime() : program.EndTime;
+            int durationMinutes = Math.Clamp((int)Math.Ceiling((endLocal - startLocal).TotalMinutes), 5, 360);
+            string startFormatted = startLocal.ToString("yyyy-MM-dd:HH-mm");
             return $"{scheme}://{host}/timeshift/{Uri.EscapeDataString(user)}/{Uri.EscapeDataString(pass)}/{durationMinutes}/{startFormatted}/{streamId}.ts";
         }
 

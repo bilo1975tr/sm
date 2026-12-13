@@ -17,17 +17,39 @@ namespace StreamMesh
         public static MediaServer? Server { get; set; }
         public static SsdpService? Ssdp { get; set; }
 
+        private static Mutex? _singleInstanceMutex;
+        private static bool _ownsInstanceMutex = false;
+
         protected override void OnStartup(System.Windows.StartupEventArgs e)
         {
             SetupExceptionHandling();
 
             try
             {
-                CleanStaleStreamMeshProcesses();
+                _singleInstanceMutex = new Mutex(false, @"Local\StreamMesh_SingleInstance_Mutex", out _);
+                try
+                {
+                    _ownsInstanceMutex = _singleInstanceMutex.WaitOne(500, false);
+                }
+                catch (AbandonedMutexException)
+                {
+                    _ownsInstanceMutex = true;
+                }
+
+                if (!_ownsInstanceMutex)
+                {
+                    System.Windows.MessageBox.Show(
+                        "StreamMesh zaten çalışıyor. Mevcut pencereyi kontrol edin.",
+                        "StreamMesh",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                    Shutdown();
+                    return;
+                }
             }
             catch (Exception ex)
             {
-                LogService.LogWarning($"[STARTUP] Temizleme uyarısı: {ex.Message}");
+                LogService.LogWarning($"[STARTUP] Tekil örnek denetimi uyarısı: {ex.Message}");
             }
 
             try
@@ -278,29 +300,6 @@ namespace StreamMesh
             });
         }
 
-        private static void CleanStaleStreamMeshProcesses()
-        {
-            try
-            {
-                var currentProc = Process.GetCurrentProcess();
-                if (!currentProc.ProcessName.Contains("StreamMesh", StringComparison.OrdinalIgnoreCase)) return;
-
-                var processes = Process.GetProcessesByName(currentProc.ProcessName);
-                foreach (var proc in processes)
-                {
-                    if (proc.Id != currentProc.Id)
-                    {
-                        try
-                        {
-                            proc.Kill();
-                        }
-                        catch { }
-                    }
-                }
-            }
-            catch { }
-        }
-
         protected override void OnExit(ExitEventArgs e)
         {
             try
@@ -317,9 +316,20 @@ namespace StreamMesh
                 LogService.Shutdown();
             }
             catch { }
+            finally
+            {
+                try
+                {
+                    if (_ownsInstanceMutex && _singleInstanceMutex != null)
+                    {
+                        _singleInstanceMutex.ReleaseMutex();
+                    }
+                    _singleInstanceMutex?.Dispose();
+                }
+                catch { }
+            }
 
             base.OnExit(e);
-            Environment.Exit(0);
         }
     }
 }

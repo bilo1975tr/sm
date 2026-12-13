@@ -171,18 +171,8 @@ namespace StreamMesh.Core.Media.Web
                 var (siteReachable, effectiveRoot, homeHtml) = await TryOpenBestMirrorAsync(site, ct).ConfigureAwait(false);
                 if (!siteReachable || string.IsNullOrWhiteSpace(homeHtml))
                 {
-                    if (!site.IsBuiltIn)
-                    {
-                        SmartSiteAnalyzerAi.RemoveCustomSite(site.SiteId);
-                        report.SiteNotes.Add($"⚠️ {site.DisplayName} ({site.BaseUrl}): bot korumasına takıldı veya erişilemediği için özel siteler listesinden otomatik olarak kaldırıldı.");
-                        onProgress?.Invoke($"[{siteOrder}/{totalSites}] {site.DisplayName}: erişilemedi veya bot korumasına takıldı, listeden silindi.");
-                    }
-                    else
-                    {
-                        SmartSiteAnalyzerAi.SetBuiltInSiteEnabled(site.SiteId, false);
-                        report.SiteNotes.Add($"⚠️ {site.DisplayName} ({site.BaseUrl}): ulaşılamadı veya bot koruması (hazır listeden devre dışı bırakıldı).");
-                        onProgress?.Invoke($"[{siteOrder}/{totalSites}] {site.DisplayName}: ulaşılamadı, devre dışı bırakıldı.");
-                    }
+                    report.SiteNotes.Add($"⚠️ {site.DisplayName} ({site.BaseUrl}): geçici olarak erişilemedi veya bot korumasına takıldı (liste ayarı korundu).");
+                    onProgress?.Invoke($"[{siteOrder}/{totalSites}] {site.DisplayName}: erişilemedi veya bot korumasına takıldı.");
                     continue;
                 }
 
@@ -198,16 +188,7 @@ namespace StreamMesh.Core.Media.Web
                     ct).ConfigureAwait(false);
                 if (discoveredPages.Count == 0)
                 {
-                    if (!site.IsBuiltIn)
-                    {
-                        SmartSiteAnalyzerAi.RemoveCustomSite(site.SiteId);
-                        report.SiteNotes.Add($"ℹ️ {site.DisplayName} ({effectiveRoot}): liste öğesi çıkarılamadı (listeden silindi).");
-                    }
-                    else
-                    {
-                        SmartSiteAnalyzerAi.SetBuiltInSiteEnabled(site.SiteId, false);
-                        report.SiteNotes.Add($"ℹ️ {site.DisplayName} ({effectiveRoot}): liste öğesi bulunamadı (devre dışı bırakıldı).");
-                    }
+                    report.SiteNotes.Add($"ℹ️ {site.DisplayName} ({effectiveRoot}): liste öğesi bulunamadı (liste ayarı korundu).");
                     onProgress?.Invoke($"[{siteOrder}/{totalSites}] {site.DisplayName}: liste öğesi bulunamadı.");
                     continue;
                 }
@@ -232,6 +213,7 @@ namespace StreamMesh.Core.Media.Web
                 int siteVerifiedSeries = 0;
                 int siteVerifiedLive = 0;
                 int siteRejected = 0;
+                int siteInspected = 0;
                 int processed = 0;
                 int progressStep = itemsToVerify.Count <= 80 ? 2 : 10;
                 using var gate = new SemaphoreSlim(10, 10);
@@ -242,7 +224,7 @@ namespace StreamMesh.Core.Media.Web
                     try
                     {
                         ct.ThrowIfCancellationRequested();
-                        report.CandidatesInspected++;
+                        Interlocked.Increment(ref siteInspected);
                         var built = await BuildVerifiedChannelsForItemAsync(site, effectiveRoot, item, verifyVideosLive, ct).ConfigureAwait(false);
                         if (built.Count > 0)
                         {
@@ -258,14 +240,6 @@ namespace StreamMesh.Core.Media.Web
                                 else
                                     Interlocked.Increment(ref siteVerifiedMovies);
                             }
-
-                            // Real-time per-item immediate database sync
-                            try
-                            {
-                                await DatabaseEngine.Instance.SyncIncomingChannelsAsync(built).ConfigureAwait(false);
-                                DatabaseEngine.NotifyDatabaseUpdated();
-                            }
-                            catch { }
                         }
                         else
                         {
@@ -292,20 +266,25 @@ namespace StreamMesh.Core.Media.Web
                 });
 
                 await Task.WhenAll(tasks).ConfigureAwait(false);
+                report.CandidatesInspected += siteInspected;
                 report.RejectedDeadItems += siteRejected;
+
+                if (siteChannels.Count > 0)
+                {
+                    try
+                    {
+                        await DatabaseEngine.Instance.SyncIncomingChannelsAsync(siteChannels.ToList()).ConfigureAwait(false);
+                        DatabaseEngine.NotifyDatabaseUpdated();
+                    }
+                    catch (Exception ex)
+                    {
+                        LogService.LogWarning($"WebStreamingService: {site.DisplayName} toplu DB senkronizasyonu hatası: {ex.Message}");
+                    }
+                }
 
                 if (siteVerified == 0)
                 {
-                    if (!site.IsBuiltIn)
-                    {
-                        SmartSiteAnalyzerAi.RemoveCustomSite(site.SiteId);
-                        report.SiteNotes.Add($"⚠️ {site.DisplayName}: 0 çalışan video ürettiği veya bot korumasına takıldığı için özel siteler listesinden otomatik olarak kaldırıldı.");
-                    }
-                    else
-                    {
-                        SmartSiteAnalyzerAi.SetBuiltInSiteEnabled(site.SiteId, false);
-                        report.SiteNotes.Add($"⚠️ {site.DisplayName}: çalışan video bulunamadığı için hazır tarama listesinden devre dışı bırakıldı.");
-                    }
+                    report.SiteNotes.Add($"⚠️ {site.DisplayName}: bu taramada çalışan video doğrulanamadı (liste ayarı korundu).");
                 }
 
                 if (!site.IsBuiltIn)
@@ -399,6 +378,13 @@ namespace StreamMesh.Core.Media.Web
             else if (langReq.Contains("alm") || langReq == "de")
                 activeSites = activeSites.Where(s => s.DefaultLanguage == "de").ToList();
 
+            string trimmedQuery = query.Trim();
+            if (Regex.IsMatch(trimmedQuery, @"^[\[\(](de|tr|en|fr|es|it|ru|uk|us|nl|pl|pt|ar|az)[\]\)]$", RegexOptions.IgnoreCase))
+            {
+                return new List<SearchResultItem>();
+            }
+            string[] queryTokens = trimmedQuery.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
             using var gate = new SemaphoreSlim(4, 4);
             var tasks = activeSites.Select(async site =>
             {
@@ -409,7 +395,7 @@ namespace StreamMesh.Core.Media.Web
                     if (!ok) return;
 
                     string template = string.IsNullOrWhiteSpace(site.SearchPathTemplate) ? "/?s={query}" : site.SearchPathTemplate;
-                    string searchRel = template.Replace("{query}", Uri.EscapeDataString(query.Trim()));
+                    string searchRel = template.Replace("{query}", Uri.EscapeDataString(trimmedQuery));
                     if (!searchRel.StartsWith("/")) searchRel = "/" + searchRel;
                     string searchUrl = root.TrimEnd('/') + searchRel;
 
@@ -417,7 +403,7 @@ namespace StreamMesh.Core.Media.Web
                     if (!sOk || string.IsNullOrWhiteSpace(sHtml)) return;
 
                     var candidates = ExtractCandidateItemsFromHtml(site, root, sHtml, sFinal, null)
-                        .Where(x => x.Title.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase))
+                        .Where(x => queryTokens.All(tok => x.Title.Contains(tok, StringComparison.OrdinalIgnoreCase)))
                         .Take(maxResultsPerSite)
                         .ToList();
 

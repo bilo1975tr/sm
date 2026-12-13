@@ -1,6 +1,7 @@
 import { INITIAL_CHANNELS } from '../data/initialChannels.js';
 import { SYSTEM_PLUGINS } from '../data/systemPlugins.js';
 import { sendError } from '../utils/httpHelper.js';
+import { handleStreamProxy } from '../services/proxyService.js';
 
 function getAcePort() {
   const p2pPlugin = SYSTEM_PLUGINS.find((p) => p.id === 'p2p_stats');
@@ -27,8 +28,8 @@ export function handleStreamRoute(req, res, pathname, parsedUrl) {
       sendError(res, 400, 'Geçersiz AceStream infohash parametresi (40 karakterlik hex bekleniyor)');
       return true;
     }
-    res.writeHead(302, { Location: `http://127.0.0.1:${acePort}/ace/getstream?infohash=${rawHash}` });
-    res.end();
+    const aceProxyUrl = `http://127.0.0.1:${acePort}/ace/getstream?infohash=${rawHash}`;
+    handleStreamProxy(req, res, aceProxyUrl, { allowAcePort: acePort });
     return true;
   }
 
@@ -41,20 +42,22 @@ export function handleStreamRoute(req, res, pathname, parsedUrl) {
     return true;
   }
 
-  // AceStream stream redirection
+  // AceStream stream relay (never redirect remote clients to 127.0.0.1)
   if (found.sourceType === 'ACESTREAM' || found.url.startsWith('acestream://')) {
     let hash = found.url.replace('acestream://', '').trim();
     if (found.url.includes('infohash=')) {
       hash = found.url.split('infohash=')[1].split('&')[0];
     }
+    if (!/^[a-fA-F0-9]{40}$/.test(hash)) {
+      sendError(res, 400, 'Kanal için geçersiz AceStream infohash');
+      return true;
+    }
     const aceProxyUrl = `http://127.0.0.1:${acePort}/ace/getstream?infohash=${encodeURIComponent(hash)}`;
-    res.writeHead(302, { Location: aceProxyUrl });
-    res.end();
+    handleStreamProxy(req, res, aceProxyUrl, { allowAcePort: acePort });
     return true;
   }
 
-  // Direct stream (HLS .m3u8 or MP4)
-  res.writeHead(302, { Location: found.url });
-  res.end();
+  // Relay stream via proxy so CORS headers and manifest rewriting apply cleanly
+  handleStreamProxy(req, res, found.url, { allowAcePort: acePort });
   return true;
 }

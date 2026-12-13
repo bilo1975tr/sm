@@ -55,6 +55,8 @@ namespace StreamMesh.UI.ViewModels
             set { _preferredAudioLanguage = value; OnPropertyChanged(); }
         }
 
+        public long CurrentCatchupDurationMs { get; set; }
+
         public PlayerViewModel()
         {
             string audioNormVal = _db.GetSetting("AudioNormEnabled", _db.GetSetting("FlyleafAudioNorm", "false"));

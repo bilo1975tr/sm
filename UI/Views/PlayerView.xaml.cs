@@ -158,6 +158,13 @@ namespace StreamMesh.UI.Views
             _positionTimer.Tick += PositionTimer_Tick;
             _positionTimer.Start();
 
+            _toastTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+            _toastTimer.Tick += (_, _) =>
+            {
+                if (OsdToastBorder != null) OsdToastBorder.Visibility = Visibility.Collapsed;
+                _toastTimer?.Stop();
+            };
+
             InitializeViewersTimer();
             Focusable = true;
         }
@@ -239,6 +246,7 @@ namespace StreamMesh.UI.Views
             {
                 long timeMs = _mpv.PositionMs;
                 bool isVod = ViewModel.IsVod(ViewModel.CurrentChannel);
+                bool isPaused = _userPaused || _mpv.Status == MpvPlaybackStatus.Paused;
 
                 if (!isVod && _mpv.Status == MpvPlaybackStatus.Playing && !_userPaused && !_hasReceivedFirstFrame && timeMs > 0)
                 {
@@ -247,6 +255,17 @@ namespace StreamMesh.UI.Views
                     {
                         OsdTitle.Text = ViewModel.CurrentChannel.PrimaryName;
                         ShowOsdTemporary();
+                    }
+                }
+
+                // Keep timeshift / DVR cursor & live catch-up synchronized even while OSD is collapsed
+                if (!isVod)
+                {
+                    var proxySession = GetActiveProxySession();
+                    if (proxySession != null && proxySession.Segments.Count > 0)
+                    {
+                        var (_, _, curDvrMs) = ComputeHlsLiveState(proxySession, isPaused);
+                        _effectivePositionMs = curDvrMs;
                     }
                 }
 
@@ -285,15 +304,19 @@ namespace StreamMesh.UI.Views
                 if (LiveBadge != null && !ReferenceEquals(LiveBadge.Background, VodBlueBrush)) LiveBadge.Background = VodBlueBrush;
                 if (LiveBadgeText != null && _lastLiveBadgeText != badge) { _lastLiveBadgeText = badge; LiveBadgeText.Text = badge; }
 
-                if (lengthMs > 0)
+                long effectiveTotalMs = lengthMs > 0
+                    ? lengthMs
+                    : (isCatchup ? ViewModel.CurrentCatchupDurationMs : 0);
+
+                if (effectiveTotalMs > 0)
                 {
-                    TimeSlider.IsEnabled = true;
+                    TimeSlider.IsEnabled = lengthMs > 0;
                     TimeSlider.Minimum = 0;
-                    TimeSlider.Maximum = lengthMs;
+                    TimeSlider.Maximum = effectiveTotalMs;
                     _effectivePositionMs = timeMs;
-                    TimeSlider.Value = Math.Clamp(timeMs, 0, lengthMs);
+                    TimeSlider.Value = Math.Clamp(timeMs, 0, effectiveTotalMs);
                     SetTextIfChanged(TimeCurrentText, ref _lastTimeCurrentText, TimeSpan.FromMilliseconds(timeMs).ToString(@"hh\:mm\:ss"));
-                    SetTextIfChanged(TimeTotalText, ref _lastTimeTotalText, TimeSpan.FromMilliseconds(lengthMs).ToString(@"hh\:mm\:ss"));
+                    SetTextIfChanged(TimeTotalText, ref _lastTimeTotalText, TimeSpan.FromMilliseconds(effectiveTotalMs).ToString(@"hh\:mm\:ss"));
                 }
                 else
                 {
@@ -357,8 +380,9 @@ namespace StreamMesh.UI.Views
 
         private (long earliestMs, long latestMs, long currentMs) ComputeHlsLiveState(HlsSessionInfo proxySession, bool isPaused)
         {
-            long earliestMs = (long)(proxySession.Segments[0].StartTimeSeconds * 1000);
-            long latestMs = (long)(proxySession.TotalDurationSeconds * 1000);
+            var (earliestSec, latestSec) = HlsProxyEngine.Instance.GetSeekableWindowSeconds(proxySession);
+            long earliestMs = (long)(earliestSec * 1000);
+            long latestMs = (long)(latestSec * 1000);
 
             if (isPaused && _hasPausedDvrPos && _livePauseStartedUtc != DateTime.MinValue)
             {
@@ -378,7 +402,7 @@ namespace StreamMesh.UI.Views
                     playedMs += Math.Max(0, (long)(DateTime.UtcNow - _timeshiftPlayAnchorUtc).TotalMilliseconds);
 
                 currentDvrPosMs = Math.Clamp(_timeshiftStartDvrMs + playedMs, earliestMs, latestMs);
-                if (latestMs - currentDvrPosMs <= 2500)
+                if (latestMs - currentDvrPosMs <= 2500 || (proxySession.SeekAnchorIndex < 0 && playedMs > 1500))
                 {
                     _isTimeshiftMode = false;
                     _timeshiftStartDvrMs = 0;
@@ -651,6 +675,27 @@ namespace StreamMesh.UI.Views
         {
             Dispatcher.InvokeAsync(() =>
             {
+                if (_activeProxySession != null)
+                {
+                    HlsProxyEngine.Instance.SetSessionPaused(_activeProxySession, isBuffering || _userPaused);
+                }
+
+                if (_isTimeshiftMode && !_userPaused)
+                {
+                    if (isBuffering)
+                    {
+                        if (_timeshiftPlayAnchorUtc != DateTime.MinValue)
+                        {
+                            _timeshiftAccumulatedPlayMs += Math.Max(0, (long)(DateTime.UtcNow - _timeshiftPlayAnchorUtc).TotalMilliseconds);
+                            _timeshiftPlayAnchorUtc = DateTime.MinValue;
+                        }
+                    }
+                    else if (_timeshiftPlayAnchorUtc == DateTime.MinValue)
+                    {
+                        _timeshiftPlayAnchorUtc = DateTime.UtcNow;
+                    }
+                }
+
                 if (_mpv == null || ViewModel.CurrentChannel == null || _userPaused || !_hasReceivedFirstFrame || OsdTitle == null) return;
                 if (isBuffering)
                 {
@@ -873,6 +918,10 @@ namespace StreamMesh.UI.Views
 
             if (_isRecording) StopRecording();
 
+            string? previousSessionUrl = _currentPlayingUrl ?? ViewModel.CurrentChannel?.Url;
+            if (!(channel.Id?.StartsWith("catchup_", StringComparison.Ordinal) ?? false))
+                ViewModel.CurrentCatchupDurationMs = 0;
+
             ViewModel.CurrentChannel = channel;
             _loadCts?.Cancel();
             _loadCts?.Dispose();
@@ -917,14 +966,14 @@ namespace StreamMesh.UI.Views
 
             Task.Run(async () =>
             {
-                if (token.IsCancellationRequested || sessionId != _playbackSessionId) return;
+                if (token.IsCancellationRequested || sessionId != Interlocked.Read(ref _playbackSessionId)) return;
 
                 try
                 {
                     bool ready = await EnsureMpvReadyAsync(channel.PrimaryName, sessionId, token).ConfigureAwait(false);
                     if (!ready || _mpv == null)
                     {
-                        if (!token.IsCancellationRequested && sessionId == _playbackSessionId)
+                        if (!token.IsCancellationRequested && sessionId == Interlocked.Read(ref _playbackSessionId))
                         {
                             string detail = !string.IsNullOrWhiteSpace(_lastMpvInitError)
                                 ? _lastMpvInitError
@@ -945,7 +994,7 @@ namespace StreamMesh.UI.Views
                     return;
                 }
 
-                if (_mpv == null || token.IsCancellationRequested || sessionId != _playbackSessionId) return;
+                if (_mpv == null || token.IsCancellationRequested || sessionId != Interlocked.Read(ref _playbackSessionId)) return;
                 if (!await _playSemaphore.WaitAsync(10000, token).ConfigureAwait(false)) return;
 
                 try
@@ -954,9 +1003,9 @@ namespace StreamMesh.UI.Views
                         ViewModel.SaveVodPosition(channel, _mpv.PositionMs);
 
                     _mpv.Stop();
-                    HlsProxyEngine.Instance.ClearChannelCache();
+                    HlsProxyEngine.Instance.RemoveSession(previousSessionUrl);
 
-                    if (token.IsCancellationRequested || sessionId != _playbackSessionId) return;
+                    if (token.IsCancellationRequested || sessionId != Interlocked.Read(ref _playbackSessionId)) return;
 
                     if (_lastLoadedChannelId != channel.Id)
                     {
@@ -1029,7 +1078,7 @@ namespace StreamMesh.UI.Views
                     {
                         for (int i = 0; i < maxTries; i++)
                         {
-                            if (token.IsCancellationRequested || sessionId != _playbackSessionId) break;
+                            if (token.IsCancellationRequested || sessionId != Interlocked.Read(ref _playbackSessionId)) break;
                             string rawCandidate = candidateUrls[i];
                             if (i > 0)
                             {
@@ -1043,7 +1092,7 @@ namespace StreamMesh.UI.Views
                             string preparedUrl = await ViewModel.PrepareSingleStreamUrlAsync(rawCandidate, channel, token, status =>
                                 _ = Dispatcher.InvokeAsync(() => { OsdTitle.Text = status; ShowOsdTemporary(); })).ConfigureAwait(false);
 
-                            if (token.IsCancellationRequested || sessionId != _playbackSessionId) break;
+                            if (token.IsCancellationRequested || sessionId != Interlocked.Read(ref _playbackSessionId)) break;
                             if (string.IsNullOrEmpty(preparedUrl)) continue;
 
                             bool isAceCandidate = channel.SourceType == "ACESTREAM" || _ace.IsLocalAceHttpUrl(preparedUrl) || preparedUrl.Contains("session=ace_");
@@ -1081,7 +1130,7 @@ namespace StreamMesh.UI.Views
                         Interlocked.CompareExchange(ref _activeCandidateLoopSessionId, 0, sessionId);
                     }
 
-                    if (token.IsCancellationRequested || sessionId != _playbackSessionId) return;
+                    if (token.IsCancellationRequested || sessionId != Interlocked.Read(ref _playbackSessionId)) return;
 
                     if (playbackSucceeded)
                     {
@@ -1176,21 +1225,21 @@ namespace StreamMesh.UI.Views
 
         private async Task<bool> OpenAndAwaitPlaybackAsync(string url, Channel channel, int watchdogMs, CancellationToken token, long sessionId)
         {
-            if (_mpv == null || token.IsCancellationRequested || sessionId != _playbackSessionId)
+            if (_mpv == null || token.IsCancellationRequested || sessionId != Interlocked.Read(ref _playbackSessionId))
                 return false;
 
             var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             Action<MpvPlaybackStatus> statusHandler = status =>
             {
-                if (sessionId != _playbackSessionId) { tcs.TrySetResult(false); return; }
+                if (sessionId != Interlocked.Read(ref _playbackSessionId)) { tcs.TrySetResult(false); return; }
                 if (status == MpvPlaybackStatus.Playing) tcs.TrySetResult(true);
                 else if (status == MpvPlaybackStatus.Failed) tcs.TrySetResult(false);
             };
 
             Action<bool, string?> openHandler = (success, _) =>
             {
-                if (sessionId != _playbackSessionId) { tcs.TrySetResult(false); return; }
+                if (sessionId != Interlocked.Read(ref _playbackSessionId)) { tcs.TrySetResult(false); return; }
                 if (success)
                 {
                     if (_selectedAudioTrackId > 0)
@@ -1213,11 +1262,12 @@ namespace StreamMesh.UI.Views
                 if (channel.SourceType == "ACESTREAM" || url.Contains("session=ace_") || _ace.IsLocalAceHttpUrl(url))
                     await _ace.StartEngineIfNotRunningAsync().ConfigureAwait(false);
 
-                _mpv.Open(url);
+                string preferredLang = ViewModel.GetPreferredLanguageForChannel(channel.Id);
+                _mpv.Open(url, preferredLang);
 
                 using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(token);
                 var completed = await Task.WhenAny(tcs.Task, Task.Delay(watchdogMs, linkedCts.Token)).ConfigureAwait(false);
-                if (token.IsCancellationRequested || sessionId != _playbackSessionId) return false;
+                if (token.IsCancellationRequested || sessionId != Interlocked.Read(ref _playbackSessionId)) return false;
 
                 if (completed == tcs.Task)
                 {
@@ -1233,36 +1283,48 @@ namespace StreamMesh.UI.Views
             }
         }
 
-        public async void Stop()
+        public void Stop() => _ = StopAsync();
+
+        public async Task StopAsync()
         {
-            if (_isMultiViewActive)
+            try
             {
-                Dispatcher.Invoke(() => ExitMultiViewMode(restoreChannel: null, stopAceIfUnused: true));
+                if (_isMultiViewActive)
+                {
+                    await Dispatcher.InvokeAsync(() => ExitMultiViewMode(restoreChannel: null, stopAceIfUnused: true));
+                }
+
+                if (_isRecording) StopRecording();
+                _wasPausedByMinimize = false;
+                _liveReconnectAttempts = 0;
+                Volatile.Write(ref _activeCandidateLoopSessionId, 0);
+                Interlocked.Increment(ref _playbackSessionId);
+                _loadCts?.Cancel();
+                _positionTimer?.Stop();
+
+                var ch = ViewModel.CurrentChannel;
+                string? activeUrl = _currentPlayingUrl ?? ch?.Url;
+                if (ch != null && ViewModel.IsVod(ch) && _mpv != null && !(ch.Id?.StartsWith("catchup_", StringComparison.Ordinal) ?? false))
+                {
+                    try { ch.LastPositionMs = _mpv.PositionMs; _ = _db.SaveChannelAsync(ch); } catch { }
+                }
+
+                _mpv?.Stop();
+                _activeProxySession = null;
+                _currentPlayingUrl = null;
+                ViewModel.CurrentCatchupDurationMs = 0;
+                ResetTimeshiftState();
+                HlsProxyEngine.Instance.RemoveSession(activeUrl);
+
+                if (ch?.SourceType == "ACESTREAM" || ch?.Url?.Contains("acestream://") == true)
+                {
+                    await _ace.StopAllStreamsAsync().ConfigureAwait(false);
+                    AceStreamService.Instance.StopAllSessions();
+                }
             }
-
-            if (_isRecording) StopRecording();
-            _wasPausedByMinimize = false;
-            _liveReconnectAttempts = 0;
-            Volatile.Write(ref _activeCandidateLoopSessionId, 0);
-            Interlocked.Increment(ref _playbackSessionId);
-            _loadCts?.Cancel();
-            _positionTimer?.Stop();
-
-            var ch = ViewModel.CurrentChannel;
-            if (ch != null && ViewModel.IsVod(ch) && _mpv != null && !(ch.Id?.StartsWith("catchup_", StringComparison.Ordinal) ?? false))
+            catch (Exception ex)
             {
-                try { ch.LastPositionMs = _mpv.PositionMs; _ = _db.SaveChannelAsync(ch); } catch { }
-            }
-
-            _mpv?.Stop();
-            _activeProxySession = null;
-            ResetTimeshiftState();
-            HlsProxyEngine.Instance.ClearChannelCache();
-
-            if (ch?.SourceType == "ACESTREAM" || ch?.Url?.Contains("acestream://") == true)
-            {
-                await _ace.StopAllStreamsAsync();
-                AceStreamService.Instance.StopAllSessions();
+                LogService.LogWarning($"[PlayerView] StopAsync warning: {ex.Message}");
             }
         }
 
@@ -1275,6 +1337,8 @@ namespace StreamMesh.UI.Views
                 System.Windows.MessageBox.Show("Bu kanal için Xtream Catch-up (Timeshift) bağlantısı oluşturulamadı.", "Catch-up Hatası", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
+
+            ViewModel.CurrentCatchupDurationMs = XtreamCatchupHelper.GetExpectedDurationMs(program);
 
             LoadChannel(new Channel
             {
@@ -1669,7 +1733,10 @@ namespace StreamMesh.UI.Views
                     _hasPausedDvrPos = false;
                     _pausedDvrPosMs = 0;
 
-                    if (pauseDurationMs < 8000 && _mpv.Status == MpvPlaybackStatus.Paused)
+                    var (earliestSec, _) = HlsProxyEngine.Instance.GetSeekableWindowSeconds(proxySession);
+                    long earliestAvailMs = (long)(earliestSec * 1000);
+
+                    if (pauseDurationMs < 6000 && resumeTargetMs >= earliestAvailMs && _mpv.Status == MpvPlaybackStatus.Paused)
                     {
                         _isTimeshiftMode = true;
                         _timeshiftStartDvrMs = resumeTargetMs;
@@ -1679,7 +1746,7 @@ namespace StreamMesh.UI.Views
                     }
                     else
                     {
-                        SeekAbsolute(resumeTargetMs);
+                        SeekAbsolute(Math.Max(resumeTargetMs, earliestAvailMs));
                     }
                 }
                 else if (!isVod)
@@ -2145,7 +2212,7 @@ namespace StreamMesh.UI.Views
             try
             {
                 var subs = await GeilToService.Instance.GetSubtitlesAsync(mediaType, tmdbId, season, episode, token).ConfigureAwait(false);
-                if (subs.Count == 0 || token.IsCancellationRequested || sessionId != _playbackSessionId) return;
+                if (subs.Count == 0 || token.IsCancellationRequested || sessionId != Interlocked.Read(ref _playbackSessionId)) return;
 
                 var selectedSubs = new List<GeilSubtitleItem>();
                 var turkishSubs = subs.Where(s => s.IsTurkish).Take(2).ToList();
@@ -2169,9 +2236,9 @@ namespace StreamMesh.UI.Views
 
                 foreach (var sub in nonTurkish)
                 {
-                    if (token.IsCancellationRequested || sessionId != _playbackSessionId) return;
+                    if (token.IsCancellationRequested || sessionId != Interlocked.Read(ref _playbackSessionId)) return;
                     string? path = await GeilToService.Instance.DownloadSubtitleAsync(sub, token).ConfigureAwait(false);
-                    if (!string.IsNullOrEmpty(path) && _mpv != null && sessionId == _playbackSessionId)
+                    if (!string.IsNullOrEmpty(path) && _mpv != null && sessionId == Interlocked.Read(ref _playbackSessionId))
                     {
                         if (_mpv.AddExternalSubtitle(path, select: false, sub.DisplayTitle, sub.Language))
                             anyLoaded = true;
@@ -2180,10 +2247,10 @@ namespace StreamMesh.UI.Views
 
                 for (int i = 0; i < turkish.Count; i++)
                 {
-                    if (token.IsCancellationRequested || sessionId != _playbackSessionId) return;
+                    if (token.IsCancellationRequested || sessionId != Interlocked.Read(ref _playbackSessionId)) return;
                     var sub = turkish[i];
                     string? path = await GeilToService.Instance.DownloadSubtitleAsync(sub, token).ConfigureAwait(false);
-                    if (!string.IsNullOrEmpty(path) && _mpv != null && sessionId == _playbackSessionId)
+                    if (!string.IsNullOrEmpty(path) && _mpv != null && sessionId == Interlocked.Read(ref _playbackSessionId))
                     {
                         bool selectThis = autoTr && i == 0;
                         if (_mpv.AddExternalSubtitle(path, select: selectThis, sub.DisplayTitle, "tr"))
@@ -2194,7 +2261,7 @@ namespace StreamMesh.UI.Views
                     }
                 }
 
-                if (anyLoaded && !token.IsCancellationRequested && sessionId == _playbackSessionId)
+                if (anyLoaded && !token.IsCancellationRequested && sessionId == Interlocked.Read(ref _playbackSessionId))
                 {
                     _ = Dispatcher.InvokeAsync(() =>
                     {
@@ -2576,13 +2643,7 @@ namespace StreamMesh.UI.Views
 
                 OsdToastBorder.Visibility = Visibility.Visible;
                 _toastTimer?.Stop();
-                _toastTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
-                _toastTimer.Tick += (_, _) =>
-                {
-                    if (OsdToastBorder != null) OsdToastBorder.Visibility = Visibility.Collapsed;
-                    _toastTimer?.Stop();
-                };
-                _toastTimer.Start();
+                _toastTimer?.Start();
             });
         }
 
@@ -2822,15 +2883,36 @@ namespace StreamMesh.UI.Views
             {
                 _ = Task.Run(async () =>
                 {
-                    if (anySlotUsedAuxAce)
-                        await _ace.StopAllAuxiliaryEnginesAsync().ConfigureAwait(false);
-
-                    if (stopAceIfUnused && !restoreIsAce && anySlotUsedBasePortAce)
+                    try
                     {
-                        await _ace.StopAllStreamsOnPortAsync(6878).ConfigureAwait(false);
-                        AceStreamService.Instance.StopAllSessions();
+                        if (anySlotUsedAuxAce)
+                            await _ace.StopAllAuxiliaryEnginesAsync().ConfigureAwait(false);
+
+                        if (stopAceIfUnused && !restoreIsAce && anySlotUsedBasePortAce)
+                        {
+                            await _ace.StopAllStreamsOnPortAsync(6878).ConfigureAwait(false);
+                            AceStreamService.Instance.StopAllSessions();
+                        }
+                    }
+                    catch { }
+
+                    if (restoreChannel != null && (restoreIsAce || anySlotUsedAuxAce))
+                    {
+                        await Dispatcher.InvokeAsync(() => LoadChannel(restoreChannel));
                     }
                 });
+
+                if (restoreChannel == null)
+                {
+                    ViewModel.CurrentChannel = null;
+                    _currentPlayingUrl = null;
+                    UpdateMultiViewHeaderStatus();
+                }
+                else if (!restoreIsAce && !anySlotUsedAuxAce)
+                {
+                    LoadChannel(restoreChannel);
+                }
+                return;
             }
 
             if (restoreChannel != null)
@@ -2989,7 +3071,7 @@ namespace StreamMesh.UI.Views
 
             await Task.Run(async () =>
             {
-                if (token.IsCancellationRequested || sessionId != slot.SessionId) return;
+                if (token.IsCancellationRequested || sessionId != Interlocked.Read(ref slot.SessionId)) return;
 
                 try
                 {
@@ -3003,7 +3085,7 @@ namespace StreamMesh.UI.Views
                         if (!installed) return;
                     }
 
-                    if (!MpvPlayerEngine.IsLibraryAvailable() || token.IsCancellationRequested || sessionId != slot.SessionId)
+                    if (!MpvPlayerEngine.IsLibraryAvailable() || token.IsCancellationRequested || sessionId != Interlocked.Read(ref slot.SessionId))
                         return;
 
                     await Dispatcher.InvokeAsync(() =>
@@ -3024,7 +3106,7 @@ namespace StreamMesh.UI.Views
                         }
                     });
 
-                    if (slot.Engine == null || token.IsCancellationRequested || sessionId != slot.SessionId) return;
+                    if (slot.Engine == null || token.IsCancellationRequested || sessionId != Interlocked.Read(ref slot.SessionId)) return;
 
                     var (blockedKeys, blockAce) = GetMultiViewConflictsExcluding(slotIndex);
                     var rawCandidates = await ViewModel.GetSmartOrderedCandidatesAsync(channel, token).ConfigureAwait(false);
@@ -3058,7 +3140,7 @@ namespace StreamMesh.UI.Views
 
                     for (int i = 0; i < filteredCandidates.Count; i++)
                     {
-                        if (token.IsCancellationRequested || sessionId != slot.SessionId) break;
+                        if (token.IsCancellationRequested || sessionId != Interlocked.Read(ref slot.SessionId)) break;
                         string rawCandidate = filteredCandidates[i];
 
                         // Re-check conflicts right before resolving in case another slot loaded concurrently
@@ -3077,11 +3159,11 @@ namespace StreamMesh.UI.Views
                             token,
                             status => _ = Dispatcher.InvokeAsync(() =>
                             {
-                                if (!token.IsCancellationRequested && sessionId == slot.SessionId)
+                                if (!token.IsCancellationRequested && sessionId == Interlocked.Read(ref slot.SessionId))
                                     slot.TitleText.Text = $"{channel.PrimaryName} ({status})";
                             }),
                             aceSlotIndex: slotIndex).ConfigureAwait(false);
-                        if (token.IsCancellationRequested || sessionId != slot.SessionId || string.IsNullOrWhiteSpace(preparedUrl))
+                        if (token.IsCancellationRequested || sessionId != Interlocked.Read(ref slot.SessionId) || string.IsNullOrWhiteSpace(preparedUrl))
                             continue;
 
                         bool isAceCandidate = MultiViewConflictHelper.IsAceStreamUrl(preparedUrl, channel) || MultiViewConflictHelper.IsAceStreamUrl(rawCandidate, channel);
@@ -3106,7 +3188,7 @@ namespace StreamMesh.UI.Views
                         try { slot.Engine?.Stop(); } catch { }
                     }
 
-                    if (token.IsCancellationRequested || sessionId != slot.SessionId) return;
+                    if (token.IsCancellationRequested || sessionId != Interlocked.Read(ref slot.SessionId)) return;
 
                     if (succeeded)
                     {
@@ -3177,21 +3259,21 @@ namespace StreamMesh.UI.Views
             long sessionId)
         {
             var eng = slot.Engine;
-            if (eng == null || token.IsCancellationRequested || sessionId != slot.SessionId)
+            if (eng == null || token.IsCancellationRequested || sessionId != Interlocked.Read(ref slot.SessionId))
                 return false;
 
             var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             Action<MpvPlaybackStatus> statusHandler = status =>
             {
-                if (sessionId != slot.SessionId) { tcs.TrySetResult(false); return; }
+                if (sessionId != Interlocked.Read(ref slot.SessionId)) { tcs.TrySetResult(false); return; }
                 if (status == MpvPlaybackStatus.Playing) tcs.TrySetResult(true);
                 else if (status == MpvPlaybackStatus.Failed) tcs.TrySetResult(false);
             };
 
             Action<bool, string?> openHandler = (success, _) =>
             {
-                if (sessionId != slot.SessionId) { tcs.TrySetResult(false); return; }
+                if (sessionId != Interlocked.Read(ref slot.SessionId)) { tcs.TrySetResult(false); return; }
                 tcs.TrySetResult(success);
             };
 
@@ -3211,11 +3293,11 @@ namespace StreamMesh.UI.Views
                         await _ace.StartEngineIfNotRunningAsync().ConfigureAwait(false);
                 }
 
-                eng.Open(url);
+                eng.Open(url, ViewModel.GetPreferredLanguageForChannel(channel.Id));
 
                 using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(token);
                 var completed = await Task.WhenAny(tcs.Task, Task.Delay(watchdogMs, linkedCts.Token)).ConfigureAwait(false);
-                if (token.IsCancellationRequested || sessionId != slot.SessionId) return false;
+                if (token.IsCancellationRequested || sessionId != Interlocked.Read(ref slot.SessionId)) return false;
 
                 if (completed == tcs.Task)
                 {

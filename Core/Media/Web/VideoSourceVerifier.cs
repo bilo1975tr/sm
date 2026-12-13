@@ -70,8 +70,7 @@ namespace StreamMesh.Core.Media.Web
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
                 AllowAutoRedirect = true,
                 MaxAutomaticRedirections = 6,
-                UseCookies = true,
-                ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+                UseCookies = true
             };
             _probeClient = new HttpClient(handler)
             {

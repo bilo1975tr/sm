@@ -45,22 +45,22 @@ namespace StreamMesh.Core.Media.Mpv
         private double _durationSeconds;
         private int _videoWidth;
         private int _videoHeight;
-        private string _videoCodec = "";
-        private string _audioCodec = "";
+        private volatile string _videoCodec = "";
+        private volatile string _audioCodec = "";
         private int _volume = 100;
-        private bool _isMuted;
-        private bool _isPaused;
-        private bool _isBuffering;
-        private MpvPlaybackStatus _status = MpvPlaybackStatus.Stopped;
+        private volatile bool _isMuted;
+        private volatile bool _isPaused;
+        private volatile bool _isBuffering;
+        private int _statusInt = (int)MpvPlaybackStatus.Stopped;
 
-        public MpvPlaybackStatus Status => _status;
-        public long PositionMs => (long)Math.Max(0, _positionSeconds * 1000.0);
-        public long DurationMs => (long)Math.Max(0, _durationSeconds * 1000.0);
-        public int VideoWidth => _videoWidth;
-        public int VideoHeight => _videoHeight;
+        public MpvPlaybackStatus Status => (MpvPlaybackStatus)Volatile.Read(ref _statusInt);
+        public long PositionMs => (long)Math.Max(0, Volatile.Read(ref _positionSeconds) * 1000.0);
+        public long DurationMs => (long)Math.Max(0, Volatile.Read(ref _durationSeconds) * 1000.0);
+        public int VideoWidth => Volatile.Read(ref _videoWidth);
+        public int VideoHeight => Volatile.Read(ref _videoHeight);
         public string VideoCodec => _videoCodec;
         public string AudioCodec => _audioCodec;
-        public int Volume => _volume;
+        public int Volume => Volatile.Read(ref _volume);
         public bool IsMuted => _isMuted;
         public bool IsBuffering => _isBuffering;
         public bool IsInitialized => _handle != IntPtr.Zero && !_disposed;
@@ -83,6 +83,7 @@ namespace StreamMesh.Core.Media.Mpv
                 : new[]
                 {
                     (Vo: "gpu", GpuApi: "d3d11", HwDec: hwAccel ? "auto-safe" : "no", IsHeadless: false),
+                    (Vo: "gpu", GpuApi: "d3d11", HwDec: hwAccel ? "auto-copy" : "no", IsHeadless: false),
                     (Vo: "gpu", GpuApi: "", HwDec: "no", IsHeadless: false),
                     (Vo: "direct3d", GpuApi: "", HwDec: "no", IsHeadless: false)
                 };
@@ -173,11 +174,13 @@ namespace StreamMesh.Core.Media.Mpv
             MpvNative.mpv_set_option_string(ctx, "cursor-autohide", "no");
             MpvNative.mpv_set_option_string(ctx, "ytdl", "no");
 
-            // Broadcast-grade A/V sync & anti-stutter buffering (especially for live MPEG-TS / AceStream)
+            // Broadcast-grade A/V sync without synthetic silence insertion or PTS regeneration
             MpvNative.mpv_set_option_string(ctx, "video-sync", "audio");
             MpvNative.mpv_set_option_string(ctx, "audio-pitch-correction", "yes");
-            MpvNative.mpv_set_option_string(ctx, "audio-stream-silence", "yes");
-            MpvNative.mpv_set_option_string(ctx, "audio-buffer", "0.5");
+            MpvNative.mpv_set_option_string(ctx, "audio-stream-silence", "no");
+            MpvNative.mpv_set_option_string(ctx, "audio-buffer", "0.2");
+            MpvNative.mpv_set_option_string(ctx, "autosync", "30");
+            MpvNative.mpv_set_option_string(ctx, "correct-pts", "yes");
             MpvNative.mpv_set_option_string(ctx, "cache", "yes");
             MpvNative.mpv_set_option_string(ctx, "cache-pause", "yes");
 
@@ -199,11 +202,12 @@ namespace StreamMesh.Core.Media.Mpv
                 MpvNative.mpv_set_option_string(ctx, "demuxer-max-bytes", "128MiB");
                 MpvNative.mpv_set_option_string(ctx, "demuxer-max-back-bytes", "48MiB");
                 MpvNative.mpv_set_option_string(ctx, "demuxer-readahead-secs", "15");
-                MpvNative.mpv_set_option_string(ctx, "demuxer-lavf-o", "fflags=+genpts+discardcorrupt");
+                MpvNative.mpv_set_option_string(ctx, "demuxer-lavf-o", "fflags=+discardcorrupt");
+                MpvNative.mpv_set_option_string(ctx, "deinterlace", "auto");
             }
 
             MpvNative.mpv_set_option_string(ctx, "network-timeout", "15");
-            MpvNative.mpv_set_option_string(ctx, "tls-verify", "no");
+            MpvNative.mpv_set_option_string(ctx, "tls-verify", "yes");
             MpvNative.mpv_set_option_string(ctx, "hls-bitrate", "max");
             MpvNative.mpv_set_option_string(ctx, "alang", "tr,tur,en,eng,de,deu");
 
@@ -213,9 +217,12 @@ namespace StreamMesh.Core.Media.Mpv
 
         private void EventLoop()
         {
-            while (!_disposed && _handle != IntPtr.Zero)
+            while (!_disposed)
             {
-                IntPtr evPtr = MpvNative.mpv_wait_event(_handle, 0.25);
+                IntPtr ctx = _handle;
+                if (ctx == IntPtr.Zero) break;
+
+                IntPtr evPtr = MpvNative.mpv_wait_event(ctx, 0.25);
                 if (evPtr == IntPtr.Zero) continue;
 
                 var ev = Marshal.PtrToStructure<MpvEvent>(evPtr);
@@ -231,7 +238,7 @@ namespace StreamMesh.Core.Media.Mpv
                             break;
 
                         case MpvEventId.FileLoaded:
-                            _positionSeconds = 0;
+                            Volatile.Write(ref _positionSeconds, 0);
                             RefreshMediaInfoProperties();
                             SetStatus(_isPaused ? MpvPlaybackStatus.Paused : MpvPlaybackStatus.Playing);
                             OpenCompleted?.Invoke(true, null);
@@ -246,8 +253,8 @@ namespace StreamMesh.Core.Media.Mpv
                             var endFile = ev.Data != IntPtr.Zero
                                 ? Marshal.PtrToStructure<MpvEventEndFile>(ev.Data)
                                 : default;
-                            _positionSeconds = 0;
-                            _durationSeconds = 0;
+                            Volatile.Write(ref _positionSeconds, 0);
+                            Volatile.Write(ref _durationSeconds, 0);
                             if (_isBuffering)
                             {
                                 _isBuffering = false;
@@ -294,7 +301,7 @@ namespace StreamMesh.Core.Media.Mpv
                     {
                         byte[] bytes = new byte[8];
                         Marshal.Copy(prop.Data, bytes, 0, 8);
-                        _positionSeconds = BitConverter.ToDouble(bytes, 0);
+                        Volatile.Write(ref _positionSeconds, BitConverter.ToDouble(bytes, 0));
                     }
                     break;
 
@@ -303,11 +310,11 @@ namespace StreamMesh.Core.Media.Mpv
                     {
                         byte[] bytes = new byte[8];
                         Marshal.Copy(prop.Data, bytes, 0, 8);
-                        _durationSeconds = BitConverter.ToDouble(bytes, 0);
+                        Volatile.Write(ref _durationSeconds, BitConverter.ToDouble(bytes, 0));
                     }
                     else if (prop.Format == MpvFormat.None)
                     {
-                        _durationSeconds = 0;
+                        Volatile.Write(ref _durationSeconds, 0);
                     }
                     break;
 
@@ -315,7 +322,8 @@ namespace StreamMesh.Core.Media.Mpv
                     if (prop.Format == MpvFormat.Flag && prop.Data != IntPtr.Zero)
                     {
                         _isPaused = Marshal.ReadInt32(prop.Data) != 0;
-                        if (_status == MpvPlaybackStatus.Playing || _status == MpvPlaybackStatus.Paused)
+                        var curStatus = Status;
+                        if (curStatus == MpvPlaybackStatus.Playing || curStatus == MpvPlaybackStatus.Paused)
                             SetStatus(_isPaused ? MpvPlaybackStatus.Paused : MpvPlaybackStatus.Playing);
                     }
                     break;
@@ -328,12 +336,12 @@ namespace StreamMesh.Core.Media.Mpv
 
                 case "video-params/w":
                     if (prop.Format == MpvFormat.Int64 && prop.Data != IntPtr.Zero)
-                        _videoWidth = (int)Marshal.ReadInt64(prop.Data);
+                        Volatile.Write(ref _videoWidth, (int)Marshal.ReadInt64(prop.Data));
                     break;
 
                 case "video-params/h":
                     if (prop.Format == MpvFormat.Int64 && prop.Data != IntPtr.Zero)
-                        _videoHeight = (int)Marshal.ReadInt64(prop.Data);
+                        Volatile.Write(ref _videoHeight, (int)Marshal.ReadInt64(prop.Data));
                     break;
 
                 case "video-codec":
@@ -368,19 +376,29 @@ namespace StreamMesh.Core.Media.Mpv
 
         private void RefreshMediaInfoProperties()
         {
-            if (_handle == IntPtr.Zero) return;
-            if (MpvNative.mpv_get_property(_handle, "video-params/w", MpvFormat.Int64, out long w) >= 0) _videoWidth = (int)w;
-            if (MpvNative.mpv_get_property(_handle, "video-params/h", MpvFormat.Int64, out long h) >= 0) _videoHeight = (int)h;
-            if (MpvNative.mpv_get_property(_handle, "duration", MpvFormat.Double, out double d) >= 0) _durationSeconds = d;
-            _videoCodec = MpvNative.GetPropertyString(_handle, "video-codec") ?? "";
-            _audioCodec = MpvNative.GetPropertyString(_handle, "audio-codec-name") ?? "";
+            if (_disposed || _handle == IntPtr.Zero) return;
+            lock (_cmdLock)
+            {
+                if (_disposed || _handle == IntPtr.Zero) return;
+                if (MpvNative.mpv_get_property(_handle, "video-params/w", MpvFormat.Int64, out long w) >= 0)
+                    Volatile.Write(ref _videoWidth, (int)w);
+                if (MpvNative.mpv_get_property(_handle, "video-params/h", MpvFormat.Int64, out long h) >= 0)
+                    Volatile.Write(ref _videoHeight, (int)h);
+                if (MpvNative.mpv_get_property(_handle, "duration", MpvFormat.Double, out double d) >= 0)
+                    Volatile.Write(ref _durationSeconds, d);
+                _videoCodec = MpvNative.GetPropertyString(_handle, "video-codec") ?? "";
+                _audioCodec = MpvNative.GetPropertyString(_handle, "audio-codec-name") ?? "";
+            }
         }
 
         private void SetStatus(MpvPlaybackStatus newStatus)
         {
-            if (_status == newStatus) return;
-            _status = newStatus;
-            StatusChanged?.Invoke(newStatus);
+            int newVal = (int)newStatus;
+            int prev = Interlocked.Exchange(ref _statusInt, newVal);
+            if (prev != newVal)
+            {
+                StatusChanged?.Invoke(newStatus);
+            }
         }
 
         public void ConfigureRuntimeOptions(bool hwAccel, int cacheMs, string userAgent, IReadOnlyList<string>? headerLines, bool isAceStream, bool isHls, bool isLive = true)
@@ -388,6 +406,7 @@ namespace StreamMesh.Core.Media.Mpv
             if (_handle == IntPtr.Zero || _disposed) return;
             lock (_cmdLock)
             {
+                if (_handle == IntPtr.Zero || _disposed) return;
                 MpvNative.mpv_set_property_string(_handle, "hwdec", hwAccel ? "auto-safe" : "no");
 
                 bool useLiveProfile = isAceStream || isLive || isHls;
@@ -395,7 +414,7 @@ namespace StreamMesh.Core.Media.Mpv
                 double cacheSecs = Math.Clamp(Math.Max(cacheMs, minCacheMs) / 1000.0, 2.5, 25.0);
                 string readaheadSecs = isAceStream ? "20" : (useLiveProfile ? "12" : "10");
                 string pauseWaitSecs = isAceStream ? "4.0" : (useLiveProfile ? "2.5" : "1.5");
-                string lavfOpts = useLiveProfile ? "fflags=+genpts+discardcorrupt" : "";
+                string lavfOpts = useLiveProfile ? "fflags=+discardcorrupt" : "";
 
                 MpvNative.mpv_set_property_string(_handle, "cache-secs", cacheSecs.ToString("0.0", CultureInfo.InvariantCulture));
                 MpvNative.mpv_set_property_string(_handle, "demuxer-readahead-secs", readaheadSecs);
@@ -405,7 +424,10 @@ namespace StreamMesh.Core.Media.Mpv
                 MpvNative.mpv_set_property_string(_handle, "demuxer-lavf-o", lavfOpts);
                 MpvNative.mpv_set_property_string(_handle, "video-sync", "audio");
                 MpvNative.mpv_set_property_string(_handle, "audio-pitch-correction", "yes");
-                MpvNative.mpv_set_property_string(_handle, "audio-stream-silence", "yes");
+                MpvNative.mpv_set_property_string(_handle, "audio-stream-silence", "no");
+                MpvNative.mpv_set_property_string(_handle, "audio-buffer", "0.2");
+                MpvNative.mpv_set_property_string(_handle, "autosync", "30");
+                MpvNative.mpv_set_property_string(_handle, "correct-pts", "yes");
                 MpvNative.mpv_set_property_string(_handle, "network-timeout", isAceStream ? "30" : "15");
 
                 MpvNative.mpv_set_property_string(_handle, "referrer", "");
@@ -421,19 +443,41 @@ namespace StreamMesh.Core.Media.Mpv
             }
         }
 
-        public void Open(string url)
+        private static string BuildAlangList(string? preferredAudioLang)
+        {
+            if (string.IsNullOrWhiteSpace(preferredAudioLang))
+                return "tr,tur,en,eng,de,deu";
+
+            string norm = preferredAudioLang.Trim().ToLowerInvariant();
+            string expanded = norm switch
+            {
+                "tr" or "tur" => "tr,tur",
+                "en" or "eng" => "en,eng",
+                "de" or "deu" or "ger" => "de,deu",
+                "fr" or "fra" or "fre" => "fr,fra",
+                "es" or "spa" => "es,spa",
+                "ru" or "rus" => "ru,rus",
+                "ar" or "ara" => "ar,ara",
+                _ => norm
+            };
+            return $"{expanded},tr,tur,en,eng,de,deu";
+        }
+
+        public void Open(string url, string? preferredAudioLang = null)
         {
             if (_handle == IntPtr.Zero || _disposed || string.IsNullOrWhiteSpace(url)) return;
             lock (_cmdLock)
             {
-                _positionSeconds = 0;
-                _durationSeconds = 0;
-                _videoWidth = 0;
-                _videoHeight = 0;
+                if (_handle == IntPtr.Zero || _disposed) return;
+                Volatile.Write(ref _positionSeconds, 0);
+                Volatile.Write(ref _durationSeconds, 0);
+                Volatile.Write(ref _videoWidth, 0);
+                Volatile.Write(ref _videoHeight, 0);
                 _videoCodec = "";
                 _audioCodec = "";
                 _isPaused = false;
                 _isBuffering = false;
+                MpvNative.mpv_set_property_string(_handle, "alang", BuildAlangList(preferredAudioLang));
                 MpvNative.mpv_set_property_string(_handle, "pause", "no");
                 MpvNative.mpv_set_property_string(_handle, "aid", "auto");
                 int res = MpvNative.Command(_handle, "loadfile", url, "replace");
@@ -450,6 +494,7 @@ namespace StreamMesh.Core.Media.Mpv
             if (_handle == IntPtr.Zero || _disposed) return;
             lock (_cmdLock)
             {
+                if (_handle == IntPtr.Zero || _disposed) return;
                 _isPaused = false;
                 MpvNative.mpv_set_property_string(_handle, "pause", "no");
             }
@@ -460,6 +505,7 @@ namespace StreamMesh.Core.Media.Mpv
             if (_handle == IntPtr.Zero || _disposed) return;
             lock (_cmdLock)
             {
+                if (_handle == IntPtr.Zero || _disposed) return;
                 _isPaused = true;
                 MpvNative.mpv_set_property_string(_handle, "pause", "yes");
             }
@@ -470,10 +516,11 @@ namespace StreamMesh.Core.Media.Mpv
             if (_handle == IntPtr.Zero || _disposed) return;
             lock (_cmdLock)
             {
+                if (_handle == IntPtr.Zero || _disposed) return;
                 _isPaused = false;
                 _isBuffering = false;
-                _positionSeconds = 0;
-                _durationSeconds = 0;
+                Volatile.Write(ref _positionSeconds, 0);
+                Volatile.Write(ref _durationSeconds, 0);
                 MpvNative.Command(_handle, "stop");
                 SetStatus(MpvPlaybackStatus.Stopped);
             }
@@ -484,6 +531,7 @@ namespace StreamMesh.Core.Media.Mpv
             if (_handle == IntPtr.Zero || _disposed) return;
             lock (_cmdLock)
             {
+                if (_handle == IntPtr.Zero || _disposed) return;
                 double secs = Math.Max(0, targetMs / 1000.0);
                 MpvNative.Command(_handle, "seek", secs.ToString("0.000", CultureInfo.InvariantCulture), "absolute");
             }
@@ -491,11 +539,13 @@ namespace StreamMesh.Core.Media.Mpv
 
         public void SetVolume(int volume)
         {
-            _volume = Math.Clamp(volume, 0, 100);
+            int clamped = Math.Clamp(volume, 0, 100);
+            Volatile.Write(ref _volume, clamped);
             if (_handle == IntPtr.Zero || _disposed) return;
             lock (_cmdLock)
             {
-                double v = _volume;
+                if (_handle == IntPtr.Zero || _disposed) return;
+                double v = clamped;
                 MpvNative.mpv_set_property(_handle, "volume", MpvFormat.Double, ref v);
             }
         }
@@ -506,6 +556,7 @@ namespace StreamMesh.Core.Media.Mpv
             if (_handle == IntPtr.Zero || _disposed) return;
             lock (_cmdLock)
             {
+                if (_handle == IntPtr.Zero || _disposed) return;
                 MpvNative.mpv_set_property_string(_handle, "mute", mute ? "yes" : "no");
             }
         }
@@ -518,6 +569,7 @@ namespace StreamMesh.Core.Media.Mpv
             if (_handle == IntPtr.Zero || _disposed || trackId <= 0) return false;
             lock (_cmdLock)
             {
+                if (_handle == IntPtr.Zero || _disposed) return false;
                 int res = MpvNative.mpv_set_property_string(_handle, "aid", trackId.ToString(CultureInfo.InvariantCulture));
                 if (_isMuted)
                 {
@@ -536,8 +588,9 @@ namespace StreamMesh.Core.Media.Mpv
             if (_handle == IntPtr.Zero || _disposed) return;
             lock (_cmdLock)
             {
+                if (_handle == IntPtr.Zero || _disposed) return;
                 string filter = enabled
-                    ? "lavfi=[aresample=async=1000,acompressor=threshold=-20dB:ratio=3:attack=5:release=60:makeup=3dB]"
+                    ? "lavfi=[aresample=async=1:min_hard_comp=0.100:first_pts=0,acompressor=threshold=-20dB:ratio=3:attack=5:release=60:makeup=3dB]"
                     : "";
                 MpvNative.mpv_set_property_string(_handle, "af", filter);
             }
@@ -551,6 +604,7 @@ namespace StreamMesh.Core.Media.Mpv
             if (_handle == IntPtr.Zero || _disposed) return;
             lock (_cmdLock)
             {
+                if (_handle == IntPtr.Zero || _disposed) return;
                 double contrast = enabled ? 8.0 : 0.0;
                 double saturation = enabled ? 10.0 : 0.0;
                 double brightness = enabled ? 2.0 : 0.0;
@@ -568,6 +622,7 @@ namespace StreamMesh.Core.Media.Mpv
             if (_handle == IntPtr.Zero || _disposed || string.IsNullOrWhiteSpace(filePath)) return false;
             lock (_cmdLock)
             {
+                if (_handle == IntPtr.Zero || _disposed) return false;
                 return MpvNative.Command(_handle, "screenshot-to-file", filePath, "video") >= 0;
             }
         }
@@ -577,6 +632,7 @@ namespace StreamMesh.Core.Media.Mpv
             if (_handle == IntPtr.Zero || _disposed) return false;
             lock (_cmdLock)
             {
+                if (_handle == IntPtr.Zero || _disposed) return false;
                 return MpvNative.mpv_set_property_string(_handle, "stream-record", outputPath ?? "") >= 0;
             }
         }
@@ -586,6 +642,7 @@ namespace StreamMesh.Core.Media.Mpv
             if (_handle == IntPtr.Zero || _disposed) return false;
             lock (_cmdLock)
             {
+                if (_handle == IntPtr.Zero || _disposed) return false;
                 string val = trackId <= 0 ? "no" : trackId.ToString(CultureInfo.InvariantCulture);
                 return MpvNative.mpv_set_property_string(_handle, "sid", val) >= 0;
             }
@@ -596,6 +653,7 @@ namespace StreamMesh.Core.Media.Mpv
             if (_handle == IntPtr.Zero || _disposed || string.IsNullOrWhiteSpace(filePath)) return false;
             lock (_cmdLock)
             {
+                if (_handle == IntPtr.Zero || _disposed) return false;
                 string flag = select ? "select" : "cached";
                 string safeTitle = string.IsNullOrWhiteSpace(title) ? "Harici Altyazı" : title;
                 string safeLang = string.IsNullOrWhiteSpace(lang) ? "und" : lang;
@@ -610,7 +668,12 @@ namespace StreamMesh.Core.Media.Mpv
 
             try
             {
-                string? json = MpvNative.GetPropertyString(_handle, "track-list");
+                string? json;
+                lock (_cmdLock)
+                {
+                    if (_handle == IntPtr.Zero || _disposed) return result;
+                    json = MpvNative.GetPropertyString(_handle, "track-list");
+                }
                 if (string.IsNullOrWhiteSpace(json)) return result;
 
                 var arr = JArray.Parse(json);
@@ -645,7 +708,12 @@ namespace StreamMesh.Core.Media.Mpv
 
             try
             {
-                string? json = MpvNative.GetPropertyString(_handle, "track-list");
+                string? json;
+                lock (_cmdLock)
+                {
+                    if (_handle == IntPtr.Zero || _disposed) return result;
+                    json = MpvNative.GetPropertyString(_handle, "track-list");
+                }
                 if (string.IsNullOrWhiteSpace(json)) return result;
 
                 var arr = JArray.Parse(json);
@@ -690,14 +758,22 @@ namespace StreamMesh.Core.Media.Mpv
             if (_disposed) return;
             _disposed = true;
 
-            IntPtr ctx = _handle;
-            _handle = IntPtr.Zero;
-
-            if (ctx != IntPtr.Zero)
+            IntPtr ctxToWake = _handle;
+            if (ctxToWake != IntPtr.Zero)
             {
-                try { MpvNative.mpv_wakeup(ctx); } catch { }
-                try { _eventThread?.Join(500); } catch { }
-                try { MpvNative.mpv_terminate_destroy(ctx); } catch { }
+                try { MpvNative.mpv_wakeup(ctxToWake); } catch { }
+            }
+
+            try { _eventThread?.Join(500); } catch { }
+
+            lock (_cmdLock)
+            {
+                IntPtr ctx = _handle;
+                _handle = IntPtr.Zero;
+                if (ctx != IntPtr.Zero)
+                {
+                    try { MpvNative.mpv_terminate_destroy(ctx); } catch { }
+                }
             }
         }
     }

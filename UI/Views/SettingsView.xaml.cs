@@ -256,6 +256,8 @@ namespace StreamMesh.UI.Views
         {
             if (sender is Button b && b.CommandParameter is string id)
             {
+                if (System.Windows.MessageBox.Show("Bu IPTV hesabını silmek istediğinize emin misiniz?", "Hesabı Sil", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    return;
                 _db.RemoveIptvAccount(id);
                 RefreshIptvList();
             }
@@ -599,6 +601,8 @@ namespace StreamMesh.UI.Views
         {
             if (sender is Button b && b.CommandParameter is string url)
             {
+                if (System.Windows.MessageBox.Show($"Bu EPG kaynağını ve ilişkili yayın akışlarını silmek istediğinize emin misiniz?\n\n{url}", "EPG Kaynağını Sil", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    return;
                 _db.RemoveEpgSource(url);
                 RefreshEpgList();
             }
@@ -633,8 +637,14 @@ namespace StreamMesh.UI.Views
 
         private void TimeShift_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (sender is ComboBox cb && cb.Tag is string url && cb.SelectedItem is ComboBoxItem item && item.Tag is string tagStr && int.TryParse(tagStr, out int shift))
+            if (!this.IsLoaded) return;
+            if (sender is ComboBox cb && cb.IsLoaded && cb.Tag is string url && cb.SelectedItem is ComboBoxItem item && item.Tag is string tagStr && int.TryParse(tagStr, out int shift))
             {
+                if (!cb.IsDropDownOpen && !cb.IsKeyboardFocusWithin && e.RemovedItems.Count == 0)
+                    return;
+                if (_db.GetEpgSourceTimeShift(url) == shift)
+                    return;
+
                 _db.SetEpgSourceTimeShift(url, shift);
                 DatabaseEngine.NotifyDatabaseUpdated();
             }
@@ -868,6 +878,8 @@ namespace StreamMesh.UI.Views
         {
             if (sender is Button b && b.CommandParameter is string url)
             {
+                if (System.Windows.MessageBox.Show($"Bu yayın kaynağını listeden kaldırmak istediğinize emin misiniz?\n\n{url}", "Kaynağı Sil", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    return;
                 _db.RemoveM3uSource(url);
                 RefreshSourcesList();
             }

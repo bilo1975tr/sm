@@ -275,11 +275,12 @@ namespace StreamMesh.UI.Controls
                 {
                     SnapshotCursorPosition();
                     _overlayWindow.Show();
-                    if (_ownerWindow.IsActive)
-                        _ownerWindow.Activate();
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.WriteLine($"[MpvVideoHost] SyncOverlayBounds error: {ex.Message}");
+            }
         }
 
         private void DisposeOverlayWindow()
