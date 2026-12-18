@@ -98,40 +98,53 @@ export function switchMediaTab(tabName) {
     if (mediaList) mediaList.scrollTop = 0;
 }
 
+let searchDebounceTimer = null;
+
 /**
- * Dynamically updates subcategory filter pills depending on active media tab.
+ * Dynamically updates subcategory filter pills depending on active media tab and actual channels.
  */
 export function updateSubCategoryPills(tabName) {
     const container = document.getElementById('subCategoryPills');
     if (!container) return;
     appState.currentSubFilter = 'Tümü';
 
-    if (tabName === 'TV') {
-        container.innerHTML = `
-            <button class="sub-pill active" onclick="setSubFilter('Tümü', this)">Tümü</button>
-            <button class="sub-pill" onclick="setSubFilter('Ulusal', this)">Ulusal</button>
-            <button class="sub-pill" onclick="setSubFilter('Haber', this)">Haber</button>
-            <button class="sub-pill" onclick="setSubFilter('Spor', this)">Spor</button>
-            <button class="sub-pill" onclick="setSubFilter('Belgesel', this)">Belgesel</button>
-            <button class="sub-pill" onclick="setSubFilter('Müzik', this)">Müzik</button>
-            <button class="sub-pill" onclick="setSubFilter('Çocuk', this)">Çocuk</button>
-            <button class="sub-pill" onclick="setSubFilter('AceStream', this)">AceStream</button>
-        `;
-    } else if (tabName === 'Filmler') {
-        container.innerHTML = `
-            <button class="sub-pill active" onclick="setSubFilter('Tümü', this)">Tümü</button>
-            <button class="sub-pill" onclick="setSubFilter('Animasyon', this)">Animasyon</button>
-            <button class="sub-pill" onclick="setSubFilter('Bilim Kurgu', this)">Bilim Kurgu</button>
-            <button class="sub-pill" onclick="setSubFilter('Macera', this)">Macera</button>
-        `;
-    } else if (tabName === 'Diziler') {
-        container.innerHTML = `
-            <button class="sub-pill active" onclick="setSubFilter('Tümü', this)">Tümü</button>
-            <button class="sub-pill" onclick="setSubFilter('Dizi', this)">Diziler</button>
-        `;
-    } else {
-        container.innerHTML = `<button class="sub-pill active" onclick="setSubFilter('Tümü', this)">Tümü</button>`;
+    const tabItems = appState.allChannels.filter((c) => {
+        if (tabName === 'FAVORİLER') return appState.favoritesSet.has(c.id);
+        if (tabName === 'DEVAM_ET') return appState.continueWatchingMap.has(c.id);
+        if (tabName === 'TV' || tabName === 'Filmler' || tabName === 'Diziler') {
+            return c.category === tabName;
+        }
+        return true;
+    });
+
+    const pills = ['Tümü'];
+    const seen = new Set(pills);
+    let hasAce = false;
+
+    tabItems.forEach((c) => {
+        if (c.sourceType === 'ACESTREAM') hasAce = true;
+        const groupName = (c.group || '').trim();
+        if (groupName && !seen.has(groupName) && pills.length < 14) {
+            seen.add(groupName);
+            pills.push(groupName);
+        }
+    });
+
+    if (hasAce && !seen.has('AceStream')) {
+        pills.push('AceStream');
     }
+
+    container.innerHTML = '';
+    const fragment = document.createDocumentFragment();
+    pills.forEach((cat, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'sub-pill' + (idx === 0 ? ' active' : '');
+        btn.textContent = cat;
+        btn.addEventListener('click', () => setSubFilter(cat, btn));
+        fragment.appendChild(btn);
+    });
+    container.appendChild(fragment);
 }
 
 /**
@@ -149,12 +162,19 @@ export function setSubFilter(filterName, btnEl) {
 }
 
 /**
- * Handles text input search filtering.
+ * Handles text input search filtering with a short debounce.
  */
 export function handleSearch() {
     const input = document.getElementById('filterInput');
-    appState.searchQuery = input ? input.value.toLowerCase().trim() : '';
-    appState.currentPage = 1;
-    resetDpadFocus();
-    if (window.renderChannelList) window.renderChannelList();
+    const nextQuery = input ? input.value.toLowerCase().trim() : '';
+    if (searchDebounceTimer !== null) {
+        clearTimeout(searchDebounceTimer);
+    }
+    searchDebounceTimer = setTimeout(() => {
+        searchDebounceTimer = null;
+        appState.searchQuery = nextQuery;
+        appState.currentPage = 1;
+        resetDpadFocus();
+        if (window.renderChannelList) window.renderChannelList();
+    }, 150);
 }

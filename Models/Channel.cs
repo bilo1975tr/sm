@@ -302,7 +302,7 @@ namespace StreamMesh.Models
             }
         }
 
-        public int SourcesCount => string.IsNullOrEmpty(_url) ? 0 : _url.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Length;
+        public int SourcesCount => GetUrlList().Count;
         public bool HasMultipleSources => SourcesCount > 1;
         public string SourcesBadgeText => SourcesCount > 1 ? $"{SourcesCount} kaynak" : "";
 
@@ -771,11 +771,13 @@ namespace StreamMesh.Models
         public void AddAlternativeUrl(string url)
         {
             if (string.IsNullOrWhiteSpace(url)) return;
+            string trimmed = url.Trim();
             var list = GetUrlList();
-            if (!list.Contains(url.Trim(), StringComparer.OrdinalIgnoreCase))
+            if (!list.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
             {
-                list.Add(url.Trim());
-                Url = string.Join(",", list);
+                list.Add(trimmed);
+                bool usePipeDelimiter = (!string.IsNullOrEmpty(_url) && _url.Contains("||")) || list.Any(u => u.Contains(','));
+                Url = string.Join(usePipeDelimiter ? "||" : ",", list);
             }
         }
 

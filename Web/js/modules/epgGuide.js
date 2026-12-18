@@ -4,14 +4,25 @@ import { escapeHtml, showToast } from './ui.js';
 import { playMedia } from './player.js';
 
 let cachedGuideItems = [];
+let cachedGuideAt = 0;
+const EPG_CACHE_TTL_MS = 60000;
 
-export async function openEpgGuideModal() {
+export async function openEpgGuideModal(forceRefresh = false) {
     const modal = document.getElementById('epgGuideModal');
     const body = document.getElementById('epgGuideBody');
     const subtitle = document.getElementById('epgGuideSubtitle');
     if (!modal || !body) return;
 
     modal.style.display = 'flex';
+
+    if (!forceRefresh && cachedGuideItems.length > 0 && (Date.now() - cachedGuideAt) < EPG_CACHE_TTL_MS) {
+        if (subtitle) {
+            subtitle.innerText = `${cachedGuideItems.length} kanal için güncel ve sıradaki program akışı`;
+        }
+        filterEpgGuide();
+        return;
+    }
+
     body.innerHTML = '<div style="color:var(--text-muted); text-align:center; padding:40px 20px;">Yayın rehberi yükleniyor...</div>';
 
     try {
@@ -21,15 +32,17 @@ export async function openEpgGuideModal() {
 
         if (data.disabled) {
             cachedGuideItems = [];
+            cachedGuideAt = 0;
             body.innerHTML = '<div style="color:var(--warning); text-align:center; padding:40px 20px;">EPG Rehberi eklentisi (epg_guide) şu anda devre dışı. Eklentiler menüsünden etkinleştirebilirsiniz.</div>';
             return;
         }
 
         cachedGuideItems = Array.isArray(data.items) ? data.items : [];
+        cachedGuideAt = Date.now();
         if (subtitle) {
             subtitle.innerText = `${cachedGuideItems.length} kanal için güncel ve sıradaki program akışı`;
         }
-        renderGuideItems(cachedGuideItems);
+        filterEpgGuide();
     } catch (err) {
         console.warn('EPG guide load error:', err);
         body.innerHTML = '<div style="color:var(--live-red); text-align:center; padding:40px 20px;">EPG rehberi yüklenemedi.</div>';
@@ -38,6 +51,8 @@ export async function openEpgGuideModal() {
 
 export function closeEpgGuideModal() {
     const modal = document.getElementById('epgGuideModal');
+    const searchInput = document.getElementById('epgGuideSearchInput');
+    if (searchInput) searchInput.value = '';
     if (modal) modal.style.display = 'none';
 }
 
@@ -66,6 +81,7 @@ function renderGuideItems(items) {
         return;
     }
 
+    const fragment = document.createDocumentFragment();
     items.forEach((item) => {
         const row = document.createElement('div');
         row.className = 'epg-guide-row';
@@ -109,6 +125,7 @@ function renderGuideItems(items) {
             }
         });
 
-        body.appendChild(row);
+        fragment.appendChild(row);
     });
+    body.appendChild(fragment);
 }

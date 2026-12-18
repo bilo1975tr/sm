@@ -1,19 +1,21 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# StreamMesh
 
-# Run and deploy your AI Studio app
+Yerel ağ medya sunucusu, akıllı yayın yönlendiricisi ve Web TV portalı.
 
-This contains everything you need to run your app locally.
+## Özellikler
 
-View your app in AI Studio: https://ai.studio/apps/282a680c-3421-4faa-9b8b-44e72aaf1001
+- **Web Portal & TV Modu**: Canlı TV, VOD Film, Dizi, Devam Et, Favoriler, TV Rehberi (EPG) ve TV Kumanda/Klavye D-Pad gezinmesi.
+- **Akıllı Yayın Proxy & M3U Dağıtımı**: HLS (`.m3u8`) manifest yeniden yazımı, çoklu kaynak yönlendirmesi, AceStream P2P aktarım desteği ve `/playlist.m3u` dışa aktarımı.
+- **Windows Masaüstü Uygulaması (.NET 10 LTS / WPF)**: `libmpv` tabanlı yüksek performanslı oynatma, SQLite (WAL) kütüphane yönetimi, EPG ve eklenti merkezi.
 
-## Run Locally
+## Web Sunucusunu Yerel Olarak Çalıştırma
 
-**Prerequisites:**  Node.js
+**Gereksinim:** Node.js 20+
 
+```bash
+npm install
+npm run dev
+```
 
-1. Install dependencies:
-   `npm install`
-2. Run the app:
-   `npm run dev`
+Sunucu varsayılan olarak `http://localhost:3000` adresinde başlar (`PORT` ortam değişkeni ile özelleştirilebilir).
+

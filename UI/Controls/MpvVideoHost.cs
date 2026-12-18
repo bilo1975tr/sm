@@ -168,7 +168,7 @@ namespace StreamMesh.UI.Controls
             _ownerWindow.SizeChanged += OwnerChanged;
             _ownerWindow.StateChanged += OwnerChanged;
             _ownerWindow.IsVisibleChanged += OwnerVisibleChanged;
-            _ownerWindow.Closing += OwnerClosing;
+            _ownerWindow.Closed += OwnerClosed;
         }
 
         private void DetachOwnerHooks()
@@ -178,13 +178,13 @@ namespace StreamMesh.UI.Controls
             _ownerWindow.SizeChanged -= OwnerChanged;
             _ownerWindow.StateChanged -= OwnerChanged;
             _ownerWindow.IsVisibleChanged -= OwnerVisibleChanged;
-            _ownerWindow.Closing -= OwnerClosing;
+            _ownerWindow.Closed -= OwnerClosed;
         }
 
         private void OwnerChanged(object? sender, EventArgs e) => SyncOverlayBounds();
         private void OwnerVisibleChanged(object sender, DependencyPropertyChangedEventArgs e) => SyncOverlayBounds();
 
-        private void OwnerClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+        private void OwnerClosed(object? sender, EventArgs e)
         {
             DisposeOverlayWindow();
         }
@@ -234,7 +234,9 @@ namespace StreamMesh.UI.Controls
 
         public void SyncOverlayBounds()
         {
-            if (_disposed || _overlayWindow == null || _ownerWindow == null) return;
+            if (_disposed || _ownerWindow == null) return;
+            if (_overlayWindow == null) EnsureOverlayWindow();
+            if (_overlayWindow == null) return;
 
             try
             {

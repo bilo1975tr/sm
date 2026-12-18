@@ -56,8 +56,8 @@ namespace StreamMesh.Core.Database
         private readonly LogoRepository _logo;
 
         private static readonly object _initLock = new object();
-        private static readonly TaskCompletionSource<bool> _initTcs = new();
-        private static bool _isInitializing = false;
+        private static readonly TaskCompletionSource<bool> _initTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private static Task? _initTask;
 
         private static readonly Lazy<DatabaseEngine> _lazy = new(() => new DatabaseEngine());
         public static DatabaseEngine Instance => _lazy.Value;
@@ -118,14 +118,20 @@ namespace StreamMesh.Core.Database
             }
         }
 
-        public async Task InitializeAsync()
+        public Task InitializeAsync()
         {
             lock (_initLock)
             {
-                if (_isInitializing) return;
-                _isInitializing = true;
+                if (_initTask == null || _initTask.IsFaulted)
+                {
+                    _initTask = InitializeCoreAsync();
+                }
+                return _initTask;
             }
+        }
 
+        private async Task InitializeCoreAsync()
+        {
             try
             {
                 await InitializeDatabase().ConfigureAwait(false);
@@ -579,6 +585,7 @@ namespace StreamMesh.Core.Database
         public Dictionary<string, int> GetAllChannelCountsByPlaylist() => _channels.GetAllChannelCountsByPlaylist();
         public List<Channel> GetChannelsBySource(string url) => _channels.GetChannelsBySource(url);
         public void DeleteChannelById(string channelId) { _channels.DeleteChannelById(channelId); NotifyDatabaseUpdated(); }
+        public async Task DeleteChannelByIdAsync(string channelId) { await _channels.DeleteChannelByIdAsync(channelId).ConfigureAwait(false); NotifyDatabaseUpdated(); }
         public async Task DeleteChannelsAsync(List<string> ids) { await _channels.DeleteChannelsAsync(ids); NotifyDatabaseUpdated(); }
         public async Task SaveChannelLogoAndPosAsync(Channel ch, bool notifyUpdated = false) => await _channels.SaveChannelLogoAndPosAsync(ch, notifyUpdated);
         public async Task CleanupDuplicatesAsync() => await _channels.CleanupDuplicatesAsync();
@@ -713,6 +720,24 @@ namespace StreamMesh.Core.Database
             NotifyDatabaseUpdated();
         }
 
+        public async Task ExecuteRawNonQueryAsync(string sql)
+        {
+            await AsyncDbLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                using var connection = new SqliteConnection(ConnectionString);
+                await connection.OpenAsync().ConfigureAwait(false);
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = sql;
+                await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                AsyncDbLock.Release();
+            }
+            NotifyDatabaseUpdated();
+        }
+
         public static event EventHandler? OnDatabaseUpdated;
         public static void NotifyDatabaseUpdated()
         {
@@ -728,8 +753,10 @@ namespace StreamMesh.Core.Database
             OnDatabaseUpdated?.Invoke(null, EventArgs.Empty);
         }
 
-        public void ClearAllSources() { ExecuteRawNonQuery("DELETE FROM M3uSources"); ExecuteRawNonQuery("DELETE FROM EpgSources"); NotifyDatabaseUpdated(); }
-        public void ClearAllContents() { ExecuteRawNonQuery("DELETE FROM Channels"); ExecuteRawNonQuery("DELETE FROM EpgPrograms"); NotifyDatabaseUpdated(); }
+        public void ClearAllSources() { ExecuteRawNonQuery("DELETE FROM M3uSources; DELETE FROM EpgSources;"); }
+        public void ClearAllContents() { ExecuteRawNonQuery("DELETE FROM Channels; DELETE FROM EpgPrograms;"); }
+        public Task ClearAllSourcesAsync() => ExecuteRawNonQueryAsync("DELETE FROM M3uSources; DELETE FROM EpgSources;");
+        public Task ClearAllContentsAsync() => ExecuteRawNonQueryAsync("DELETE FROM Channels; DELETE FROM EpgPrograms;");
         public void ClearChannelCache() { /* Cache removed */ }
     }
 }

@@ -106,8 +106,7 @@ namespace StreamMesh.Core.Plugins
 
         public void SetPluginEnabled(string idOrName, bool enabled)
         {
-            var p = _plugins.FirstOrDefault(x =>
-                string.Equals(x.Id, idOrName, StringComparison.OrdinalIgnoreCase) ||
+            var p = GetPluginById(idOrName) ?? _plugins.FirstOrDefault(x =>
                 string.Equals(x.Name, idOrName, StringComparison.OrdinalIgnoreCase));
 
             if (p != null)

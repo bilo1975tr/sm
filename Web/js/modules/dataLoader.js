@@ -2,6 +2,7 @@ import { DEFAULT_CATALOG } from './constants.js';
 import { appState } from './state.js';
 import { normalizeChannel } from './channelNormalizer.js';
 import { initFavorites } from './favorites.js';
+import { updateSubCategoryPills } from './categoryFilter.js';
 import { renderChannelList } from './channelList.js';
 import { playMedia, initContinueWatching } from './player.js';
 
@@ -58,6 +59,7 @@ export async function loadChannelData() {
         appState.allChannels = DEFAULT_CATALOG.map(normalizeChannel);
     }
 
+    updateSubCategoryPills(appState.currentTab);
     renderChannelList();
 
     // Auto-select first channel

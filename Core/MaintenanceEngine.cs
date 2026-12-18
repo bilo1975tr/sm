@@ -21,7 +21,6 @@ namespace StreamMesh.Core
         public static void EnsureSelfInstallation()
         {
             GenerateAssetsIfMissing();
-            EnsureFirewallAndAntivirusRules();
             _ = Task.Run(CheckAndInstallMpvAsync);
         }
 
@@ -36,21 +35,23 @@ namespace StreamMesh.Core
 
                     // Run netsh rules only once per executable path so startup doesn't spawn 4 cmd.exe processes every boot
                     var db = DatabaseEngine.Instance;
+                    int serverPort = int.TryParse(db.GetSetting("ServerPort", "8088"), out int sp) && sp > 0 && sp <= 65535 ? sp : 8088;
+                    string configKey = $"{exePath}|{serverPort}";
                     string configuredPath = db.GetSetting("FirewallConfiguredPath", "");
-                    if (string.Equals(configuredPath, exePath, StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(configuredPath, configKey, StringComparison.OrdinalIgnoreCase))
                         return;
 
                     string combinedCmd =
                         $"netsh advfirewall firewall add rule name=\"StreamMesh\" dir=in action=allow program=\"{exePath}\" enable=yes profile=any & " +
-                        "netsh advfirewall firewall add rule name=\"StreamMesh Port 8088\" dir=in action=allow protocol=TCP localport=8088 profile=any & " +
+                        $"netsh advfirewall firewall add rule name=\"StreamMesh Port {serverPort}\" dir=in action=allow protocol=TCP localport={serverPort} profile=any & " +
                         "netsh advfirewall firewall add rule name=\"StreamMesh HLS Timeshift\" dir=in action=allow protocol=TCP localport=48931-48950 profile=any & " +
                         "netsh advfirewall firewall add rule name=\"AceStream Ports\" dir=in action=allow protocol=TCP localport=6878,8621 profile=any";
 
                     int exitCode = RunHiddenCmd(combinedCmd);
                     if (exitCode == 0)
                     {
-                        db.SetSetting("FirewallConfiguredPath", exePath);
-                        LogService.LogInfo("[FIREWALL] Güvenlik duvarı kuralları başarıyla denetlendi ve kaydedildi.");
+                        db.SetSetting("FirewallConfiguredPath", configKey);
+                        LogService.LogInfo($"[FIREWALL] Güvenlik duvarı kuralları başarıyla denetlendi ve kaydedildi (Port {serverPort}).");
                     }
                     else
                     {

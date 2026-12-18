@@ -37,6 +37,10 @@ namespace StreamMesh.Core.Network
         // "Last Known Good" source tracker for multi-source channels
         private static readonly ConcurrentDictionary<string, int> _lastKnownGoodIndex = new(StringComparer.OrdinalIgnoreCase);
         private static readonly System.Text.RegularExpressions.Regex UriAttrRegex = new("URI=\"([^\"]+)\"", System.Text.RegularExpressions.RegexOptions.Compiled);
+        private static int _activeStreamCount = 0;
+
+        private static LocalNetworkServerPlugin? GetServerPlugin() =>
+            PluginManager.Instance.GetPluginById("local_network_server") as LocalNetworkServerPlugin;
 
         private static async Task WriteTextAsync(HttpListenerResponse res, string content, string contentType = "text/plain; charset=utf-8", int statusCode = 200)
         {
@@ -379,11 +383,17 @@ namespace StreamMesh.Core.Network
             string rawPath = req.Url?.AbsolutePath ?? "/";
             string path = rawPath.ToLowerInvariant();
 
+            var serverPlugin = GetServerPlugin();
+            bool enableCors = serverPlugin == null || serverPlugin.GetBool("EnableCors", true);
+
             // Enable CORS for web players without duplicates
-            res.Headers["Access-Control-Allow-Origin"] = "*";
-            res.Headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS, HEAD";
-            res.Headers["Access-Control-Allow-Headers"] = "*";
-            res.Headers["Access-Control-Expose-Headers"] = "*";
+            if (enableCors)
+            {
+                res.Headers["Access-Control-Allow-Origin"] = "*";
+                res.Headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS, HEAD";
+                res.Headers["Access-Control-Allow-Headers"] = "*";
+                res.Headers["Access-Control-Expose-Headers"] = "*";
+            }
 
             if (req.HttpMethod == "OPTIONS")
             {
@@ -396,12 +406,33 @@ namespace StreamMesh.Core.Network
 
             try
             {
-                // Smart Router: /stream/{channelId}
+                // Smart Router: /stream/{channelId} and /stream/ace?infohash=...
                 if (path.StartsWith("/stream/"))
                 {
-                    string channelId = rawPath.Substring(8).Trim('/');
-                    await HandleSmartRouterStreamAsync(channelId, req, res);
-                    return;
+                    int maxStreams = Math.Max(1, serverPlugin?.GetInt("MaxConcurrentStreams", 20) ?? 20);
+                    int active = Interlocked.Increment(ref _activeStreamCount);
+                    try
+                    {
+                        if (active > maxStreams)
+                        {
+                            await WriteTextAsync(res, "Eşzamanlı yayın sınırı aşıldı.", statusCode: 503);
+                            return;
+                        }
+
+                        string channelId = Uri.UnescapeDataString(rawPath.Substring(8).Trim('/'));
+                        if (string.Equals(channelId, "ace", StringComparison.OrdinalIgnoreCase))
+                        {
+                            await HandleDirectAceStreamAsync(req, res);
+                            return;
+                        }
+
+                        await HandleSmartRouterStreamAsync(channelId, req, res);
+                        return;
+                    }
+                    finally
+                    {
+                        Interlocked.Decrement(ref _activeStreamCount);
+                    }
                 }
                 else if (path == "/desc.xml")
                 {
@@ -409,6 +440,11 @@ namespace StreamMesh.Core.Network
                 }
                 else if (path == "/playlist.m3u" || path == "/api/playlist.m3u" || path == "/direct.m3u" || path == "/api/direct.m3u")
                 {
+                    if (serverPlugin != null && !serverPlugin.GetBool("EnableDirectM3uExport", true))
+                    {
+                        await WriteTextAsync(res, "M3U dışa aktarımı eklenti ayarlarından devre dışı bırakılmış.", statusCode: 403);
+                        return;
+                    }
                     bool isDirect = path.Contains("direct") || (req.QueryString["direct"] == "1" || string.Equals(req.QueryString["direct"], "true", StringComparison.OrdinalIgnoreCase));
                     await ServeM3u(req, res, isDirect);
                 }
@@ -422,7 +458,21 @@ namespace StreamMesh.Core.Network
                 }
                 else if (path == "/proxy" || path == "/api/proxy")
                 {
-                    await ServeProxyStream(req, res);
+                    int maxStreams = Math.Max(1, serverPlugin?.GetInt("MaxConcurrentStreams", 20) ?? 20);
+                    int active = Interlocked.Increment(ref _activeStreamCount);
+                    try
+                    {
+                        if (active > maxStreams)
+                        {
+                            await WriteTextAsync(res, "Eşzamanlı yayın sınırı aşıldı.", statusCode: 503);
+                            return;
+                        }
+                        await ServeProxyStream(req, res);
+                    }
+                    finally
+                    {
+                        Interlocked.Decrement(ref _activeStreamCount);
+                    }
                 }
                 else if (path == "/ping" || path == "/api/ping")
                 {
@@ -497,14 +547,29 @@ namespace StreamMesh.Core.Network
                 }
                 else if (path == "/api/plugins/toggle" && req.HttpMethod == "POST")
                 {
+                    if (!IsLoopbackRequest(req))
+                    {
+                        await WriteTextAsync(res, "Bu uç noktaya yalnızca yerel bağlantıdan erişilebilir.", statusCode: 403);
+                        return;
+                    }
                     await HandlePluginToggle(req, res);
                 }
                 else if (path == "/api/plugins/settings" && req.HttpMethod == "POST")
                 {
+                    if (!IsLoopbackRequest(req))
+                    {
+                        await WriteTextAsync(res, "Bu uç noktaya yalnızca yerel bağlantıdan erişilebilir.", statusCode: 403);
+                        return;
+                    }
                     await HandlePluginSettings(req, res);
                 }
                 else if (path == "/api/plugins/action" && req.HttpMethod == "POST")
                 {
+                    if (!IsLoopbackRequest(req))
+                    {
+                        await WriteTextAsync(res, "Bu uç noktaya yalnızca yerel bağlantıdan erişilebilir.", statusCode: 403);
+                        return;
+                    }
                     await HandlePluginAction(req, res);
                 }
                 else if (await TryServeStaticAsset(rawPath, res))
@@ -525,6 +590,25 @@ namespace StreamMesh.Core.Network
             {
                 try { res.Close(); } catch { }
             }
+        }
+
+        private async Task HandleDirectAceStreamAsync(HttpListenerRequest req, HttpListenerResponse res)
+        {
+            string rawHash = (req.QueryString["infohash"] ?? "").Replace("acestream://", "", StringComparison.OrdinalIgnoreCase).Trim();
+            if (!System.Text.RegularExpressions.Regex.IsMatch(rawHash, "^[a-fA-F0-9]{40}$"))
+            {
+                await WriteJsonAsync(res, new { error = "Geçersiz AceStream infohash parametresi (40 karakterlik hex bekleniyor)" }, statusCode: 400);
+                return;
+            }
+
+            await AceEngine.Instance.StartEngineIfNotRunningAsync();
+            var p2p = PluginManager.Instance.GetPluginById("p2p_stats") as P2PStatsPlugin;
+            int acePort = p2p?.GetInt("AcePort", 6878) ?? 6878;
+            if (acePort < 1 || acePort > 65535) acePort = 6878;
+
+            string aceUrl = $"http://127.0.0.1:{acePort}/ace/getstream?infohash={rawHash.ToLowerInvariant()}";
+            AceStreamService.Instance.RegisterSession(rawHash.ToLowerInvariant());
+            await ProxyDirectUrlAsync(aceUrl, req, res);
         }
 
         /// <summary>
@@ -577,15 +661,7 @@ namespace StreamMesh.Core.Network
                     {
                         if (resolvedUrl.Contains(":6878/ace/"))
                         {
-                            var ace = new AceEngine();
-                            AceStreamService.Instance.RegisterSession(ace.ExtractAceId(ch.Url));
-                        }
-
-                        if (resolvedUrl.Contains("127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
-                            resolvedUrl.Contains("localhost", StringComparison.OrdinalIgnoreCase))
-                        {
-                            await ProxyDirectUrlAsync(resolvedUrl, req, res, ch);
-                            return;
+                            AceStreamService.Instance.RegisterSession(AceEngine.Instance.ExtractAceId(ch.Url));
                         }
 
                         await ProxyDirectUrlAsync(resolvedUrl, req, res, ch);
@@ -624,10 +700,17 @@ namespace StreamMesh.Core.Network
 
                 try
                 {
-                    LogService.LogInfo($"SmartRouter: Trying source [{currentIndex + 1}/{urls.Count}]: {targetUrl}");
-
                     // Extract pipe headers from URL if present
                     var (cleanUrl, pipeHeaders) = HlsProxyEngine.ExtractHeadersFromUrl(targetUrl);
+                    if (!Uri.TryCreate(cleanUrl, UriKind.Absolute, out var candidateUri) ||
+                        (!string.Equals(candidateUri.Scheme, "http", StringComparison.OrdinalIgnoreCase) &&
+                         !string.Equals(candidateUri.Scheme, "https", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        LogService.LogWarning($"SmartRouter: Skipping non-HTTP source [{currentIndex + 1}/{urls.Count}]: {targetUrl}");
+                        continue;
+                    }
+
+                    LogService.LogInfo($"SmartRouter: Trying source [{currentIndex + 1}/{urls.Count}]: {targetUrl}");
 
                     using var request = new HttpRequestMessage(HttpMethod.Get, cleanUrl);
                     ApplyHeadersToRequest(request, ch, pipeHeaders);
@@ -643,7 +726,7 @@ namespace StreamMesh.Core.Network
                     if (response.IsSuccessStatusCode)
                     {
                         _lastKnownGoodIndex[ch.Id] = currentIndex;
-                        await RelayHttpResponseAsync(response, cleanUrl, req, res, cts.Token);
+                        await RelayHttpResponseAsync(response, cleanUrl, req, res, cts.Token, ch.Id);
                         streamEstablished = true;
                         LogService.LogInfo($"SmartRouter: Stream active from source [{currentIndex + 1}] for '{ch.PrimaryName}'");
                         break;
@@ -685,8 +768,13 @@ namespace StreamMesh.Core.Network
                     catch { }
                 }
 
-                // If proxy failed due to CDN/token/ip restrictions, redirect the client browser directly to the stream source
-                if (!string.IsNullOrWhiteSpace(primaryClean))
+                // If proxy failed due to CDN/token/ip restrictions, only redirect when target is a public HTTP/HTTPS URL
+                if (!string.IsNullOrWhiteSpace(primaryClean) &&
+                    Uri.TryCreate(primaryClean, UriKind.Absolute, out var redirUri) &&
+                    (string.Equals(redirUri.Scheme, "http", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(redirUri.Scheme, "https", StringComparison.OrdinalIgnoreCase)) &&
+                    !redirUri.IsLoopback &&
+                    !(IPAddress.TryParse(redirUri.Host, out var redirIp) && IsRestrictedIpAddress(redirIp)))
                 {
                     LogService.LogInfo($"SmartRouter: Proxy unable to stream, redirecting browser directly (302) to: {primaryClean}");
                     res.StatusCode = (int)HttpStatusCode.Redirect;
@@ -698,9 +786,10 @@ namespace StreamMesh.Core.Network
             }
         }
 
-        private string RewriteHlsManifest(string manifestText, string baseUrl, string scheme, string host)
+        private string RewriteHlsManifest(string manifestText, string baseUrl, string scheme, string host, string? channelId = null)
         {
             var (cleanBaseUrl, _) = HlsProxyEngine.ExtractHeadersFromUrl(baseUrl);
+            string cidSuffix = !string.IsNullOrWhiteSpace(channelId) ? $"&cid={Uri.EscapeDataString(channelId)}" : "";
             var lines = manifestText.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
             var rewritten = new List<string>();
 
@@ -715,7 +804,11 @@ namespace StreamMesh.Core.Network
                     continue;
                 }
 
-                if (trimmed.StartsWith("#EXT-X-KEY") || trimmed.StartsWith("#EXT-X-MAP") || trimmed.StartsWith("#EXT-X-MEDIA"))
+                if (trimmed.StartsWith("#EXT-X-KEY") ||
+                    trimmed.StartsWith("#EXT-X-SESSION-KEY") ||
+                    trimmed.StartsWith("#EXT-X-MAP") ||
+                    trimmed.StartsWith("#EXT-X-MEDIA") ||
+                    trimmed.StartsWith("#EXT-X-I-FRAME-STREAM-INF"))
                 {
                     line = UriAttrRegex.Replace(line, match =>
                     {
@@ -723,7 +816,7 @@ namespace StreamMesh.Core.Network
                         {
                             var (rawUri, _) = HlsProxyEngine.ExtractHeadersFromUrl(match.Groups[1].Value);
                             var abs = new Uri(new Uri(cleanBaseUrl), rawUri).ToString();
-                            return $"URI=\"{scheme}://{host}/proxy?url={Uri.EscapeDataString(abs)}\"";
+                            return $"URI=\"{scheme}://{host}/proxy?url={Uri.EscapeDataString(abs)}{cidSuffix}\"";
                         }
                         catch
                         {
@@ -744,7 +837,7 @@ namespace StreamMesh.Core.Network
                 {
                     var (cleanSeg, _) = HlsProxyEngine.ExtractHeadersFromUrl(trimmed);
                     var absUrl = new Uri(new Uri(cleanBaseUrl), cleanSeg).ToString();
-                    rewritten.Add($"{scheme}://{host}/proxy?url={Uri.EscapeDataString(absUrl)}");
+                    rewritten.Add($"{scheme}://{host}/proxy?url={Uri.EscapeDataString(absUrl)}{cidSuffix}");
                 }
                 catch
                 {
@@ -755,19 +848,26 @@ namespace StreamMesh.Core.Network
             return string.Join("\n", rewritten);
         }
 
-        private async Task RelayHttpResponseAsync(HttpResponseMessage response, string targetUrl, HttpListenerRequest req, HttpListenerResponse res, CancellationToken ct)
+        private async Task RelayHttpResponseAsync(HttpResponseMessage response, string targetUrl, HttpListenerRequest req, HttpListenerResponse res, CancellationToken ct, string? channelId = null)
         {
-            string scheme = string.Equals(req.Url?.Scheme, "https", StringComparison.OrdinalIgnoreCase) ? "https" : "http";
+            string? forwardedProto = req.Headers["X-Forwarded-Proto"];
+            string scheme = (!string.IsNullOrWhiteSpace(forwardedProto) && string.Equals(forwardedProto.Split(',')[0].Trim(), "https", StringComparison.OrdinalIgnoreCase)) ||
+                            string.Equals(req.Url?.Scheme, "https", StringComparison.OrdinalIgnoreCase)
+                ? "https"
+                : "http";
             string host = req.Headers["Host"] ?? $"127.0.0.1:{_port}";
             string contentType = response.Content.Headers.ContentType?.ToString() ?? "";
-            bool isM3u8 = contentType.Contains("mpegurl", StringComparison.OrdinalIgnoreCase) ||
-                          contentType.Contains("application/x-mpegurl", StringComparison.OrdinalIgnoreCase) ||
-                          targetUrl.Contains(".m3u8", StringComparison.OrdinalIgnoreCase);
+            bool hasM3u8Path = Uri.TryCreate(targetUrl, UriKind.Absolute, out var targetUri) &&
+                               targetUri.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase);
+            bool isM3u8 = response.StatusCode == HttpStatusCode.OK &&
+                          (contentType.Contains("mpegurl", StringComparison.OrdinalIgnoreCase) ||
+                           contentType.Contains("application/x-mpegurl", StringComparison.OrdinalIgnoreCase) ||
+                           hasM3u8Path);
 
             if (isM3u8)
             {
                 string rawManifest = await response.Content.ReadAsStringAsync(ct);
-                string rewritten = RewriteHlsManifest(rawManifest, targetUrl, scheme, host);
+                string rewritten = RewriteHlsManifest(rawManifest, targetUrl, scheme, host, channelId);
                 byte[] manifestBytes = Encoding.UTF8.GetBytes(rewritten);
                 res.ContentType = "application/vnd.apple.mpegurl; charset=utf-8";
                 res.StatusCode = (int)response.StatusCode;
@@ -797,14 +897,38 @@ namespace StreamMesh.Core.Network
                 res.SendChunked = true;
             }
 
-            using var stream = await response.Content.ReadAsStreamAsync(ct);
-            await stream.CopyToAsync(res.OutputStream, ct);
+            try
+            {
+                using var stream = await response.Content.ReadAsStreamAsync(ct);
+                await stream.CopyToAsync(res.OutputStream, ct);
+            }
+            catch (HttpListenerException) { }
+            catch (IOException) { }
+        }
+
+        private static bool IsTargetAllowedForChannel(string targetUrl, Channel ch)
+        {
+            if (!Uri.TryCreate(targetUrl, UriKind.Absolute, out var targetUri)) return false;
+            var urls = ch.GetUrlList();
+            if (urls.Count == 0 && !string.IsNullOrWhiteSpace(ch.Url)) urls.Add(ch.Url);
+
+            foreach (var raw in urls)
+            {
+                var (clean, _) = HlsProxyEngine.ExtractHeadersFromUrl(raw);
+                if (Uri.TryCreate(clean, UriKind.Absolute, out var chUri) &&
+                    string.Equals(chUri.Host, targetUri.Host, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private async Task ProxyDirectUrlAsync(string targetUrl, HttpListenerRequest req, HttpListenerResponse res, Channel? ch = null)
         {
             var (cleanTargetUrl, pipeHeaders) = HlsProxyEngine.ExtractHeadersFromUrl(targetUrl);
-            if (!await IsAllowedProxyTargetAsync(cleanTargetUrl, allowInternalAceOrHls: ch != null || IsTrustedLocalStreamUrl(cleanTargetUrl)))
+            bool allowChannelHost = ch != null && (IsTrustedLocalStreamUrl(cleanTargetUrl) || IsTargetAllowedForChannel(cleanTargetUrl, ch));
+            if (!await IsAllowedProxyTargetAsync(cleanTargetUrl, allowInternalAceOrHls: allowChannelHost || IsTrustedLocalStreamUrl(cleanTargetUrl)))
             {
                 LogService.LogWarning($"MediaServer: Blocked unsafe proxy target: {cleanTargetUrl}");
                 res.StatusCode = 403;
@@ -829,19 +953,26 @@ namespace StreamMesh.Core.Network
                         request.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
                     }
                 }
-                if (!string.IsNullOrEmpty(req.Headers["Range"]))
+                bool isM3u8Target = Uri.TryCreate(cleanTargetUrl, UriKind.Absolute, out var tUri) &&
+                                    tUri.AbsolutePath.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase);
+                if (!isM3u8Target && !string.IsNullOrEmpty(req.Headers["Range"]))
                 {
                     request.Headers.TryAddWithoutValidation("Range", req.Headers["Range"]);
                 }
 
                 // Timeout only bounds connection/headers; ongoing live/VOD stream copy runs until client closes or upstream ends.
                 using var response = await _proxyClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headerCts.Token);
-                await RelayHttpResponseAsync(response, cleanTargetUrl, req, res, CancellationToken.None);
+                if (!response.IsSuccessStatusCode)
+                {
+                    res.StatusCode = (int)response.StatusCode;
+                    return;
+                }
+                await RelayHttpResponseAsync(response, cleanTargetUrl, req, res, CancellationToken.None, ch?.Id);
             }
             catch (Exception ex)
             {
                 LogService.LogError($"ProxyDirectUrlAsync failed for {cleanTargetUrl}", ex);
-                res.StatusCode = 502;
+                try { res.StatusCode = 502; } catch { }
             }
         }
 
@@ -1253,7 +1384,9 @@ namespace StreamMesh.Core.Network
 
         private Task ServeDeviceDescription(HttpListenerResponse res)
         {
-            const string xml = @"<?xml version=""1.0"" encoding=""utf-8""?>
+            string friendlyName = System.Security.SecurityElement.Escape(
+                GetServerPlugin()?.GetString("DeviceFriendlyName", "StreamMesh Media Server") ?? "StreamMesh Media Server");
+            string xml = $@"<?xml version=""1.0"" encoding=""utf-8""?>
 <root xmlns=""urn:schemas-upnp-org:device-1-0"">
   <specVersion>
     <major>1</major>
@@ -1261,7 +1394,7 @@ namespace StreamMesh.Core.Network
   </specVersion>
   <device>
     <deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>
-    <friendlyName>StreamMesh Media Server</friendlyName>
+    <friendlyName>{friendlyName}</friendlyName>
     <manufacturer>StreamMesh</manufacturer>
     <modelName>StreamMesh Smart Router DLNA Server</modelName>
     <modelNumber>2.0</modelNumber>
@@ -1500,10 +1633,12 @@ namespace StreamMesh.Core.Network
         {
             string url = req.QueryString["url"] ?? "";
             string id = req.QueryString["id"] ?? "";
+            string cid = req.QueryString["cid"] ?? "";
 
             if (!string.IsNullOrEmpty(url))
             {
-                await ProxyDirectUrlAsync(url, req, res);
+                Channel? ch = !string.IsNullOrWhiteSpace(cid) ? await _db.GetChannelByIdAsync(cid) : null;
+                await ProxyDirectUrlAsync(url, req, res, ch);
             }
             else if (!string.IsNullOrEmpty(id))
             {
@@ -1531,8 +1666,8 @@ namespace StreamMesh.Core.Network
             {
                 key = s.Key,
                 label = s.Label,
-                value = s.Value,
-                defaultValue = s.DefaultValue,
+                value = s.Type == PluginSettingType.Password && !string.IsNullOrEmpty(s.Value) ? "****" : s.Value,
+                defaultValue = s.Type == PluginSettingType.Password && !string.IsNullOrEmpty(s.DefaultValue) ? "****" : s.DefaultValue,
                 type = s.Type.ToString().ToLowerInvariant(),
                 options = s.Options,
                 description = s.Description
@@ -1560,7 +1695,17 @@ namespace StreamMesh.Core.Network
 
         private async Task HandlePluginToggle(HttpListenerRequest req, HttpListenerResponse res)
         {
-            var body = await ReadJsonRequestAsync(req);
+            Newtonsoft.Json.Linq.JObject? body;
+            try
+            {
+                body = await ReadJsonRequestAsync(req);
+            }
+            catch (Newtonsoft.Json.JsonException)
+            {
+                await WriteJsonAsync(res, new { error = "Geçersiz JSON verisi" }, statusCode: 400);
+                return;
+            }
+
             string id = body?["id"]?.ToString() ?? "";
             var plugin = PluginManager.Instance.GetPluginById(id);
             if (plugin == null)
@@ -1578,7 +1723,17 @@ namespace StreamMesh.Core.Network
 
         private async Task HandlePluginSettings(HttpListenerRequest req, HttpListenerResponse res)
         {
-            var body = await ReadJsonRequestAsync(req);
+            Newtonsoft.Json.Linq.JObject? body;
+            try
+            {
+                body = await ReadJsonRequestAsync(req);
+            }
+            catch (Newtonsoft.Json.JsonException)
+            {
+                await WriteJsonAsync(res, new { error = "Geçersiz JSON verisi" }, statusCode: 400);
+                return;
+            }
+
             string id = body?["id"]?.ToString() ?? "";
             var plugin = PluginManager.Instance.GetPluginById(id);
             if (plugin == null)
@@ -1594,7 +1749,12 @@ namespace StreamMesh.Core.Network
                     string key = item["key"]?.ToString() ?? "";
                     string val = item["value"]?.ToString() ?? "";
                     var target = plugin.Settings.FirstOrDefault(s => string.Equals(s.Key, key, StringComparison.OrdinalIgnoreCase));
-                    if (target != null) target.Value = val;
+                    if (target != null)
+                    {
+                        if (target.Type == PluginSettingType.Password && val == "****")
+                            continue;
+                        target.Value = val;
+                    }
                 }
                 PluginManager.Instance.SavePluginSettings(plugin);
             }
@@ -1602,11 +1762,49 @@ namespace StreamMesh.Core.Network
             await WriteJsonAsync(res, new { success = true, message = "Ayarlar kaydedildi", plugin = SerializePlugin(plugin) });
         }
 
+        private static string MapWebPluginAction(string pluginId, string requestedAction)
+        {
+            if (!string.IsNullOrWhiteSpace(requestedAction) &&
+                !string.Equals(requestedAction, "test", StringComparison.OrdinalIgnoreCase))
+            {
+                return requestedAction;
+            }
+
+            return pluginId.ToLowerInvariant() switch
+            {
+                "epg_guide" => "CleanOldData",
+                "stream_resolution" => "ResetBuffer",
+                "local_network_server" => "TestPortAvailability",
+                "metadata_enricher" => "TestMetadataConnection",
+                "xtream_client" => "TestAllAccounts",
+                "github_sync" => "StartSync",
+                "p2p_stats" => "TestEngine",
+                "auto_updater" => "CheckForUpdates",
+                "system_maintenance" => "RunMaintenance",
+                "user_auth" => "TestPin",
+                "global_search" => "TestSearch",
+                "geil_to_provider" => "SyncAll",
+                "web_streaming_hub" => "AnalyzeOrSync",
+                "hdfilmcehennemi_site" or "diziyou_site" or "artidijitalmedya_site" => "Test",
+                _ => "Test"
+            };
+        }
+
         private async Task HandlePluginAction(HttpListenerRequest req, HttpListenerResponse res)
         {
-            var body = await ReadJsonRequestAsync(req);
+            Newtonsoft.Json.Linq.JObject? body;
+            try
+            {
+                body = await ReadJsonRequestAsync(req);
+            }
+            catch (Newtonsoft.Json.JsonException)
+            {
+                await WriteJsonAsync(res, new { error = "Geçersiz JSON verisi" }, statusCode: 400);
+                return;
+            }
+
             string id = body?["id"]?.ToString() ?? "";
-            string action = body?["action"]?.ToString() ?? "TestConnection";
+            string rawAction = body?["action"]?.ToString() ?? "test";
             var plugin = PluginManager.Instance.GetPluginById(id);
             if (plugin == null)
             {
@@ -1614,7 +1812,8 @@ namespace StreamMesh.Core.Network
                 return;
             }
 
-            string result = await PluginManager.Instance.ExecutePluginActionAsync(id, action);
+            string resolvedAction = MapWebPluginAction(plugin.Id, rawAction);
+            string result = await PluginManager.Instance.ExecutePluginActionAsync(plugin.Id, resolvedAction);
             await WriteJsonAsync(res, new { success = true, result, plugin = SerializePlugin(plugin) });
         }
 

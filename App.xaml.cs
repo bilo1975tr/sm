@@ -59,6 +59,16 @@ namespace StreamMesh
 
                 base.OnStartup(e);
 
+                // Veritabanı şemasını MainWindow/PluginManager öncesinde senkron hazırla (no such table yarışını önler)
+                try
+                {
+                    DatabaseEngine.Instance.InitializeAsync().GetAwaiter().GetResult();
+                }
+                catch (Exception dbInitEx)
+                {
+                    LogService.LogError("[STARTUP] İlk veritabanı şema hazırlığı hatası", dbInitEx);
+                }
+
                 // Ana pencereyi oluştur ve görünür kıl
                 try
                 {
@@ -209,6 +219,7 @@ namespace StreamMesh
             // 3. Eklenti yaşam döngüsünü başlat
             try
             {
+                StreamMesh.Core.Plugins.PluginManager.Instance.LoadAllSettings();
                 await StreamMesh.Core.Plugins.PluginManager.Instance.InitializeAllAsync().ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -281,12 +292,12 @@ namespace StreamMesh
 
                     var db = DatabaseEngine.Instance;
                     int count = await db.GetTotalChannelCountAsync().ConfigureAwait(false);
-                    if (count == 0 && db.GetSetting("InitialPlaylistImportAttempted", "false") != "true")
+                    if (count == 0)
                     {
-                        db.SetSetting("InitialPlaylistImportAttempted", "true");
                         LogService.LogInfo("[STARTUP] Veritabanında kanal bulunamadı (Count: 0). İlk kurulum için GitHub listesi indiriliyor...");
                         var sync = new GitHubSyncEngine();
                         await sync.PullFromGitHubAsync().ConfigureAwait(false);
+                        db.SetSetting("InitialPlaylistImportAttempted", "true");
                     }
                     else
                     {
@@ -304,6 +315,9 @@ namespace StreamMesh
         {
             try
             {
+                // Dispose player & libmpv cleanly (saves VOD position)
+                try { (this.MainWindow as UI.Windows.MainWindow)?.DisposeResources(); } catch { }
+
                 // Shutdown AceStream motor process completely on exit
                 AceEngine.Instance.ShutdownEngine();
 

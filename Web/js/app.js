@@ -12,7 +12,6 @@ import {
     toggleFullscreen,
     copyCurrentStreamUrl,
     playManualStream,
-    loadSampleAce,
     loadSampleUrl
 } from './modules/player.js';
 import {
@@ -44,7 +43,6 @@ window.togglePiP = togglePiP;
 window.toggleFullscreen = toggleFullscreen;
 window.copyCurrentStreamUrl = copyCurrentStreamUrl;
 window.playManualStream = playManualStream;
-window.loadSampleAce = loadSampleAce;
 window.loadSampleUrl = loadSampleUrl;
 
 window.openPluginsModal = openPluginsModal;

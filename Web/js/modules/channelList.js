@@ -60,6 +60,7 @@ export function renderChannelList() {
         return;
     }
 
+    const fragment = document.createDocumentFragment();
     pageItems.forEach((ch) => {
         const isActive = appState.activeChannel && appState.activeChannel.id === ch.id;
         const isFav = appState.favoritesSet.has(ch.id);
@@ -135,8 +136,9 @@ export function renderChannelList() {
             });
         }
 
-        container.appendChild(card);
+        fragment.appendChild(card);
     });
+    container.appendChild(fragment);
 }
 
 /**

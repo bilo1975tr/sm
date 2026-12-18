@@ -88,9 +88,10 @@ async function validateProxyTarget(parsed, options = {}) {
 
   try {
     const records = await dns.lookup(host, { all: true });
-    const result = (!records || records.length === 0 || records.some((r) => isRestrictedIp(r.address)))
-      ? { allowed: false, reason: 'Hedef adres yerel veya kısıtlı bir IP\'ye çözümlendi' }
-      : { allowed: true };
+    const safeRecords = Array.isArray(records) ? records.filter((r) => r && r.address) : [];
+    const result = (safeRecords.length === 0 || safeRecords.some((r) => isRestrictedIp(r.address)))
+      ? { allowed: false, reason: 'Hedef adres yerel veya kısıtlı bir IP\'ye çözümlendi', records: [] }
+      : { allowed: true, records: safeRecords };
 
     if (dnsValidationCache.size >= MAX_DNS_CACHE_ENTRIES) {
       dnsValidationCache.clear();
@@ -98,8 +99,28 @@ async function validateProxyTarget(parsed, options = {}) {
     dnsValidationCache.set(cacheKey, { result, expiresAt: now + DNS_CACHE_TTL_MS });
     return result;
   } catch {
-    return { allowed: false, reason: 'Hedef alan adı çözümlenemedi' };
+    return { allowed: false, reason: 'Hedef alan adı çözümlenemedi', records: [] };
   }
+}
+
+function createPinnedLookup(records) {
+  return (hostname, options, callback) => {
+    if (typeof options === 'function') {
+      callback = options;
+      options = {};
+    }
+    if (!records || records.length === 0) {
+      return callback(new Error('Çözümlenmiş adres bulunamadı'));
+    }
+    if (options && options.all) {
+      return callback(null, records);
+    }
+    const familyWanted = options && (options.family === 4 || options.family === 6) ? options.family : 0;
+    const match = familyWanted
+      ? (records.find((r) => r.family === familyWanted) || records[0])
+      : records[0];
+    return callback(null, match.address, match.family);
+  };
 }
 
 function resolveFastUrl(ref, baseUrl, baseOrigin, baseDir) {
@@ -136,8 +157,10 @@ function rewriteHlsManifest(manifestText, baseUrl) {
     if (trimmed.charCodeAt(0) === 35 /* '#' */) {
       if (
         trimmed.startsWith('#EXT-X-KEY') ||
+        trimmed.startsWith('#EXT-X-SESSION-KEY') ||
         trimmed.startsWith('#EXT-X-MAP') ||
-        trimmed.startsWith('#EXT-X-MEDIA')
+        trimmed.startsWith('#EXT-X-MEDIA') ||
+        trimmed.startsWith('#EXT-X-I-FRAME-STREAM-INF')
       ) {
         rewritten[i] = line.replace(/URI="([^"]+)"/g, (match, uri) => {
           try {
@@ -164,13 +187,15 @@ function rewriteHlsManifest(manifestText, baseUrl) {
   return rewritten.join('\n');
 }
 
-async function fetchAndProxy(req, res, targetUrl, redirectsLeft, options = {}) {
+async function fetchAndProxy(req, res, targetUrl, redirectsLeft, options = {}, tracker = null) {
   let parsed;
   try {
     parsed = new URL(targetUrl);
   } catch (e) {
-    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Geçersiz URL: ' + e.message);
+    if (!res.headersSent) {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Geçersiz URL: ' + e.message);
+    }
     return;
   }
 
@@ -183,104 +208,134 @@ async function fetchAndProxy(req, res, targetUrl, redirectsLeft, options = {}) {
     return;
   }
 
-  if (req.destroyed || res.writableEnded) return;
+  if (req.destroyed || res.writableEnded || tracker?.closed) return;
 
   const isHttps = parsed.protocol === 'https:';
   const client = isHttps ? https : http;
+  const isLikelyManifest = parsed.pathname.toLowerCase().endsWith('.m3u8');
   const proxyHeaders = {
-    'User-Agent': DEFAULT_USER_AGENT
+    'User-Agent': options.userAgent || DEFAULT_USER_AGENT
   };
-  if (req.headers.range) {
+  if (req.headers.range && !isLikelyManifest && !options.noRange) {
     proxyHeaders.range = req.headers.range;
   }
 
-  const upstreamReq = client.get(
-    targetUrl,
-    {
-      headers: proxyHeaders,
-      timeout: REQUEST_TIMEOUT_MS,
-      agent: isHttps ? httpsAgent : httpAgent
-    },
-    (proxyRes) => {
-      const status = proxyRes.statusCode || 200;
+  const requestOpts = {
+    headers: proxyHeaders,
+    timeout: REQUEST_TIMEOUT_MS,
+    agent: isHttps ? httpsAgent : httpAgent
+  };
+  if (check.records && check.records.length > 0) {
+    requestOpts.lookup = createPinnedLookup(check.records);
+  }
 
-      // Follow redirects safely with re-validation
-      if (status >= 300 && status < 400 && proxyRes.headers.location && redirectsLeft > 0) {
-        proxyRes.resume();
-        try {
-          const nextUrl = new URL(proxyRes.headers.location, targetUrl).toString();
-          fetchAndProxy(req, res, nextUrl, redirectsLeft - 1, options);
-        } catch (err) {
-          if (!res.headersSent) {
-            res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
-            res.end('Yönlendirme URL hatası: ' + err.message);
-          }
-        }
-        return;
-      }
-
-      const contentType = String(proxyRes.headers['content-type'] || '');
-      const isM3u8 =
-        contentType.toLowerCase().includes('mpegurl') ||
-        parsed.pathname.toLowerCase().endsWith('.m3u8');
-
-      if (isM3u8 && status >= 200 && status < 300) {
-        const chunks = [];
-        let totalSize = 0;
-        let aborted = false;
-
-        proxyRes.on('data', (chunk) => {
-          totalSize += chunk.length;
-          if (totalSize > MAX_MANIFEST_BYTES) {
-            aborted = true;
-            proxyRes.destroy();
-            if (!res.headersSent) {
-              res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
-              res.end('HLS manifest boyutu çok büyük');
-            }
-            return;
-          }
-          chunks.push(chunk);
-        });
-
-        proxyRes.on('end', () => {
-          if (aborted || res.headersSent) return;
-          const rawManifest = Buffer.concat(chunks).toString('utf8');
-          const rewritten = rewriteHlsManifest(rawManifest, targetUrl);
-          const bodyBuf = Buffer.from(rewritten, 'utf8');
-          res.writeHead(200, {
-            'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
-            'Access-Control-Allow-Origin': '*',
-            'Cache-Control': 'no-store, no-cache, must-revalidate',
-            'Content-Length': bodyBuf.length
-          });
-          res.end(bodyBuf);
-        });
-
-        proxyRes.on('error', (err) => {
-          if (!res.headersSent) {
-            res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
-            res.end('Manifest okuma hatası: ' + err.message);
-          }
-        });
-        return;
-      }
-
-      const responseHeaders = {
-        'Content-Type': contentType || 'application/octet-stream',
-        'Access-Control-Allow-Origin': '*'
-      };
-      if (proxyRes.headers['content-range']) {
-        responseHeaders['Content-Range'] = proxyRes.headers['content-range'];
-      }
-      if (proxyRes.headers['content-length']) {
-        responseHeaders['Accept-Ranges'] = 'bytes';
-        responseHeaders['Content-Length'] = proxyRes.headers['content-length'];
-      }
-      res.writeHead(status, responseHeaders);
-      proxyRes.pipe(res);
+  const upstreamReq = client.get(targetUrl, requestOpts, (proxyRes) => {
+    if (tracker) {
+      tracker.activeProxyRes = proxyRes;
     }
-  );
+    const status = proxyRes.statusCode || 200;
+
+    // Follow redirects safely with re-validation
+    if (status >= 300 && status < 400 && proxyRes.headers.location && redirectsLeft > 0) {
+      proxyRes.resume();
+      try {
+        const nextUrl = new URL(proxyRes.headers.location, targetUrl).toString();
+        fetchAndProxy(req, res, nextUrl, redirectsLeft - 1, options, tracker).catch((err) => {
+          if (!res.headersSent) {
+            res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('Yönlendirme proxy hatası: ' + (err?.message || 'Bilinmeyen hata'));
+          }
+        });
+      } catch (err) {
+        if (!res.headersSent) {
+          res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Yönlendirme URL hatası: ' + err.message);
+        }
+      }
+      return;
+    }
+
+    const contentType = String(proxyRes.headers['content-type'] || '');
+    const isM3u8 =
+      contentType.toLowerCase().includes('mpegurl') ||
+      parsed.pathname.toLowerCase().endsWith('.m3u8');
+
+    if (isM3u8 && status === 206 && !options.noRange) {
+      proxyRes.resume();
+      fetchAndProxy(req, res, targetUrl, redirectsLeft, { ...options, noRange: true }, tracker).catch((err) => {
+        if (!res.headersSent) {
+          res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('HLS proxy hatası: ' + (err?.message || 'Bilinmeyen hata'));
+        }
+      });
+      return;
+    }
+
+    if (isM3u8 && status === 200) {
+      const chunks = [];
+      let totalSize = 0;
+      let aborted = false;
+
+      proxyRes.on('data', (chunk) => {
+        totalSize += chunk.length;
+        if (totalSize > MAX_MANIFEST_BYTES) {
+          aborted = true;
+          proxyRes.destroy();
+          if (!res.headersSent) {
+            res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+            res.end('HLS manifest boyutu çok büyük');
+          }
+          return;
+        }
+        chunks.push(chunk);
+      });
+
+      proxyRes.on('end', () => {
+        if (aborted || res.headersSent) return;
+        const rawManifest = Buffer.concat(chunks).toString('utf8');
+        const rewritten = rewriteHlsManifest(rawManifest, targetUrl);
+        const bodyBuf = Buffer.from(rewritten, 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+          'Content-Length': bodyBuf.length
+        });
+        res.end(req.method === 'HEAD' ? undefined : bodyBuf);
+      });
+
+      proxyRes.on('error', (err) => {
+        if (!res.headersSent) {
+          res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Manifest okuma hatası: ' + err.message);
+        }
+      });
+      return;
+    }
+
+    const responseHeaders = {
+      'Content-Type': contentType || 'application/octet-stream',
+      'Access-Control-Allow-Origin': '*'
+    };
+    if (proxyRes.headers['content-range']) {
+      responseHeaders['Content-Range'] = proxyRes.headers['content-range'];
+    }
+    if (proxyRes.headers['content-length']) {
+      responseHeaders['Accept-Ranges'] = 'bytes';
+      responseHeaders['Content-Length'] = proxyRes.headers['content-length'];
+    }
+    res.writeHead(status, responseHeaders);
+    if (req.method === 'HEAD') {
+      proxyRes.resume();
+      res.end();
+      return;
+    }
+    proxyRes.pipe(res);
+  });
+
+  if (tracker) {
+    tracker.activeUpstreamReq = upstreamReq;
+  }
 
   upstreamReq.on('timeout', () => {
     upstreamReq.destroy(new Error('Zaman aşımı'));
@@ -290,12 +345,6 @@ async function fetchAndProxy(req, res, targetUrl, redirectsLeft, options = {}) {
     if (!res.headersSent) {
       res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Proxy bağlantı hatası: ' + e.message);
-    }
-  });
-
-  req.on('close', () => {
-    if (!res.writableEnded) {
-      upstreamReq.destroy();
     }
   });
 }
@@ -310,7 +359,26 @@ export function handleStreamProxy(req, res, targetUrl, options = {}) {
     return;
   }
 
-  fetchAndProxy(req, res, targetUrl, MAX_REDIRECTS, options).catch((err) => {
+  const tracker = {
+    closed: false,
+    activeUpstreamReq: null,
+    activeProxyRes: null
+  };
+
+  const onClientClose = () => {
+    if (!res.writableEnded) {
+      tracker.closed = true;
+      try { tracker.activeUpstreamReq?.destroy(); } catch {}
+      try { tracker.activeProxyRes?.destroy(); } catch {}
+    }
+  };
+
+  req.once('close', onClientClose);
+  res.once('finish', () => {
+    req.removeListener('close', onClientClose);
+  });
+
+  fetchAndProxy(req, res, targetUrl, MAX_REDIRECTS, options, tracker).catch((err) => {
     if (!res.headersSent) {
       res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Proxy hatası: ' + (err?.message || 'Bilinmeyen hata'));

@@ -6,7 +6,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 export const ROOT_DIR = path.resolve(__dirname, '../../../');
 
-export const PORT = 3000;
+export const PORT = Number.parseInt(process.env.PORT || '', 10) || 3000;
 
 // Read version safely
 let appVersion = '0.0.1';

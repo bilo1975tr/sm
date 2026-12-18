@@ -147,13 +147,16 @@ namespace StreamMesh.UI.Windows
                     return;
                 }
 
-                var (hasUpdate, remoteVer) = await _updateService.CheckForUpdateAsync();
+                var (hasUpdate, remoteVer) = await _updateService.CheckForUpdateAsync().ConfigureAwait(false);
                 if (hasUpdate)
                 {
                     _availableRemoteVersion = remoteVer;
-                    ViewModel.IsUpdateAvailable = true;
-                    ViewModel.UpdateMessage = $"Yeni Güncelleme Var! (v{remoteVer}) - Tıkla ve Güncelle";
-                    UpdateBadgeButton.Visibility = Visibility.Visible;
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        ViewModel.IsUpdateAvailable = true;
+                        ViewModel.UpdateMessage = $"Yeni Güncelleme Var! (v{remoteVer}) - Tıkla ve Güncelle";
+                        UpdateBadgeButton.Visibility = Visibility.Visible;
+                    });
                 }
             }
             catch { }
@@ -475,9 +478,17 @@ namespace StreamMesh.UI.Windows
             }
         }
 
+        public void DisposeResources()
+        {
+            try { _epgTimer?.Stop(); } catch { }
+            try { _metaTimer?.Stop(); } catch { }
+            try { _playerView.Dispose(); } catch { }
+        }
+
         public void ExitApplication()
         {
             _isExplicitExit = true;
+            DisposeResources();
             if (_notifyIcon != null)
             {
                 _notifyIcon.Visible = false;

@@ -88,7 +88,7 @@ namespace StreamMesh.UI.ViewModels
         private string _selectedGroup = "All";
         private string _selectedSourceId = "ALL";
 
-        public ObservableCollection<SourceFilterItem> SourceFilters { get; set; } = new ObservableCollection<SourceFilterItem>();
+        public BulkObservableCollection<SourceFilterItem> SourceFilters { get; set; } = new BulkObservableCollection<SourceFilterItem>();
         public bool HasMultipleSources => SourceFilters.Count > 1;
 
         public string SelectedSourceId
@@ -116,8 +116,8 @@ namespace StreamMesh.UI.ViewModels
             }
         }
 
-        public ObservableCollection<GroupCategoryItem> GroupCategories { get; set; } = new ObservableCollection<GroupCategoryItem>();
-        public ObservableCollection<GroupCategoryItem> FilteredGroupCategories { get; set; } = new ObservableCollection<GroupCategoryItem>();
+        public BulkObservableCollection<GroupCategoryItem> GroupCategories { get; set; } = new BulkObservableCollection<GroupCategoryItem>();
+        public BulkObservableCollection<GroupCategoryItem> FilteredGroupCategories { get; set; } = new BulkObservableCollection<GroupCategoryItem>();
 
         public bool HasGroupCategories => GroupCategories.Count > 1;
         public bool CanToggleGroupSidebar => GroupCategories.Count > 1;
@@ -166,8 +166,7 @@ namespace StreamMesh.UI.ViewModels
 
             void Apply()
             {
-                FilteredGroupCategories.Clear();
-                foreach (var g in matches) FilteredGroupCategories.Add(g);
+                FilteredGroupCategories.ReplaceAll(matches);
             }
 
             if (System.Windows.Application.Current?.Dispatcher?.CheckAccess() == true)
@@ -197,7 +196,7 @@ namespace StreamMesh.UI.ViewModels
         public bool ShowCategoryBar => !IsDedicatedVodMode;
         public bool ShowTopFilterPanel => ShowCategoryBar || HasMultipleSources;
 
-        public ObservableCollection<Channel> FavoriteVodItems { get; set; } = new ObservableCollection<Channel>();
+        public BulkObservableCollection<Channel> FavoriteVodItems { get; set; } = new BulkObservableCollection<Channel>();
         public bool HasFavoriteVodItems => IsDedicatedVodMode && FavoriteVodItems.Count > 0 && string.IsNullOrWhiteSpace(_searchText);
 
         public string SelectedGroup
@@ -225,7 +224,7 @@ namespace StreamMesh.UI.ViewModels
             }
         }
 
-        public ObservableCollection<Channel> DisplayedChannels { get; set; } = new ObservableCollection<Channel>();
+        public BulkObservableCollection<Channel> DisplayedChannels { get; set; } = new BulkObservableCollection<Channel>();
 
         private bool _isSyncing;
         public bool IsSyncing
@@ -626,8 +625,7 @@ namespace StreamMesh.UI.ViewModels
 
                 System.Windows.Application.Current?.Dispatcher.Invoke(() =>
                 {
-                    SourceFilters.Clear();
-                    foreach (var s in sourceList) SourceFilters.Add(s);
+                    SourceFilters.ReplaceAll(sourceList);
                     OnPropertyChanged(nameof(HasMultipleSources));
                     OnPropertyChanged(nameof(ShowTopFilterPanel));
                 });
@@ -731,16 +729,13 @@ namespace StreamMesh.UI.ViewModels
         {
             if (source == null || target == null || source.Id == target.Id) return;
 
-            var existingUrls = target.Url.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(u => u.Trim()).ToList();
-            foreach (var u in source.Url.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+            foreach (var u in source.GetUrlList())
             {
-                string trimmed = u.Trim();
-                if (!existingUrls.Contains(trimmed)) existingUrls.Add(trimmed);
+                target.AddAlternativeUrl(u);
             }
 
-            target.Url = string.Join(",", existingUrls);
             await _db.SaveChannelAsync(target);
-            _db.DeleteChannelById(source.Id);
+            await _db.DeleteChannelByIdAsync(source.Id);
             await LoadDataAsync();
         }
 
@@ -755,7 +750,7 @@ namespace StreamMesh.UI.ViewModels
         public async Task DeleteChannelAsync(Channel ch)
         {
             if (ch == null) return;
-            _db.DeleteChannelById(ch.Id);
+            await _db.DeleteChannelByIdAsync(ch.Id);
             await LoadDataAsync();
         }
 
@@ -955,8 +950,7 @@ namespace StreamMesh.UI.ViewModels
 
                     System.Windows.Application.Current?.Dispatcher.Invoke(() =>
                     {
-                        GroupCategories.Clear();
-                        foreach (var g in groupList) GroupCategories.Add(g);
+                        GroupCategories.ReplaceAll(groupList);
                         RebuildFilteredGroups();
                         OnPropertyChanged(nameof(HasGroupCategories));
                         OnPropertyChanged(nameof(CanToggleGroupSidebar));
@@ -1098,12 +1092,10 @@ namespace StreamMesh.UI.ViewModels
                 TotalCountText = $"{totalCount} içerik";
                 OnPropertyChanged(nameof(CurrentPageText));
 
-                FavoriteVodItems.Clear();
-                foreach (var fav in favVodList) FavoriteVodItems.Add(fav);
+                FavoriteVodItems.ReplaceAll(favVodList);
                 OnPropertyChanged(nameof(HasFavoriteVodItems));
 
-                DisplayedChannels.Clear();
-                foreach (var ch in pageItems) DisplayedChannels.Add(ch);
+                DisplayedChannels.ReplaceAll(pageItems);
                 OnPropertyChanged(nameof(HasNoChannels));
 
                 PageRendered?.Invoke(this, resetScroll);

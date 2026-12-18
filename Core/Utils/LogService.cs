@@ -17,6 +17,7 @@ namespace StreamMesh.Core.Utils
 
         private static readonly Channel<string> _logChannel;
         private static readonly CancellationTokenSource _cts = new CancellationTokenSource();
+        private static readonly Task _logTask;
         private static StreamWriter? _writer;
         private static readonly object _fileLock = new object();
         private static bool _isInitialized = false;
@@ -41,7 +42,7 @@ namespace StreamMesh.Core.Utils
                 SingleWriter = false
             });
 
-            Task.Run(ProcessLogsAsync);
+            _logTask = Task.Run(ProcessLogsAsync);
         }
 
         public static void LogInfo(string message) => EnqueueLog("INFO", message);
@@ -51,9 +52,6 @@ namespace StreamMesh.Core.Utils
         {
             string detail = ex != null ? $"{message}\n[EXCEPTION] {ex}" : message;
             EnqueueLog("ERROR", detail);
-
-            // Hatalarda crash loguna da senkron olarak garantili yaz
-            WriteDirectCrashLog($"[ERROR] {DateTime.Now:yyyy-MM-dd HH:mm:ss} {detail}");
         }
 
         public static void LogFatal(string message, Exception? ex = null)
@@ -202,8 +200,8 @@ namespace StreamMesh.Core.Utils
             try
             {
                 _logChannel.Writer.TryComplete();
+                try { _logTask.Wait(1000); } catch { }
                 _cts.Cancel();
-                System.Threading.Thread.Sleep(150);
                 CloseWriter();
             }
             catch { }

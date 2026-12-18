@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using Microsoft.Data.Sqlite;
 using StreamMesh.Core.Utils;
 
@@ -7,6 +8,8 @@ namespace StreamMesh.Core.Database.Repositories
     public class SettingsRepository
     {
         private readonly string _connectionString;
+        private readonly ConcurrentDictionary<string, string> _cache = new(StringComparer.OrdinalIgnoreCase);
+        private readonly object _writeLock = new();
 
         public SettingsRepository(string connectionString)
         {
@@ -15,17 +18,27 @@ namespace StreamMesh.Core.Database.Repositories
 
         public string GetSetting(string key, string defaultValue = "")
         {
+            if (string.IsNullOrEmpty(key)) return defaultValue;
+            if (_cache.TryGetValue(key, out string? cachedValue))
+            {
+                return cachedValue;
+            }
+
             try
             {
-                using (var connection = new SqliteConnection(_connectionString))
+                using var connection = new SqliteConnection(_connectionString);
+                connection.Open();
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = "SELECT Value FROM AppSettings WHERE Key=@k";
+                cmd.Parameters.AddWithValue("@k", key);
+                var res = cmd.ExecuteScalar();
+                if (res != null && res != DBNull.Value)
                 {
-                    connection.Open();
-                    var cmd = connection.CreateCommand();
-                    cmd.CommandText = "CREATE TABLE IF NOT EXISTS AppSettings (Key TEXT PRIMARY KEY, Value TEXT); SELECT Value FROM AppSettings WHERE Key=@k";
-                    cmd.Parameters.AddWithValue("@k", key);
-                    var res = cmd.ExecuteScalar();
-                    return res != null ? res.ToString() ?? defaultValue : defaultValue;
+                    string val = res.ToString() ?? defaultValue;
+                    _cache[key] = val;
+                    return val;
                 }
+                return defaultValue;
             }
             catch (Exception ex)
             {
@@ -39,15 +52,20 @@ namespace StreamMesh.Core.Database.Repositories
 
         public void SetSetting(string key, string value)
         {
+            if (string.IsNullOrEmpty(key)) return;
+            string safeVal = value ?? "";
             try
             {
-                using (var connection = new SqliteConnection(_connectionString))
+                lock (_writeLock)
                 {
+                    using var connection = new SqliteConnection(_connectionString);
                     connection.Open();
-                    var cmd = connection.CreateCommand();
+                    using var cmd = connection.CreateCommand();
                     cmd.CommandText = "INSERT INTO AppSettings (Key, Value) VALUES (@k, @v) ON CONFLICT(Key) DO UPDATE SET Value=excluded.Value";
-                    cmd.Parameters.AddWithValue("@k", key); cmd.Parameters.AddWithValue("@v", value);
+                    cmd.Parameters.AddWithValue("@k", key);
+                    cmd.Parameters.AddWithValue("@v", safeVal);
                     cmd.ExecuteNonQuery();
+                    _cache[key] = safeVal;
                 }
             }
             catch (Exception ex)

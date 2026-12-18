@@ -473,7 +473,11 @@ namespace StreamMesh.UI.Views
         {
             if (!_isServerRunning)
             {
-                int port = int.TryParse(ServerPortBox.Text, out int p) ? p : 8088;
+                if (!int.TryParse(ServerPortBox.Text?.Trim(), out int port) || port < 1 || port > 65535)
+                {
+                    System.Windows.MessageBox.Show("Geçerli bir port numarası girin (1 - 65535).", "Geçersiz Port", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
                 ViewModel.ServerPort = port.ToString();
                 _db.SetSetting("ServerPort", port.ToString());
 
@@ -823,16 +827,15 @@ namespace StreamMesh.UI.Views
 
                 if (AddM3uSourceBtn != null) AddM3uSourceBtn.Content = "Aktarılıyor...";
 
-                string optionsJson = Newtonsoft.Json.JsonConvert.SerializeObject(wizard.Options);
-                string forcedLang = wizard.Options.HasForcedLanguage ? wizard.Options.SingleLanguageCode : "";
-                string forcedCat = wizard.Options.HasForcedCategory ? wizard.Options.ContentTypeHint : "";
-                _db.SaveM3uSourceWithOptions(url, forcedLang, forcedCat, optionsJson);
-                M3uUrlBox.Clear();
-                RefreshSourcesList();
-
                 var channels = await engine.ParseM3uContentAsync(rawContent, url, wizard.Options);
                 if (channels != null && channels.Count > 0)
                 {
+                    string optionsJson = Newtonsoft.Json.JsonConvert.SerializeObject(wizard.Options);
+                    string forcedLang = wizard.Options.HasForcedLanguage ? wizard.Options.SingleLanguageCode : "";
+                    string forcedCat = wizard.Options.HasForcedCategory ? wizard.Options.ContentTypeHint : "";
+                    _db.SaveM3uSourceWithOptions(url, forcedLang, forcedCat, optionsJson);
+                    M3uUrlBox.Clear();
+
                     await _db.SyncIncomingChannelsAsync(channels);
                     RefreshSourcesList();
                     System.Windows.MessageBox.Show(
@@ -844,7 +847,7 @@ namespace StreamMesh.UI.Views
                 else
                 {
                     System.Windows.MessageBox.Show(
-                        "Liste analiz edildi fakat seçtiğiniz dil / 'und' filtresi kurallarına uyan yeni yayın bulunamadı.",
+                        "Liste analiz edildi fakat seçtiğiniz dil / 'und' filtresi kurallarına uyan yeni yayın bulunamadı. Kaynak kaydedilmedi.",
                         "Bilgi",
                         MessageBoxButton.OK,
                         MessageBoxImage.Information);
@@ -891,22 +894,22 @@ namespace StreamMesh.UI.Views
             await ViewModel.StartCloudSyncAsync();
         }
 
-        private void ClearSources_Click(object sender, RoutedEventArgs e)
+        private async void ClearSources_Click(object sender, RoutedEventArgs e)
         {
             if (System.Windows.MessageBox.Show("Tüm M3U ve EPG XML yayın kaynakları silinecek. Emin misiniz?", "🚨 Kaynakları Sil", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
             {
-                _db.ClearAllSources();
+                await _db.ClearAllSourcesAsync();
                 RefreshSourcesList();
                 RefreshEpgList();
                 System.Windows.MessageBox.Show("Tüm yayın ve EPG kaynakları silindi.", "Bilgi");
             }
         }
 
-        private void ClearContents_Click(object sender, RoutedEventArgs e)
+        private async void ClearContents_Click(object sender, RoutedEventArgs e)
         {
             if (System.Windows.MessageBox.Show("Tüm kanallar, filmler, diziler ve EPG yayın akışı verileri silinecek. Emin misiniz?", "🚨 İçerikleri Sil", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
             {
-                _db.ClearAllContents();
+                await _db.ClearAllContentsAsync();
                 RefreshSourcesList();
                 RefreshEpgList();
                 System.Windows.MessageBox.Show("Tüm kütüphane içerikleri silindi.", "Bilgi");
@@ -1091,7 +1094,6 @@ namespace StreamMesh.UI.Views
 
                             if (accInfo != null && purgedAccountSignatures.ContainsKey(accInfo.SignatureKey))
                             {
-                                System.Threading.Interlocked.Increment(ref processed);
                                 return;
                             }
 
@@ -1155,11 +1157,14 @@ namespace StreamMesh.UI.Views
                                     }
                                 }
                             }
-                            System.Threading.Interlocked.Increment(ref processed);
                         }
                         catch (OperationCanceledException) { }
                         catch { }
-                        finally { globalSemaphore.Release(); }
+                        finally
+                        {
+                            System.Threading.Interlocked.Increment(ref processed);
+                            globalSemaphore.Release();
+                        }
                     });
                     await Task.WhenAll(tasks).ConfigureAwait(false);
                 });

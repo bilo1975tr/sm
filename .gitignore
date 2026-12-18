@@ -1,0 +1,17 @@
+# Dependencies & build outputs
+node_modules/
+bin/
+obj/
+publish/
+*.exe
+*.zip
+
+# Runtime & user state
+data/
+src/server/data/pluginsState.json
+*.db
+*.db-wal
+*.db-shm
+*.log
+.env
+.vs/

@@ -18,7 +18,7 @@ net session >nul 2>&1
 if %errorlevel% == 0 (
     echo [GUVENLIK] Yonetici modu: Guvenlik Duvari ve Defender istisnalari tanimlaniyor...
     powershell -NoProfile -ExecutionPolicy Bypass -Command "Add-MpPreference -ExclusionPath '%~dp0' -ErrorAction SilentlyContinue; Add-MpPreference -ExclusionProcess 'StreamMesh.exe' -ErrorAction SilentlyContinue" >nul 2>&1
-    netsh advfirewall firewall add rule name="StreamMesh Uygulamasi" dir=in action=allow program="%~dp0bin\Release\net8.0-windows\StreamMesh.exe" enable=yes profile=any >nul 2>&1
+    netsh advfirewall firewall add rule name="StreamMesh Uygulamasi" dir=in action=allow program="%~dp0bin\Release\net10.0-windows\StreamMesh.exe" enable=yes profile=any >nul 2>&1
     netsh advfirewall firewall add rule name="StreamMesh Ag Portlari" dir=in action=allow protocol=TCP localport=8088,6878,8621,48931-48950 enable=yes profile=any >nul 2>&1
     echo [GUVENLIK] Guvenlik duvari ve antivirus izinleri basariyla onaylandi.
     echo.
@@ -27,27 +27,47 @@ if %errorlevel% == 0 (
     echo.
 )
 
-set "PATH=%LocalAppData%\Microsoft\dotnet;%ProgramFiles%\dotnet;%PATH%"
-set "DOTNET_ROOT=%LocalAppData%\Microsoft\dotnet"
+set "PATH=%ProgramFiles%\dotnet;%LocalAppData%\Microsoft\dotnet;%PATH%"
+if exist "%ProgramFiles%\dotnet\dotnet.exe" (
+    set "DOTNET_ROOT=%ProgramFiles%\dotnet"
+) else (
+    set "DOTNET_ROOT=%LocalAppData%\Microsoft\dotnet"
+)
 
 set "SDK_VER="
 for /f "tokens=1" %%V in ('dotnet --version 2^>nul') do set "SDK_VER=%%V"
 
-echo %SDK_VER% | findstr /r "^[0-9]" >nul 2>&1
-if %errorlevel% neq 0 goto :AUTO_INSTALL
+echo %SDK_VER% | findstr /r "^10\." >nul 2>&1
+if %errorlevel% neq 0 (
+    echo %SDK_VER% | findstr /r "^[0-9]" >nul 2>&1
+    if %errorlevel% neq 0 goto :AUTO_INSTALL
+    REM Eger SDK 10 degilse ve LocalAppData veya ProgramFiles tarafinda dotnet 10 varsa o kulllansin
+    if exist "%ProgramFiles%\dotnet\sdk\10.*" (
+        set "PATH=%ProgramFiles%\dotnet;%PATH%"
+        set "DOTNET_ROOT=%ProgramFiles%\dotnet"
+        for /f "tokens=1" %%V in ('"%ProgramFiles%\dotnet\dotnet.exe" --version 2^>nul') do set "SDK_VER=%%V"
+    ) else if exist "%LocalAppData%\Microsoft\dotnet\sdk\10.*" (
+        set "PATH=%LocalAppData%\Microsoft\dotnet;%PATH%"
+        set "DOTNET_ROOT=%LocalAppData%\Microsoft\dotnet"
+        for /f "tokens=1" %%V in ('"%LocalAppData%\Microsoft\dotnet\dotnet.exe" --version 2^>nul') do set "SDK_VER=%%V"
+    ) else (
+        goto :AUTO_INSTALL
+    )
+)
+
 if not defined SDK_VER goto :AUTO_INSTALL
 
 goto :DOTNET_OK
 
 :AUTO_INSTALL
 echo =====================================================================
-echo [BILGI] Sisteminizde .NET 8 SDK (Derleyici) bulunamadi.
-echo         Kaynak kodlarin derlenebilmesi icin .NET 8 SDK kuruluyor...
+echo [BILGI] Sisteminizde .NET 10 SDK (Derleyici) bulunamadi.
+echo         Kaynak kodlarin derlenebilmesi icin .NET 10 SDK kuruluyor...
 echo         (Lutfen bekleyin, bu islem yalnizca ilk seferde 1-2 dk surer)
 echo =====================================================================
 echo.
 
-powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $s = Join-Path $env:TEMP 'dotnet-install.ps1'; Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $s -UserAgent 'Mozilla/5.0'; & $s -Channel 8.0 -InstallDir '$env:LocalAppData\Microsoft\dotnet' -Architecture x64; Remove-Item $s -Force -ErrorAction SilentlyContinue"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $s = Join-Path $env:TEMP 'dotnet-install.ps1'; Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $s -UserAgent 'Mozilla/5.0'; & $s -Channel 10.0 -InstallDir '$env:LocalAppData\Microsoft\dotnet' -Architecture x64; Remove-Item $s -Force -ErrorAction SilentlyContinue"
 
 set "PATH=%LocalAppData%\Microsoft\dotnet;%ProgramFiles%\dotnet;%PATH%"
 set "DOTNET_ROOT=%LocalAppData%\Microsoft\dotnet"
@@ -61,21 +81,21 @@ if not defined SDK_VER (
 echo %SDK_VER% | findstr /r "^[0-9]" >nul 2>&1
 if %errorlevel% neq 0 (
     echo.
-    echo [UYARI] .NET 8 SDK otomatik indirilemedi.
+    echo [UYARI] .NET 10 SDK otomatik indirilemedi.
     echo.
     REM Eger onceden derlenmis hazir EXE varsa dogrudan calistir
-    if exist "%~dp0bin\Release\net8.0-windows\win-x64\publish\StreamMesh.exe" (
+    if exist "%~dp0bin\Release\net10.0-windows\win-x64\publish\StreamMesh.exe" (
         echo [BILGI] Hazir derlenmis StreamMesh.exe bulundu, baslatiliyor...
-        start "" "%~dp0bin\Release\net8.0-windows\win-x64\publish\StreamMesh.exe"
+        start "" "%~dp0bin\Release\net10.0-windows\win-x64\publish\StreamMesh.exe"
         exit /b 0
     )
-    if exist "%~dp0bin\Release\net8.0-windows\StreamMesh.exe" (
+    if exist "%~dp0bin\Release\net10.0-windows\StreamMesh.exe" (
         echo [BILGI] Hazir derlenmis StreamMesh.exe bulundu, baslatiliyor...
-        start "" "%~dp0bin\Release\net8.0-windows\StreamMesh.exe"
+        start "" "%~dp0bin\Release\net10.0-windows\StreamMesh.exe"
         exit /b 0
     )
-    echo Lutfen Microsoft resmi sitesinden .NET 8 SDK x64 kurun:
-    echo https://dotnet.microsoft.com/download/dotnet/8.0
+    echo Lutfen Microsoft resmi sitesinden .NET 10 SDK x64 kurun:
+    echo https://dotnet.microsoft.com/download/dotnet/10.0
     echo.
     pause
     exit /b 1
@@ -106,8 +126,8 @@ if errorlevel 1 (
 
 echo.
 echo [BASLAT] StreamMesh Penceresi Baslatiliyor...
-set "EXE_PATH=%~dp0bin\Release\net8.0-windows\StreamMesh.exe"
-set "PUBLISH_EXE=%~dp0bin\Release\net8.0-windows\win-x64\publish\StreamMesh.exe"
+set "EXE_PATH=%~dp0bin\Release\net10.0-windows\StreamMesh.exe"
+set "PUBLISH_EXE=%~dp0bin\Release\net10.0-windows\win-x64\publish\StreamMesh.exe"
 
 if exist "%EXE_PATH%" (
     start "" /wait "%EXE_PATH%"

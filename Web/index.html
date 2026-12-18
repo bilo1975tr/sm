@@ -2,9 +2,11 @@
 <html lang="tr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>StreamMesh - Yerel Ağ Medya &amp; Web TV Portalı</title>
     <meta name="description" content="StreamMesh yerel ağ canlı TV, EPG, VOD ve AceStream medya oynatıcı arayüzü">
+    <meta property="og:title" content="StreamMesh - Yerel Ağ Medya &amp; Web TV Portalı">
+    <meta property="og:description" content="StreamMesh yerel ağ canlı TV, EPG, VOD ve AceStream medya oynatıcı arayüzü">
     <meta name="referrer" content="no-referrer">
     <script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.5/dist/hls.min.js"></script>
     <link rel="stylesheet" href="/Web/css/styles.css">
@@ -111,7 +113,7 @@
                     <span>🔍</span>
                     <input type="text" id="epgGuideSearchInput" placeholder="Kanal veya program ara..." oninput="filterEpgGuide()">
                 </div>
-                <button class="action-link" onclick="openEpgGuideModal()">🔄 Rehberi Yenile</button>
+                <button class="action-link" onclick="openEpgGuideModal(true)">🔄 Rehberi Yenile</button>
             </div>
             <div class="epg-guide-list" id="epgGuideBody">
                 <div style="color:var(--text-muted); text-align:center; padding:40px 20px;">Yayın rehberi yükleniyor...</div>
@@ -249,7 +251,7 @@
             <span style="margin-left:8px;"><kbd>M</kbd> Sessiz</span>
             <span style="margin-left:8px;"><kbd>Esc</kbd> Kapat / Geri</span>
         </div>
-        <div>StreamMesh Yerel Ağ Medya Merkezi <span id="appVersionLabel">v0.1.25</span> • Açık Yayın</div>
+        <div>StreamMesh Yerel Ağ Medya Merkezi <span id="appVersionLabel">v0.1.28</span> • Açık Yayın</div>
     </footer>
 
     <script type="module" src="/Web/js/app.js"></script>

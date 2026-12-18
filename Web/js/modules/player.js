@@ -44,7 +44,7 @@ function persistContinueWatching() {
 }
 
 function recordWatchHistory(ch, timeSec = null) {
-    if (!ch || !ch.id) return;
+    if (!ch || !ch.id || String(ch.id).startsWith('manual_')) return;
     const prev = appState.continueWatchingMap.get(ch.id);
     const nextSec = typeof timeSec === 'number' && !Number.isNaN(timeSec)
         ? Math.floor(timeSec)
@@ -222,12 +222,13 @@ export function playMedia(ch) {
         if (isSafeDirect) {
             addCandidate(rawUrl);
         }
-        if (rawUrl && !rawUrl.startsWith('/')) {
+        if (rawUrl && !rawUrl.startsWith('/') && (!ch.streamUrl || !ch.streamUrl.startsWith('/stream/'))) {
             addCandidate(`/api/proxy?url=${encodeURIComponent(rawUrl)}`);
         }
     }
 
     let candidateIndex = 0;
+    let hasAppliedInitialResume = false;
 
     function isStale() {
         return playbackToken !== activePlaybackToken;
@@ -246,9 +247,12 @@ export function playMedia(ch) {
         if (isStale()) return;
         hideOverlay();
         syncTransportButtons(video);
-        const saved = appState.continueWatchingMap.get(ch.id);
-        if (saved && !ch.isLive && saved.lastTimeSec > 5 && video.currentTime < 2 && Number.isFinite(video.duration) && saved.lastTimeSec < video.duration - 10) {
-            try { video.currentTime = saved.lastTimeSec; } catch {}
+        if (!hasAppliedInitialResume) {
+            hasAppliedInitialResume = true;
+            const saved = appState.continueWatchingMap.get(ch.id);
+            if (saved && !ch.isLive && saved.lastTimeSec > 5 && video.currentTime < 2 && Number.isFinite(video.duration) && saved.lastTimeSec < video.duration - 10) {
+                try { video.currentTime = saved.lastTimeSec; } catch {}
+            }
         }
     };
     video.oncanplay = () => {
@@ -686,11 +690,21 @@ export function togglePlayPause() {
 export function seekVideo(seconds) {
     const video = getVideoElement();
     if (!video) return;
+    const hasFiniteDuration = Number.isFinite(video.duration) && video.duration > 0;
+    const hasSeekable = video.seekable && video.seekable.length > 0;
+    if (!hasFiniteDuration && !hasSeekable) {
+        showToast('Bu canlı yayında ileri/geri sarma desteklenmiyor.');
+        return;
+    }
     let minSeek = 0;
-    let maxSeek = Number.isFinite(video.duration) ? video.duration : Infinity;
-    if (video.seekable && video.seekable.length > 0) {
+    let maxSeek = hasFiniteDuration ? video.duration : Infinity;
+    if (hasSeekable) {
         minSeek = video.seekable.start(0);
         maxSeek = video.seekable.end(video.seekable.length - 1);
+    }
+    if (!Number.isFinite(maxSeek) || maxSeek <= minSeek) {
+        showToast('Bu yayında sarma aralığı mevcut değil.');
+        return;
     }
     const target = Math.min(maxSeek, Math.max(minSeek, video.currentTime + seconds));
     video.currentTime = target;
@@ -767,10 +781,18 @@ export function playManualStream() {
     const urlInput = (document.getElementById('manualUrlInput')?.value || '').trim();
 
     if (aceInput) {
-        let cleanHash = aceInput.replace('acestream://', '').trim();
+        let cleanHash = aceInput.replace(/^acestream:\/\//i, '').trim();
+        if (cleanHash.includes('infohash=')) {
+            cleanHash = cleanHash.split('infohash=')[1].split('&')[0];
+        }
+        cleanHash = cleanHash.replace(/[^a-fA-F0-9]/g, '').toLowerCase();
+        if (!/^[a-f0-9]{40}$/.test(cleanHash)) {
+            showToast('Geçersiz AceStream Hash! 40 haneli hex ID veya acestream:// linki girin.');
+            return;
+        }
         const localAceUrl = `http://127.0.0.1:6878/ace/getstream?infohash=${encodeURIComponent(cleanHash)}`;
         const customCh = {
-            id: 'manual_ace_' + Math.random().toString(36).substring(2, 6),
+            id: 'manual_ace_' + cleanHash.substring(0, 8),
             name: 'AceStream: ' + cleanHash.substring(0, 10) + '...',
             category: 'TV',
             group: 'AceStream Manuel',
@@ -787,18 +809,30 @@ export function playManualStream() {
         playMedia(customCh);
         showToast('AceStream akışı başlatılıyor ⚡');
     } else if (urlInput) {
-        const isMp4 = urlInput.toLowerCase().includes('.mp4');
+        let parsedUrl;
+        try {
+            parsedUrl = new URL(urlInput);
+        } catch {
+            showToast('Geçersiz yayın URL adresi. http:// veya https:// ile başlamalıdır.');
+            return;
+        }
+        if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+            showToast('Yalnızca http:// veya https:// yayın bağlantıları desteklenir.');
+            return;
+        }
+        const normalizedUrl = parsedUrl.toString();
+        const isDirectVod = DIRECT_MEDIA_EXT_REGEX.test(parsedUrl.pathname) && !normalizedUrl.toLowerCase().includes('.m3u8');
         const customCh = {
-            id: 'manual_url_' + Math.random().toString(36).substring(2, 6),
-            name: 'Özel Akış (' + (isMp4 ? 'MP4' : 'HLS') + ')',
-            category: isMp4 ? 'Filmler' : 'TV',
+            id: 'manual_url_' + Math.random().toString(36).substring(2, 8),
+            name: `Özel Akış (${isDirectVod ? 'VOD' : 'HLS'})`,
+            category: isDirectVod ? 'Filmler' : 'TV',
             group: 'Manuel Link',
             sourceType: 'DIRECT',
             quality: 'HD',
-            url: urlInput,
-            streamUrl: urlInput,
+            url: normalizedUrl,
+            streamUrl: normalizedUrl,
             epg: 'Manuel Akış Yayını',
-            isLive: !isMp4,
+            isLive: !isDirectVod,
             logo: FALLBACK_B64
         };
         appState.allChannels.unshift(customCh);
@@ -808,13 +842,6 @@ export function playManualStream() {
     } else {
         showToast('Lütfen geçerli bir Hash veya URL girin.');
     }
-}
-
-export function loadSampleAce(hash) {
-    const aceInput = document.getElementById('manualAceInput');
-    const urlInput = document.getElementById('manualUrlInput');
-    if (aceInput) aceInput.value = hash;
-    if (urlInput) urlInput.value = '';
 }
 
 export function loadSampleUrl(url) {

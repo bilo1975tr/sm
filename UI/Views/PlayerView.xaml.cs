@@ -402,7 +402,7 @@ namespace StreamMesh.UI.Views
                     playedMs += Math.Max(0, (long)(DateTime.UtcNow - _timeshiftPlayAnchorUtc).TotalMilliseconds);
 
                 currentDvrPosMs = Math.Clamp(_timeshiftStartDvrMs + playedMs, earliestMs, latestMs);
-                if (latestMs - currentDvrPosMs <= 2500 || (proxySession.SeekAnchorIndex < 0 && playedMs > 1500))
+                if (latestMs - currentDvrPosMs <= 2500)
                 {
                     _isTimeshiftMode = false;
                     _timeshiftStartDvrMs = 0;
@@ -1736,17 +1736,21 @@ namespace StreamMesh.UI.Views
                     var (earliestSec, _) = HlsProxyEngine.Instance.GetSeekableWindowSeconds(proxySession);
                     long earliestAvailMs = (long)(earliestSec * 1000);
 
-                    if (pauseDurationMs < 6000 && resumeTargetMs >= earliestAvailMs && _mpv.Status == MpvPlaybackStatus.Paused)
+                    if (resumeTargetMs < earliestAvailMs)
+                        resumeTargetMs = earliestAvailMs;
+
+                    _isTimeshiftMode = true;
+                    _timeshiftStartDvrMs = resumeTargetMs;
+                    _timeshiftAccumulatedPlayMs = 0;
+                    _timeshiftPlayAnchorUtc = DateTime.UtcNow;
+
+                    if (_mpv.Status == MpvPlaybackStatus.Paused)
                     {
-                        _isTimeshiftMode = true;
-                        _timeshiftStartDvrMs = resumeTargetMs;
-                        _timeshiftAccumulatedPlayMs = 0;
-                        _timeshiftPlayAnchorUtc = DateTime.UtcNow;
                         try { _mpv.Play(); } catch { }
                     }
                     else
                     {
-                        SeekAbsolute(Math.Max(resumeTargetMs, earliestAvailMs));
+                        SeekAbsolute(resumeTargetMs);
                     }
                 }
                 else if (!isVod)
@@ -1842,6 +1846,7 @@ namespace StreamMesh.UI.Views
                     : (!string.IsNullOrEmpty(proxySession.OriginalUrl) ? proxySession.OriginalUrl : (ViewModel.CurrentChannel.Url ?? ""));
                 if (string.IsNullOrEmpty(sourceUrl)) return;
 
+                _userPaused = false;
                 HlsProxyEngine.Instance.SetSessionPaused(proxySession, false);
                 ResetTimeshiftState();
                 _isTimeshiftMode = true;
@@ -3502,8 +3507,12 @@ namespace StreamMesh.UI.Views
 
         #endregion
 
+        private bool _disposed;
+
         public void Dispose()
         {
+            if (_disposed) return;
+            _disposed = true;
             if (_isRecording) StopRecording();
             _recordCts?.Dispose();
             _recordCts = null;

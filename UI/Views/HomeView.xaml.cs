@@ -352,6 +352,7 @@ namespace StreamMesh.UI.Views
                 {
                     if (sender is FrameworkElement fe && fe.DataContext is Channel ch && !(ch is SeriesGroup))
                     {
+                        _suppressNextMouseUp = true;
                         System.Windows.DragDrop.DoDragDrop(fe, ch, System.Windows.DragDropEffects.Move);
                     }
                 }
@@ -473,7 +474,7 @@ namespace StreamMesh.UI.Views
 
         private void PlayContext_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is MenuItem mi && mi.CommandParameter is Channel ch)
+            if (sender is System.Windows.Controls.MenuItem mi && mi.CommandParameter is Channel ch)
             {
                 RememberSelectedItem(ch);
                 if (ch is SeriesGroup series)
@@ -487,7 +488,7 @@ namespace StreamMesh.UI.Views
 
         private void DetailsContext_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is MenuItem mi && mi.CommandParameter is Channel ch)
+            if (sender is System.Windows.Controls.MenuItem mi && mi.CommandParameter is Channel ch)
             {
                 OpenVodItem(ch);
             }
@@ -496,7 +497,7 @@ namespace StreamMesh.UI.Views
         private void EditContext_Click(object sender, RoutedEventArgs e)
         {
             Channel? ch = null;
-            if (sender is MenuItem mi && mi.CommandParameter is Channel c1) ch = c1;
+            if (sender is System.Windows.Controls.MenuItem mi && mi.CommandParameter is Channel c1) ch = c1;
             else if (sender is System.Windows.Controls.Button btn && btn.CommandParameter is Channel c2) ch = c2;
 
             if (ch != null)
@@ -512,7 +513,7 @@ namespace StreamMesh.UI.Views
         {
             e.Handled = true;
             Channel? ch = null;
-            if (sender is MenuItem mi && mi.CommandParameter is Channel c1) ch = c1;
+            if (sender is System.Windows.Controls.MenuItem mi && mi.CommandParameter is Channel c1) ch = c1;
             else if (sender is System.Windows.Controls.Button btn && btn.CommandParameter is Channel c2) ch = c2;
 
             if (ch != null)
@@ -523,7 +524,7 @@ namespace StreamMesh.UI.Views
 
         private async void DeleteContext_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is MenuItem mi && mi.CommandParameter is Channel ch)
+            if (sender is System.Windows.Controls.MenuItem mi && mi.CommandParameter is Channel ch)
             {
                 if (System.Windows.MessageBox.Show($"{ch.Name} silinecek. Emin misiniz?", "Kanal Sil", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
                 {

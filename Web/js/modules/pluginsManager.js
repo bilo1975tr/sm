@@ -101,11 +101,13 @@ export function renderWebPluginsList() {
     }
 
     container.innerHTML = '';
+    const fragment = document.createDocumentFragment();
     filtered.forEach(p => {
         const isSelected = p.id === appState.selectedPluginId;
         const statusColor = p.isEnabled ? '#10b981' : '#64748b';
         const card = document.createElement('div');
         card.className = `plugin-item-card ${isSelected ? 'active' : ''}`;
+        card.dataset.pluginId = p.id;
         card.innerHTML = `
             <div style="font-size:22px; width:34px; height:34px; border-radius:6px; background:#090d16; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
                 ${escapeHtml(p.icon || '🧩')}
@@ -133,13 +135,16 @@ export function renderWebPluginsList() {
         if (toggleInput) {
             toggleInput.addEventListener('change', (e) => toggleWebPlugin(p.id, e.target.checked));
         }
-        container.appendChild(card);
+        fragment.appendChild(card);
     });
+    container.appendChild(fragment);
 }
 
 export function selectWebPlugin(pluginId) {
     appState.selectedPluginId = pluginId;
-    renderWebPluginsList();
+    document.querySelectorAll('#pluginsList .plugin-item-card').forEach((card) => {
+        card.classList.toggle('active', card.dataset.pluginId === pluginId);
+    });
 
     const p = appState.webPlugins.find(x => x.id === pluginId);
     const container = document.getElementById('pluginDetails');
@@ -281,11 +286,11 @@ export async function toggleWebPlugin(pluginId, isChecked) {
     }
 }
 
-export async function saveWebPluginSettings(pluginId) {
+export async function saveWebPluginSettings(pluginId, settingsOverride = null, customSuccessMessage = null) {
     const p = appState.webPlugins.find(x => x.id === pluginId);
-    if (!p || !p.settings) return;
+    if (!p || !p.settings) return false;
 
-    const updatedSettings = p.settings.map(s => {
+    const updatedSettings = settingsOverride || p.settings.map(s => {
         const el = document.getElementById(`setting_${s.key}`);
         let val = s.value;
         if (el) {
@@ -304,28 +309,41 @@ export async function saveWebPluginSettings(pluginId) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id: pluginId, settings: updatedSettings })
         });
+        const data = await res.json().catch(() => ({}));
         if (res.ok) {
-            updatedSettings.forEach(us => {
-                const target = p.settings.find(s => s.key === us.key);
-                if (target) target.value = us.value;
-            });
-            showToast(`💾 '${p.name}' ayarları başarıyla kaydedildi!`);
+            if (data.plugin) {
+                Object.assign(p, data.plugin);
+            } else {
+                updatedSettings.forEach(us => {
+                    const target = p.settings.find(s => s.key === us.key);
+                    if (target) target.value = us.value;
+                });
+            }
+            showToast(customSuccessMessage || `💾 '${p.name}' ayarları başarıyla kaydedildi!`);
             selectWebPlugin(pluginId);
+            return true;
         }
+        showToast(data.error || `Hata: Ayarlar kaydedilemedi (HTTP ${res.status})`);
+        return false;
     } catch (e) {
-        showToast('Hata: Ayarlar kaydedilemedi');
+        showToast('Hata: Sunucuya bağlanılamadı');
+        return false;
     }
 }
 
-export function resetWebPluginSettings(pluginId) {
+export async function resetWebPluginSettings(pluginId) {
     const p = appState.webPlugins.find(x => x.id === pluginId);
     if (!p || !p.settings) return;
 
-    p.settings.forEach(s => {
-        s.value = s.defaultValue;
-    });
-    saveWebPluginSettings(pluginId);
-    showToast(`↩️ '${p.name}' varsayılan değerlere döndürüldü.`);
+    const defaults = p.settings.map(s => ({
+        key: s.key,
+        value: s.defaultValue
+    }));
+    await saveWebPluginSettings(
+        pluginId,
+        defaults,
+        `↩️ '${p.name}' varsayılan değerlere döndürüldü.`
+    );
 }
 
 export async function executeWebPluginAction(pluginId) {

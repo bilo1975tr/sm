@@ -77,6 +77,7 @@ namespace StreamMesh.Core.Plugins
                 if (ReferenceEquals(StreamMesh.App.Ssdp, _ssdp))
                     StreamMesh.App.Ssdp = null;
                 _ssdp = null;
+                StreamMesh.App.Server?.Stop();
             }
             catch { }
             return base.ShutdownAsync();
@@ -108,6 +109,14 @@ namespace StreamMesh.Core.Plugins
             if (actionName == "TestPortAvailability" || actionName == "TestPort")
             {
                 int port = GetInt("ServerPort", 8088);
+                if (StreamMesh.App.Server != null && StreamMesh.App.Server.IsRunning && StreamMesh.App.Server.Port == port)
+                {
+                    string modeMsg = StreamMesh.App.Server.IsLanAccessible
+                        ? $"Medya Sunucusu TCP Port {port} üzerinde aktif ve yerel ağdan erişilebilir."
+                        : $"Medya Sunucusu TCP Port {port} üzerinde yalnızca localhost olarak aktif.";
+                    SetStatus("Aktif", modeMsg);
+                    return Task.FromResult($"✅ {modeMsg}");
+                }
                 try
                 {
                     using var testListener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Any, port);

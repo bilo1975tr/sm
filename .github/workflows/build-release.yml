@@ -31,7 +31,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
           
       - name: Auto-Increment Version
         id: versioning
@@ -78,14 +78,14 @@ jobs:
         shell: cmd
         run: |
           dotnet clean -c Release
-          dotnet publish -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:PublishReadyToRun=true /p:IncludeNativeLibrariesForSelfExtract=true
+          dotnet publish -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:PublishReadyToRun=true /p:IncludeNativeLibrariesForSelfExtract=true /p:Version=%APP_VERSION% /p:AssemblyVersion=%APP_VERSION%.0 /p:FileVersion=%APP_VERSION%.0
 
       - name: Bundle libmpv Runtime
         shell: powershell
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $mpvDest = "bin\Release\net8.0-windows\win-x64\publish\mpv"
+          $mpvDest = "bin\Release\net10.0-windows\win-x64\publish\mpv"
           New-Item -ItemType Directory -Path $mpvDest -Force | Out-Null
 
           $headers = @{ "User-Agent" = "StreamMesh-CI/1.0"; "Accept" = "application/vnd.github+json" }
@@ -134,8 +134,8 @@ jobs:
       - name: Create Portable ZIP Archive
         shell: powershell
         run: |
-          $publishPath = "bin\Release\net8.0-windows\win-x64\publish\*"
-          Copy-Item -Path "version.txt" -Destination "bin\Release\net8.0-windows\win-x64\publish\"
+          $publishPath = "bin\Release\net10.0-windows\win-x64\publish\*"
+          Copy-Item -Path "version.txt" -Destination "bin\Release\net10.0-windows\win-x64\publish\"
           $zipPath = "StreamMesh-v${env:SAFE_VERSION}-Portable.zip"
           Compress-Archive -Path $publishPath -DestinationPath $zipPath -Force
 

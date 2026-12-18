@@ -286,6 +286,209 @@ namespace StreamMesh.Core.Database.Repositories
             }
         }
 
+        public async Task DeleteAndUpsertChannelsBatchAsync(
+            List<Channel> channelsToUpsert,
+            List<string>? deleteIds = null,
+            bool notifyUpdated = true,
+            Action<string, double>? progressCallback = null)
+        {
+            var deletes = (deleteIds ?? new List<string>()).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var upserts = channelsToUpsert ?? new List<Channel>();
+            if (upserts.Count == 0 && deletes.Count == 0)
+            {
+                progressCallback?.Invoke("Değişiklik tespit edilmedi, kütüphane güncel.", 100);
+                return;
+            }
+
+            await _dbLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                await connection.OpenAsync().ConfigureAwait(false);
+                using var tx = connection.BeginTransaction();
+
+                if (deletes.Count > 0)
+                {
+                    progressCallback?.Invoke($"Birleştirilen / güncellenen {deletes.Count:N0} eski kayıt temizleniyor...", 15);
+                    for (int i = 0; i < deletes.Count; i += 400)
+                    {
+                        var chunk = deletes.Skip(i).Take(400).ToList();
+                        using var delCmd = connection.CreateCommand();
+                        delCmd.Transaction = tx;
+                        var ph = new List<string>(chunk.Count);
+                        for (int j = 0; j < chunk.Count; j++)
+                        {
+                            string pn = $"@did{j}";
+                            ph.Add(pn);
+                            delCmd.Parameters.AddWithValue(pn, chunk[j]);
+                        }
+                        delCmd.CommandText = $"DELETE FROM Channels WHERE Id IN ({string.Join(",", ph)})";
+                        await delCmd.ExecuteNonQueryAsync().ConfigureAwait(false);
+                    }
+                }
+
+                if (upserts.Count > 0)
+                {
+                    using var cmd = connection.CreateCommand();
+                    cmd.Transaction = tx;
+                    cmd.CommandText = "INSERT INTO Channels (Id, Name, Url, LogoUrl, GroupTitle, Category, Language, IsFavorite, AddedDate, SourceType, PlaylistUrl, ImdbId, Overview, BackdropUrl, [Cast], PersonalWatchCount, ViewersCount, EpgId, EpgUrl, UrlSpeeds, PreferredNameIndex, PreferredUrlIndex, PreferredLogoIndex, PreferredEpgIndex, IsWatched, IsVerified, LastPositionMs, IsEpgLocked, M3uLineNumber, RawM3uBlock, IsLocked, Notes, IsPremium, HttpUserAgent, HttpReferer, HttpCookie, HttpOrigin, ImdbRating, ReleaseYear) VALUES (@Id, @Name, @Url, @Logo, @Group, @Cat, @Lang, @Fav, @Date, @Src, @Playlist, @Imdb, @Overview, @Backdrop, @Cast, @Pwc, @Vc, @EpgId, @EpgUrl, @Us, @Pni, @Pui, @Pli, @Pei, @Watched, @Verified, @Lp, @EpgL, @M3uLine, @RawM3u, @Locked, @Notes, @Premium, @Ua, @Ref, @Cookie, @Origin, @Rating, @Year) ON CONFLICT(Id) DO UPDATE SET Name=excluded.Name, Url=excluded.Url, LogoUrl=excluded.LogoUrl, GroupTitle=excluded.GroupTitle, Category=excluded.Category, Language=excluded.Language, IsFavorite=excluded.IsFavorite, ImdbId=excluded.ImdbId, Overview=excluded.Overview, BackdropUrl=excluded.BackdropUrl, [Cast]=excluded.Cast, PersonalWatchCount=excluded.PersonalWatchCount, ViewersCount=excluded.ViewersCount, EpgId=excluded.EpgId, EpgUrl=excluded.EpgUrl, UrlSpeeds=excluded.UrlSpeeds, PreferredNameIndex=excluded.PreferredNameIndex, PreferredUrlIndex=excluded.PreferredUrlIndex, PreferredLogoIndex=excluded.PreferredLogoIndex, PreferredEpgIndex=excluded.PreferredEpgIndex, IsWatched=excluded.IsWatched, IsVerified=excluded.IsVerified, LastPositionMs=excluded.LastPositionMs, IsEpgLocked=excluded.IsEpgLocked, M3uLineNumber=excluded.M3uLineNumber, RawM3uBlock=excluded.RawM3uBlock, IsLocked=excluded.IsLocked, Notes=excluded.Notes, IsPremium=excluded.IsPremium, HttpUserAgent=excluded.HttpUserAgent, HttpReferer=excluded.HttpReferer, HttpCookie=excluded.HttpCookie, HttpOrigin=excluded.HttpOrigin, ImdbRating=excluded.ImdbRating, ReleaseYear=excluded.ReleaseYear";
+
+                    var pId = cmd.Parameters.Add("@Id", SqliteType.Text);
+                    var pName = cmd.Parameters.Add("@Name", SqliteType.Text);
+                    var pUrl = cmd.Parameters.Add("@Url", SqliteType.Text);
+                    var pLogo = cmd.Parameters.Add("@Logo", SqliteType.Text);
+                    var pGroup = cmd.Parameters.Add("@Group", SqliteType.Text);
+                    var pCat = cmd.Parameters.Add("@Cat", SqliteType.Text);
+                    var pLang = cmd.Parameters.Add("@Lang", SqliteType.Text);
+                    var pFav = cmd.Parameters.Add("@Fav", SqliteType.Integer);
+                    var pDate = cmd.Parameters.Add("@Date", SqliteType.Integer);
+                    var pSrc = cmd.Parameters.Add("@Src", SqliteType.Text);
+                    var pPlaylist = cmd.Parameters.Add("@Playlist", SqliteType.Text);
+                    var pImdb = cmd.Parameters.Add("@Imdb", SqliteType.Text);
+                    var pOverview = cmd.Parameters.Add("@Overview", SqliteType.Text);
+                    var pBackdrop = cmd.Parameters.Add("@Backdrop", SqliteType.Text);
+                    var pCast = cmd.Parameters.Add("@Cast", SqliteType.Text);
+                    var pPwc = cmd.Parameters.Add("@Pwc", SqliteType.Integer);
+                    var pVc = cmd.Parameters.Add("@Vc", SqliteType.Integer);
+                    var pEpgId = cmd.Parameters.Add("@EpgId", SqliteType.Text);
+                    var pEpgUrl = cmd.Parameters.Add("@EpgUrl", SqliteType.Text);
+                    var pUs = cmd.Parameters.Add("@Us", SqliteType.Text);
+                    var pPni = cmd.Parameters.Add("@Pni", SqliteType.Integer);
+                    var pPui = cmd.Parameters.Add("@Pui", SqliteType.Integer);
+                    var pPli = cmd.Parameters.Add("@Pli", SqliteType.Integer);
+                    var pPei = cmd.Parameters.Add("@Pei", SqliteType.Integer);
+                    var pWatched = cmd.Parameters.Add("@Watched", SqliteType.Integer);
+                    var pVerified = cmd.Parameters.Add("@Verified", SqliteType.Integer);
+                    var pLp = cmd.Parameters.Add("@Lp", SqliteType.Integer);
+                    var pEpgL = cmd.Parameters.Add("@EpgL", SqliteType.Integer);
+                    var pM3uLine = cmd.Parameters.Add("@M3uLine", SqliteType.Integer);
+                    var pRawM3u = cmd.Parameters.Add("@RawM3u", SqliteType.Text);
+                    var pLocked = cmd.Parameters.Add("@Locked", SqliteType.Integer);
+                    var pNotes = cmd.Parameters.Add("@Notes", SqliteType.Text);
+                    var pPremium = cmd.Parameters.Add("@Premium", SqliteType.Integer);
+                    var pUa = cmd.Parameters.Add("@Ua", SqliteType.Text);
+                    var pRef = cmd.Parameters.Add("@Ref", SqliteType.Text);
+                    var pCookie = cmd.Parameters.Add("@Cookie", SqliteType.Text);
+                    var pOrigin = cmd.Parameters.Add("@Origin", SqliteType.Text);
+                    var pRating = cmd.Parameters.Add("@Rating", SqliteType.Text);
+                    var pYear = cmd.Parameters.Add("@Year", SqliteType.Text);
+
+                    int batchCounter = 0;
+                    int totalChannels = upserts.Count;
+
+                    foreach (var ch in upserts)
+                    {
+                        pId.Value = ch.Id ?? Guid.NewGuid().ToString("N");
+                        pName.Value = ch.Name ?? "";
+                        pUrl.Value = ch.Url ?? "";
+                        pLogo.Value = ch.LogoUrl ?? "";
+                        pGroup.Value = ch.GroupTitle ?? "";
+                        pCat.Value = ch.Category ?? "TV";
+                        pLang.Value = ch.Language ?? "und";
+                        pFav.Value = ch.IsFavorite ? 1 : 0;
+                        long unixDate = (ch.CreatedAt > DateTime.MinValue && ch.CreatedAt.Year >= 1970)
+                            ? new DateTimeOffset(ch.CreatedAt.ToUniversalTime()).ToUnixTimeSeconds()
+                            : DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                        pDate.Value = unixDate;
+                        pSrc.Value = ch.SourceType ?? "M3U";
+                        pPlaylist.Value = ch.PlaylistUrl ?? "";
+                        pImdb.Value = ch.ImdbId ?? "";
+                        pOverview.Value = ch.Overview ?? "";
+                        pBackdrop.Value = ch.BackdropUrl ?? "";
+                        pCast.Value = ch.Cast ?? "";
+                        pPwc.Value = ch.PersonalWatchCount;
+                        pVc.Value = ch.ViewersCount;
+                        pEpgId.Value = ch.EpgId ?? "";
+                        pEpgUrl.Value = ch.EpgUrl ?? "";
+                        pUs.Value = ch.UrlSpeeds ?? "";
+                        pPni.Value = ch.PreferredNameIndex;
+                        pPui.Value = ch.PreferredUrlIndex;
+                        pPli.Value = ch.PreferredLogoIndex;
+                        pPei.Value = ch.PreferredEpgIndex;
+                        pWatched.Value = ch.IsWatched ? 1 : 0;
+                        pVerified.Value = ch.IsVerified ? 1 : 0;
+                        pLp.Value = ch.LastPositionMs;
+                        pEpgL.Value = ch.IsEpgLocked ? 1 : 0;
+                        pM3uLine.Value = ch.M3uLineNumber;
+                        pRawM3u.Value = ch.RawM3uBlock ?? "";
+                        pLocked.Value = ch.IsLocked ? 1 : 0;
+                        pNotes.Value = ch.Notes ?? "";
+                        pPremium.Value = ch.IsPremium ? 1 : 0;
+                        pUa.Value = ch.HttpUserAgent ?? "";
+                        pRef.Value = ch.HttpReferer ?? "";
+                        pCookie.Value = ch.HttpCookie ?? "";
+                        pOrigin.Value = ch.HttpOrigin ?? "";
+                        pRating.Value = ch.ImdbRatingValue ?? "";
+                        pYear.Value = ch.ReleaseYear ?? "";
+
+                        cmd.ExecuteNonQuery();
+                        batchCounter++;
+                        if (batchCounter % 2000 == 0 || batchCounter == totalChannels)
+                        {
+                            double pct = 15.0 + ((double)batchCounter / totalChannels) * 84.0;
+                            progressCallback?.Invoke($"Değişiklikler yazılıyor: {batchCounter:N0} / {totalChannels:N0}...", pct);
+                        }
+                    }
+                }
+
+                progressCallback?.Invoke("Kayıtlar onaylanıyor (COMMIT)...", 99);
+                tx.Commit();
+                LogService.LogInfo($"DeleteAndUpsertChannelsBatchAsync: COMMIT başarılı ({upserts.Count} eklendi/güncellendi, {deletes.Count} silindi).");
+            }
+            finally { _dbLock.Release(); }
+
+            if (notifyUpdated)
+            {
+                DatabaseEngine.NotifyDatabaseUpdated();
+            }
+        }
+
+        private static (int H1, int H2, int LenSum) ComputeSyncSignature(Channel ch)
+        {
+            var h1 = new HashCode();
+            h1.Add(ch.Name, StringComparer.Ordinal);
+            h1.Add(ch.Url, StringComparer.Ordinal);
+            h1.Add(ch.LogoUrl, StringComparer.Ordinal);
+            h1.Add(ch.GroupTitle, StringComparer.Ordinal);
+            h1.Add(ch.Category, StringComparer.Ordinal);
+            h1.Add(ch.Language, StringComparer.Ordinal);
+            h1.Add(ch.IsFavorite);
+            h1.Add(ch.SourceType, StringComparer.Ordinal);
+            h1.Add(ch.PlaylistUrl, StringComparer.Ordinal);
+            h1.Add(ch.EpgId, StringComparer.Ordinal);
+            h1.Add(ch.EpgUrl, StringComparer.Ordinal);
+            h1.Add(ch.PreferredNameIndex);
+            h1.Add(ch.PreferredUrlIndex);
+            h1.Add(ch.PreferredLogoIndex);
+            h1.Add(ch.PreferredEpgIndex);
+            h1.Add(ch.IsWatched);
+            h1.Add(ch.IsVerified);
+            h1.Add(ch.IsLocked);
+            h1.Add(ch.IsPremium);
+
+            var h2 = new HashCode();
+            h2.Add(ch.ImdbId, StringComparer.Ordinal);
+            h2.Add(ch.Overview, StringComparer.Ordinal);
+            h2.Add(ch.BackdropUrl, StringComparer.Ordinal);
+            h2.Add(ch.Cast, StringComparer.Ordinal);
+            h2.Add(ch.PersonalWatchCount);
+            h2.Add(ch.ViewersCount);
+            h2.Add(ch.LastPositionMs);
+            h2.Add(ch.IsEpgLocked);
+            h2.Add(ch.M3uLineNumber);
+            h2.Add(ch.RawM3uBlock, StringComparer.Ordinal);
+            h2.Add(ch.Notes, StringComparer.Ordinal);
+            h2.Add(ch.HttpUserAgent, StringComparer.Ordinal);
+            h2.Add(ch.HttpReferer, StringComparer.Ordinal);
+            h2.Add(ch.HttpCookie, StringComparer.Ordinal);
+            h2.Add(ch.HttpOrigin, StringComparer.Ordinal);
+            h2.Add(ch.ImdbRatingValue, StringComparer.Ordinal);
+            h2.Add(ch.ReleaseYear, StringComparer.Ordinal);
+
+            int lenSum = (ch.Name?.Length ?? 0) + (ch.Url?.Length ?? 0) + (ch.LogoUrl?.Length ?? 0) + (ch.RawM3uBlock?.Length ?? 0);
+            return (h1.ToHashCode(), h2.ToHashCode(), lenSum);
+        }
+
         public async Task SyncIncomingChannelsAsync(List<Channel> incoming, Action<string, double>? progressCallback = null)
         {
             if (incoming == null || incoming.Count == 0) return;
@@ -295,6 +498,15 @@ namespace StreamMesh.Core.Database.Repositories
                 progressCallback?.Invoke("Mevcut kütüphane taranıyor...", 10);
                 var existing = await GetAllChannelsAsync();
                 LogService.LogInfo($"SyncIncomingChannelsAsync: DB'de {existing.Count} mevcut kanal var, {incoming.Count} yeni kanal ekleniyor...");
+
+                var originalSignatures = new Dictionary<string, (int H1, int H2, int LenSum)>(existing.Count, StringComparer.OrdinalIgnoreCase);
+                foreach (var exCh in existing)
+                {
+                    if (!string.IsNullOrEmpty(exCh.Id) && !originalSignatures.ContainsKey(exCh.Id))
+                    {
+                        originalSignatures[exCh.Id] = ComputeSyncSignature(exCh);
+                    }
+                }
 
                 progressCallback?.Invoke($"Yayınlar karşılaştırılıyor ({incoming.Count:N0} yeni içerik)...", 25);
                 // Preserve existing LogoUrl & PreferredLogoIndex if incoming channel has empty LogoUrl
@@ -462,7 +674,18 @@ namespace StreamMesh.Core.Database.Repositories
                 progressCallback?.Invoke("Mükerrer yayınlar ayıklanıyor ve birleştiriliyor...", 45);
                 var aggregated = ChannelAggregator.Instance.AggregateChannels(combined);
 
-                await SaveChannelsBatchAsync(aggregated, true, notifyUpdated: false, (msg, pct) =>
+                var finalIdSet = new HashSet<string>(
+                    aggregated.Where(c => !string.IsNullOrEmpty(c.Id)).Select(c => c.Id),
+                    StringComparer.OrdinalIgnoreCase);
+                var deleteIds = originalSignatures.Keys.Where(id => !finalIdSet.Contains(id)).ToList();
+                var dirtyOrNewChannels = aggregated.Where(ch =>
+                    string.IsNullOrEmpty(ch.Id) ||
+                    !originalSignatures.TryGetValue(ch.Id, out var oldSig) ||
+                    oldSig != ComputeSyncSignature(ch)).ToList();
+
+                LogService.LogInfo($"SyncIncomingChannelsAsync: Artımlı eşitleme -> Toplam: {aggregated.Count}, Yazılacak/Güncellenecek: {dirtyOrNewChannels.Count}, Silinecek: {deleteIds.Count}.");
+
+                await DeleteAndUpsertChannelsBatchAsync(dirtyOrNewChannels, deleteIds, notifyUpdated: false, (msg, pct) =>
                 {
                     double mappedPct = 45.0 + (pct / 100.0) * 55.0;
                     progressCallback?.Invoke(msg, mappedPct);
@@ -626,6 +849,22 @@ namespace StreamMesh.Core.Database.Repositories
                 cmd.CommandText = "DELETE FROM Channels WHERE Id = @id";
                 cmd.Parameters.AddWithValue("@id", channelId);
                 cmd.ExecuteNonQuery();
+            }
+            finally { _dbLock.Release(); }
+        }
+
+        public async Task DeleteChannelByIdAsync(string channelId)
+        {
+            if (string.IsNullOrEmpty(channelId)) return;
+            await _dbLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                await connection.OpenAsync().ConfigureAwait(false);
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = "DELETE FROM Channels WHERE Id = @id";
+                cmd.Parameters.AddWithValue("@id", channelId);
+                await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
             }
             finally { _dbLock.Release(); }
         }

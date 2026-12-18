@@ -47,7 +47,8 @@ namespace StreamMesh.Core.Utils
                 LogService.LogError("UpdateService: GetCurrentVersion error", ex);
             }
 
-            return "0.1.25";
+            var asmVer = typeof(UpdateService).Assembly.GetName().Version;
+            return asmVer != null ? $"{asmVer.Major}.{asmVer.Minor}.{asmVer.Build}" : "0.1.28";
         }
 
         public async Task<(bool HasUpdate, string RemoteVersion)> CheckForUpdateAsync()
@@ -212,9 +213,9 @@ namespace StreamMesh.Core.Utils
                 {
                     if (!response.IsSuccessStatusCode)
                     {
-                        // If direct release exe is not yet generated or accessible, perform in-place content sync fallback
-                        LogService.LogWarning($"UpdateService: Release file not accessible ({response.StatusCode}), falling back to content sync.");
-                        return await FallbackContentUpdateAsync(onProgress).ConfigureAwait(false);
+                        LogService.LogWarning($"UpdateService: Release file not accessible ({response.StatusCode}).");
+                        onProgress(0, $"Güncelleme paketi indirilemedi (HTTP {(int)response.StatusCode}).", null);
+                        return false;
                     }
 
                     long totalBytes = response.Content.Headers.ContentLength ?? -1;
@@ -250,9 +251,27 @@ namespace StreamMesh.Core.Utils
                 onProgress(95, "Kurulum başlatılıyor...", "Mevcut uygulama kapatılıp yeni sürüm kurulacak");
                 await Task.Delay(1000).ConfigureAwait(false);
 
-                // Execute Inno Setup Installer in background and terminate current process safely
+                // Execute downloaded installer or extract portable ZIP
                 if (File.Exists(localInstallerPath))
                 {
+                    if (localInstallerPath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                    {
+                        try
+                        {
+                            string extractDir = Path.Combine(tempDir, $"StreamMesh-v{targetVersion.TrimStart('v', 'V')}");
+                            if (Directory.Exists(extractDir)) Directory.Delete(extractDir, true);
+                            System.IO.Compression.ZipFile.ExtractToDirectory(localInstallerPath, extractDir, overwriteFiles: true);
+                            Process.Start(new ProcessStartInfo { FileName = extractDir, UseShellExecute = true });
+                            onProgress(100, "Taşınabilir paket çıkarıldı.", extractDir);
+                            return true;
+                        }
+                        catch (Exception ex)
+                        {
+                            LogService.LogError("UpdateService: Portable zip extraction failed", ex);
+                            return false;
+                        }
+                    }
+
                     try
                     {
                         var psi = new ProcessStartInfo
@@ -283,7 +302,8 @@ namespace StreamMesh.Core.Utils
             catch (Exception ex)
             {
                 LogService.LogError("UpdateService: DownloadAndInstallUpdateAsync error", ex);
-                return await FallbackContentUpdateAsync(onProgress).ConfigureAwait(false);
+                onProgress(0, $"Güncelleme hatası: {ex.Message}", null);
+                return false;
             }
         }
 
@@ -298,28 +318,10 @@ namespace StreamMesh.Core.Utils
                 };
                 await gitSync.PullFromGitHubAsync().ConfigureAwait(false);
 
-                onProgress(90, "Sürüm bilgisi eşitleniyor...", null);
-                try
-                {
-                    using var ctsVer = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(20));
-                    using var response = await MediaHttpClient.Client.GetAsync(REMOTE_VERSION_URL, ctsVer.Token).ConfigureAwait(false);
-                    if (response.IsSuccessStatusCode)
-                    {
-                        string remoteVerContent = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                        if (!string.IsNullOrWhiteSpace(remoteVerContent))
-                        {
-                            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-                            string localPath = Path.Combine(baseDir, "version.txt");
-                            await File.WriteAllTextAsync(localPath, remoteVerContent.Trim()).ConfigureAwait(false);
-                        }
-                    }
-                }
-                catch { }
+                string currentVersion = GetCurrentVersion();
+                OnVersionUpdated?.Invoke(currentVersion);
 
-                string updatedVersion = GetCurrentVersion();
-                OnVersionUpdated?.Invoke(updatedVersion);
-
-                onProgress(100, "Güncelleme başarıyla tamamlandı!", "Sürüm: v" + updatedVersion);
+                onProgress(100, "Kanal listeleri ve içerikler eşitlendi!", "Mevcut uygulama sürümü: v" + currentVersion);
                 return true;
             }
             catch (Exception ex)

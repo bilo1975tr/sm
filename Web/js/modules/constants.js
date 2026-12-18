@@ -179,7 +179,7 @@ export const DEFAULT_CATALOG = [
         quality: "1080p",
         logo: "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8f/Sintel_poster.jpg/300px-Sintel_poster.jpg",
         url: "https://download.blender.org/durian/trailer/sintel_trailer-1080p.mp4",
-        streamUrl: "/stream/sintel",
+        streamUrl: "/stream/series_elephants_dream",
         epg: "Sezon 1 • Pilot Bölüm: Başlangıç",
         epgTime: "Süre: 00:52",
         nextEpg: "Sonraki Bölüm: Yolculuk",

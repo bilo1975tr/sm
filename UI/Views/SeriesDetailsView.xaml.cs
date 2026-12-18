@@ -239,7 +239,7 @@ namespace StreamMesh.UI.Views
 
         private void PlayEpisodeContext_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is MenuItem mi && mi.CommandParameter is EpisodeCardItem card)
+            if (sender is System.Windows.Controls.MenuItem mi && mi.CommandParameter is EpisodeCardItem card)
             {
                 MainWindow.Instance?.LoadChannelToPlayer(card.Episode);
             }
@@ -247,7 +247,7 @@ namespace StreamMesh.UI.Views
 
         private async void ToggleWatchedContext_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is MenuItem mi && mi.CommandParameter is EpisodeCardItem card)
+            if (sender is System.Windows.Controls.MenuItem mi && mi.CommandParameter is EpisodeCardItem card)
             {
                 card.Episode.IsWatched = !card.Episode.IsWatched;
                 await _db.SaveChannelAsync(card.Episode);
@@ -256,7 +256,7 @@ namespace StreamMesh.UI.Views
 
         private void EditEpisodeContext_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is MenuItem mi && mi.CommandParameter is EpisodeCardItem card)
+            if (sender is System.Windows.Controls.MenuItem mi && mi.CommandParameter is EpisodeCardItem card)
             {
                 var editWin = new EditChannelWindow(card.Episode);
                 editWin.Owner = Window.GetWindow(this);

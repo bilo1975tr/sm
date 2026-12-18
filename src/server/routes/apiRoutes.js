@@ -10,12 +10,54 @@ import { sendJson, sendError, parseJsonBody } from '../utils/httpHelper.js';
 import { generateM3uContent } from '../services/m3uService.js';
 import { handleStreamProxy } from '../services/proxyService.js';
 
-const PLUGINS_STATE_FILE = path.join(ROOT_DIR, 'src', 'server', 'data', 'pluginsState.json');
+const PLUGINS_STATE_FILE = path.join(ROOT_DIR, 'data', 'pluginsState.json');
+const LEGACY_PLUGINS_STATE_FILE = path.join(ROOT_DIR, 'src', 'server', 'data', 'pluginsState.json');
+
+function isLoopbackRequest(req) {
+  let remote = req.socket?.remoteAddress || '';
+  if (remote.startsWith('::ffff:')) {
+    remote = remote.slice(7);
+  }
+  return remote === '127.0.0.1' || remote === '::1';
+}
+
+function serializePlugin(plugin) {
+  return {
+    ...plugin,
+    settings: (plugin.settings || []).map((s) => ({
+      ...s,
+      value: s.type === 'password' && s.value ? '****' : s.value,
+      defaultValue: s.type === 'password' && s.defaultValue ? '****' : s.defaultValue
+    }))
+  };
+}
+
+export function isCorsEnabled() {
+  const srv = SYSTEM_PLUGINS.find((p) => p.id === 'local_network_server');
+  if (!srv || !srv.isEnabled) return true;
+  const val = srv.settings?.find((s) => s.key === 'EnableCors')?.value;
+  return val !== 'false';
+}
+
+function getPluginSettingValue(pluginId, key, fallback = '') {
+  const plugin = SYSTEM_PLUGINS.find((p) => p.id === pluginId);
+  if (!plugin || !plugin.isEnabled) return fallback;
+  return plugin.settings?.find((s) => s.key === key)?.value ?? fallback;
+}
+
+function getConfiguredAcePort() {
+  const raw = getPluginSettingValue('p2p_stats', 'AcePort', '6878');
+  const port = Number.parseInt(raw, 10);
+  return Number.isFinite(port) && port >= 1 && port <= 65535 ? port : 6878;
+}
 
 function loadPersistedPluginStates() {
   try {
-    if (!fs.existsSync(PLUGINS_STATE_FILE)) return;
-    const raw = fs.readFileSync(PLUGINS_STATE_FILE, 'utf8');
+    const fileToRead = fs.existsSync(PLUGINS_STATE_FILE)
+      ? PLUGINS_STATE_FILE
+      : (fs.existsSync(LEGACY_PLUGINS_STATE_FILE) ? LEGACY_PLUGINS_STATE_FILE : null);
+    if (!fileToRead) return;
+    const raw = fs.readFileSync(fileToRead, 'utf8');
     const saved = JSON.parse(raw);
     if (!saved || typeof saved !== 'object') return;
 
@@ -44,6 +86,7 @@ function loadPersistedPluginStates() {
 
 function savePersistedPluginStates() {
   try {
+    fs.mkdirSync(path.dirname(PLUGINS_STATE_FILE), { recursive: true });
     const payload = {};
     for (const plugin of SYSTEM_PLUGINS) {
       const settingsObj = {};
@@ -59,6 +102,40 @@ function savePersistedPluginStates() {
   } catch (err) {
     console.error('Eklenti ayarları kaydedilemedi:', err.message);
   }
+}
+
+function validateSettingValue(target, rawVal) {
+  const val = String(rawVal ?? '').trim();
+  if (target.type === 'boolean') {
+    const low = val.toLowerCase();
+    if (low !== 'true' && low !== 'false') {
+      return { ok: false, error: `'${target.label}' için geçerli bir mantıksal değer (true/false) gerekli.` };
+    }
+    return { ok: true, value: low };
+  }
+  if (target.type === 'number') {
+    const num = Number(val);
+    if (!Number.isFinite(num) || !Number.isInteger(num)) {
+      return { ok: false, error: `'${target.label}' geçerli bir tam sayı olmalıdır.` };
+    }
+    if (/Port$/i.test(target.key) && (num < 1 || num > 65535)) {
+      return { ok: false, error: `'${target.label}' 1 ile 65535 arasında olmalıdır.` };
+    }
+    if (!/Port$/i.test(target.key) && num < 1) {
+      return { ok: false, error: `'${target.label}' en az 1 olmalıdır.` };
+    }
+    return { ok: true, value: String(num) };
+  }
+  if (target.type === 'select' && Array.isArray(target.options)) {
+    if (!target.options.includes(val)) {
+      return { ok: false, error: `'${target.label}' için geçersiz seçenek.` };
+    }
+    return { ok: true, value: val };
+  }
+  if (target.key === 'ParentalPin' && val && !/^\d{4}$/.test(val)) {
+    return { ok: false, error: 'Güvenlik PIN kodu 4 haneli rakamlardan oluşmalıdır.' };
+  }
+  return { ok: true, value: val.slice(0, 512) };
 }
 
 function checkTcpPort(host, port, timeoutMs = 1500) {
@@ -143,11 +220,13 @@ async function runPluginDiagnostic(plugin) {
         : `⚠️ Ücretsiz meta veri servisi yanıt vermedi (${probe.statusCode || probe.error}).`;
     }
     case 'epg_guide': {
-      const withEpg = INITIAL_CHANNELS.filter((c) => Boolean(c.epg)).length;
+      const liveChannels = INITIAL_CHANNELS.filter((c) => c.category === 'TV' || c.isLive);
+      const withEpg = liveChannels.filter((c) => Boolean(c.epg)).length;
       plugin.stats = { ...plugin.stats, 'Eşleşen Kanal': String(withEpg) };
-      return `✅ EPG motoru hazır: ${withEpg}/${INITIAL_CHANNELS.length} kanalda program akışı tanımlı.`;
+      return `✅ EPG motoru hazır: ${withEpg}/${liveChannels.length} canlı kanalda program akışı tanımlı.`;
     }
     case 'auto_updater': {
+      plugin.stats = { ...plugin.stats, 'Son Denetlenen Sürüm': `v${VERSION}` };
       return `✅ Sürüm denetleyicisi aktif. Mevcut sürüm: v${VERSION}.`;
     }
     case 'system_maintenance': {
@@ -187,13 +266,17 @@ export async function handleApiRoute(req, res, pathname, parsedUrl) {
     sendJson(res, 200, {
       total: SYSTEM_PLUGINS.length,
       active: SYSTEM_PLUGINS.filter((p) => p.isEnabled).length,
-      plugins: SYSTEM_PLUGINS
+      plugins: SYSTEM_PLUGINS.map(serializePlugin)
     });
     return true;
   }
 
   // 3. Plugins: Toggle Enabled State
   if (pathname === '/api/plugins/toggle' && req.method === 'POST') {
+    if (!isLoopbackRequest(req)) {
+      sendError(res, 403, 'Bu uç noktaya yalnızca yerel bağlantıdan erişilebilir');
+      return true;
+    }
     try {
       const data = await parseJsonBody(req);
       const plugin = SYSTEM_PLUGINS.find((p) => p.id === data.id);
@@ -204,7 +287,7 @@ export async function handleApiRoute(req, res, pathname, parsedUrl) {
           ? 'Eklenti etkinleştirildi.'
           : 'Kullanıcı tarafından devre dışı bırakıldı.';
         savePersistedPluginStates();
-        sendJson(res, 200, { success: true, plugin });
+        sendJson(res, 200, { success: true, plugin: serializePlugin(plugin) });
       } else {
         sendError(res, 404, 'Eklenti bulunamadı');
       }
@@ -216,19 +299,43 @@ export async function handleApiRoute(req, res, pathname, parsedUrl) {
 
   // 4. Plugins: Save Settings
   if (pathname === '/api/plugins/settings' && req.method === 'POST') {
+    if (!isLoopbackRequest(req)) {
+      sendError(res, 403, 'Bu uç noktaya yalnızca yerel bağlantıdan erişilebilir');
+      return true;
+    }
     try {
       const data = await parseJsonBody(req);
       const plugin = SYSTEM_PLUGINS.find((p) => p.id === data.id);
-      if (plugin && data.settings && Array.isArray(data.settings)) {
-        data.settings.forEach((s) => {
-          const target = plugin.settings.find((ps) => ps.key === s.key);
-          if (target) target.value = String(s.value ?? '');
-        });
-        savePersistedPluginStates();
-        sendJson(res, 200, { success: true, message: 'Ayarlar kaydedildi', plugin });
-      } else {
+      if (!plugin) {
         sendError(res, 404, 'Eklenti bulunamadı');
+        return true;
       }
+      if (!data.settings || !Array.isArray(data.settings)) {
+        sendError(res, 400, 'Ayar listesi geçersiz');
+        return true;
+      }
+
+      const pendingUpdates = [];
+      for (const s of data.settings) {
+        const target = plugin.settings.find((ps) => ps.key === s.key);
+        if (!target) continue;
+        if (target.type === 'password' && String(s.value ?? '') === '****') {
+          continue;
+        }
+        const checked = validateSettingValue(target, s.value);
+        if (!checked.ok) {
+          sendError(res, 400, checked.error);
+          return true;
+        }
+        pendingUpdates.push([target, checked.value]);
+      }
+
+      for (const [target, validatedValue] of pendingUpdates) {
+        target.value = validatedValue;
+      }
+
+      savePersistedPluginStates();
+      sendJson(res, 200, { success: true, message: 'Ayarlar kaydedildi', plugin: serializePlugin(plugin) });
     } catch (e) {
       sendError(res, 400, e.message || 'Geçersiz veri');
     }
@@ -237,12 +344,16 @@ export async function handleApiRoute(req, res, pathname, parsedUrl) {
 
   // 5. Plugins: Action Execution
   if (pathname === '/api/plugins/action' && req.method === 'POST') {
+    if (!isLoopbackRequest(req)) {
+      sendError(res, 403, 'Bu uç noktaya yalnızca yerel bağlantıdan erişilebilir');
+      return true;
+    }
     try {
       const data = await parseJsonBody(req);
       const plugin = SYSTEM_PLUGINS.find((p) => p.id === data.id);
       if (plugin) {
         const result = await runPluginDiagnostic(plugin);
-        sendJson(res, 200, { success: true, result, plugin });
+        sendJson(res, 200, { success: true, result, plugin: serializePlugin(plugin) });
       } else {
         sendError(res, 404, 'Eklenti bulunamadı');
       }
@@ -318,7 +429,7 @@ export async function handleApiRoute(req, res, pathname, parsedUrl) {
     return true;
   }
 
-  // 8b. EPG Timeline Guide (Channel Schedule Overview)
+  // 8b. EPG Timeline Guide (Live TV Channel Schedule Overview)
   if (pathname === '/api/epg/guide') {
     const epgPlugin = SYSTEM_PLUGINS.find((p) => p.id === 'epg_guide');
     if (epgPlugin && !epgPlugin.isEnabled) {
@@ -326,16 +437,18 @@ export async function handleApiRoute(req, res, pathname, parsedUrl) {
       return true;
     }
 
-    const items = INITIAL_CHANNELS.filter((c) => c.isLive || c.epg).map((c) => ({
-      id: c.id,
-      name: c.name,
-      logo: c.logo || '',
-      group: c.group || c.category || 'Genel',
-      currentTitle: c.epg || 'Canlı Yayın Akışı',
-      currentTime: c.epgTime || '--:--',
-      nextTitle: c.nextEpg || '--:--',
-      desc: c.desc || ''
-    }));
+    const items = INITIAL_CHANNELS
+      .filter((c) => (c.category === 'TV' || c.isLive) && c.category !== 'Filmler' && c.category !== 'Diziler')
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        logo: c.logo || '',
+        group: c.group || c.category || 'Genel',
+        currentTitle: c.epg || 'Canlı Yayın Akışı',
+        currentTime: c.epgTime || '--:--',
+        nextTitle: c.nextEpg || '--:--',
+        desc: c.desc || ''
+      }));
 
     sendJson(res, 200, {
       generatedAt: new Date().toISOString(),
@@ -347,14 +460,20 @@ export async function handleApiRoute(req, res, pathname, parsedUrl) {
   // 9. Stream Proxy
   if (pathname === '/api/proxy' || pathname === '/proxy') {
     const targetUrl = parsedUrl.searchParams.get('url');
-    handleStreamProxy(req, res, targetUrl);
+    const customUa = getPluginSettingValue('xtream_client', 'UserAgentOverride', '').trim();
+    handleStreamProxy(req, res, targetUrl, {
+      allowAcePort: getConfiguredAcePort(),
+      userAgent: customUa || undefined
+    });
     return true;
   }
 
   // 10. M3U Playlist Download
   if (pathname === '/playlist.m3u' || pathname === '/api/playlist.m3u') {
     const host = req.headers.host || `127.0.0.1:${PORT}`;
-    const m3u = generateM3uContent(host);
+    const fwdProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+    const protocol = (fwdProto === 'https' || req.socket?.encrypted) ? 'https' : 'http';
+    const m3u = generateM3uContent(host, INITIAL_CHANNELS, protocol);
     res.writeHead(200, {
       'Content-Type': 'application/x-mpegurl; charset=utf-8',
       'Content-Disposition': 'attachment; filename="StreamMesh.m3u"'

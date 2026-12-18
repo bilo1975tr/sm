@@ -40,12 +40,27 @@ export function initKeyHandler() {
             return;
         }
 
-        // Ignore when typing inside search, input, or select controls
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') {
+        // Ignore browser modifier shortcuts (Ctrl+F, Ctrl+R, Cmd+F, etc.)
+        if (e.ctrlKey || e.metaKey || e.altKey) {
             return;
         }
 
+        // Ignore when typing inside search, input, or select controls
+        const targetEl = e.target;
+        const activeEl = document.activeElement;
+        const interactiveTags = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
+        if (interactiveTags.has(targetEl?.tagName) || interactiveTags.has(activeEl?.tagName)) {
+            return;
+        }
+
+        const isFocusedInteractiveControl = Boolean(
+            (activeEl && activeEl !== document.body && !activeEl.classList?.contains('media-card') &&
+                (activeEl.tagName === 'BUTTON' || activeEl.tagName === 'A' || activeEl.getAttribute('role') === 'button')) ||
+            (targetEl && (targetEl.tagName === 'BUTTON' || targetEl.tagName === 'A' || targetEl.getAttribute?.('role') === 'button'))
+        );
+
         if (e.key === ' ') {
+            if (isFocusedInteractiveControl) return;
             e.preventDefault();
             togglePlayPause();
         } else if (e.key === 'f' || e.key === 'F') {
@@ -70,6 +85,7 @@ export function initKeyHandler() {
             e.preventDefault();
             navigateDpad(1);
         } else if (e.key === 'Enter') {
+            if (isFocusedInteractiveControl) return;
             e.preventDefault();
             activateDpadFocusedItem();
         }
