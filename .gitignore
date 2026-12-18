@@ -7,7 +7,7 @@ publish/
 *.zip
 
 # Runtime & user state
-data/
+/data/
 src/server/data/pluginsState.json
 *.db
 *.db-wal

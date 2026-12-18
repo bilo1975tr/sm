@@ -21,8 +21,17 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <None Remove="server.js;src\**;tests\**;run.bat;data\**;public\**;package.json;package-lock.json;metadata.json;README.md;.gitignore;.env*" />
-    <Content Remove="server.js;src\**;tests\**;run.bat;data\**;public\**;package.json;package-lock.json;metadata.json;README.md;.gitignore;.env*" />
+    <Compile Remove="yedek\**" />
+    <Compile Remove="eski player\**" />
+    <Compile Remove="Core\Utils\FlyleafHelper.cs" />
+    <Compile Remove="UI\Windows\MediaDetailsWindow.xaml.cs" />
+    <Compile Remove="UI\Windows\SeriesDetailsWindow.xaml.cs" />
+    <Page Remove="yedek\**" />
+    <Page Remove="eski player\**" />
+    <Page Remove="UI\Windows\MediaDetailsWindow.xaml" />
+    <Page Remove="UI\Windows\SeriesDetailsWindow.xaml" />
+    <None Remove="yedek\**;eski player\**;server.js;src\**;tests\**;run.bat;data\**;public\**;package.json;package-lock.json;metadata.json;README.md;.gitignore;.env*" />
+    <Content Remove="yedek\**;eski player\**;server.js;src\**;tests\**;run.bat;data\**;public\**;package.json;package-lock.json;metadata.json;README.md;.gitignore;.env*" />
   </ItemGroup>
 
   <ItemGroup>
@@ -46,7 +55,7 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <PackageReference Include="SharpCompress" Version="0.48.0" />
     <PackageReference Include="SkiaSharp" Version="2.88.9" />
-    <PackageReference Include="YoutubeExplode" Version="6.5.3" />
+    <PackageReference Include="YoutubeExplode" Version="6.6.4" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
   </ItemGroup>
 
