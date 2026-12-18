@@ -315,6 +315,17 @@ namespace StreamMesh.Core.Database.Repositories
             }
         }
 
+        private static (byte[] Key, byte[] IV) DeriveKeyAndIv()
+        {
+            byte[] derived = System.Security.Cryptography.Rfc2898DeriveBytes.Pbkdf2(
+                "StreamMesh_Safe_Pass_2024",
+                new byte[] { 0x49, 0x76, 0x61, 0x6e, 0x20, 0x4d, 0x65, 0x64, 0x76, 0x65, 0x64, 0x65, 0x76 },
+                1000,
+                System.Security.Cryptography.HashAlgorithmName.SHA256,
+                48);
+            return (derived[..32], derived[32..48]);
+        }
+
         private string Encrypt(string clearText)
         {
             if (string.IsNullOrEmpty(clearText)) return "";
@@ -323,9 +334,9 @@ namespace StreamMesh.Core.Database.Repositories
                 byte[] clearBytes = Encoding.Unicode.GetBytes(clearText);
                 using (var encryptor = System.Security.Cryptography.Aes.Create())
                 {
-                    var pdb = new System.Security.Cryptography.Rfc2898DeriveBytes("StreamMesh_Safe_Pass_2024", new byte[] { 0x49, 0x76, 0x61, 0x6e, 0x20, 0x4d, 0x65, 0x64, 0x76, 0x65, 0x64, 0x65, 0x76 }, 1000, System.Security.Cryptography.HashAlgorithmName.SHA256);
-                    encryptor.Key = pdb.GetBytes(32);
-                    encryptor.IV = pdb.GetBytes(16);
+                    var (key, iv) = DeriveKeyAndIv();
+                    encryptor.Key = key;
+                    encryptor.IV = iv;
                     using (var ms = new MemoryStream())
                     {
                         using (var cs = new System.Security.Cryptography.CryptoStream(ms, encryptor.CreateEncryptor(), System.Security.Cryptography.CryptoStreamMode.Write))
@@ -350,9 +361,9 @@ namespace StreamMesh.Core.Database.Repositories
                 byte[] cipherBytes = Convert.FromBase64String(cipherText);
                 using (var encryptor = System.Security.Cryptography.Aes.Create())
                 {
-                    var pdb = new System.Security.Cryptography.Rfc2898DeriveBytes("StreamMesh_Safe_Pass_2024", new byte[] { 0x49, 0x76, 0x61, 0x6e, 0x20, 0x4d, 0x65, 0x64, 0x76, 0x65, 0x64, 0x65, 0x76 }, 1000, System.Security.Cryptography.HashAlgorithmName.SHA256);
-                    encryptor.Key = pdb.GetBytes(32);
-                    encryptor.IV = pdb.GetBytes(16);
+                    var (key, iv) = DeriveKeyAndIv();
+                    encryptor.Key = key;
+                    encryptor.IV = iv;
                     using (var ms = new MemoryStream())
                     {
                         using (var cs = new System.Security.Cryptography.CryptoStream(ms, encryptor.CreateDecryptor(), System.Security.Cryptography.CryptoStreamMode.Write))

@@ -954,7 +954,7 @@ namespace StreamMesh.UI.Views
                 _lastStatsText = "";
                 if (_activeGeilChannelId != channel.Id)
                 {
-                    _activeGeilChannelId = channel.Id;
+                    _activeGeilChannelId = channel.Id ?? "";
                     _activeGeilCandidates.Clear();
                     _preferredGeilCandidateIndex = -1;
                 }
@@ -1009,7 +1009,7 @@ namespace StreamMesh.UI.Views
 
                     if (_lastLoadedChannelId != channel.Id)
                     {
-                        _lastLoadedChannelId = channel.Id;
+                        _lastLoadedChannelId = channel.Id ?? "";
                         _selectedAudioTrackId = -1;
                     }
 
@@ -1044,7 +1044,7 @@ namespace StreamMesh.UI.Views
                     if (hasGeilVodCandidates)
                     {
                         var displayOrder = new List<string>(candidateUrls);
-                        _activeGeilChannelId = channel.Id;
+                        _activeGeilChannelId = channel.Id ?? "";
                         _activeGeilCandidates = displayOrder;
                         activeGeilIdx = (_preferredGeilCandidateIndex >= 0 && _preferredGeilCandidateIndex < displayOrder.Count)
                             ? _preferredGeilCandidateIndex

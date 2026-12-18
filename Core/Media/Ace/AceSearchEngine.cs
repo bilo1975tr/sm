@@ -481,7 +481,7 @@ namespace StreamMesh.Core.Media.Ace
                             string subCid = AceIdExtractor.Find40CharContentId(sub);
                             if (subCid.Length == 40)
                             {
-                                string subName = sub["name"]?.ToString()?.Trim();
+                                string subName = sub["name"]?.ToString()?.Trim() ?? "";
                                 if (string.IsNullOrWhiteSpace(subName)) subName = name;
                                 double subAvail = sub["availability"]?.Value<double?>() ?? avail;
                                 list.Add(BuildSearchResultItem(subName, subCid, srcName, category, countryTag, icon, epgTitle, lang, subAvail, bitrate));
