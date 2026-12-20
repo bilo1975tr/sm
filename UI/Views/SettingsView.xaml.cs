@@ -1,19 +1,21 @@
 using System;
-using System.Collections.ObjectModel;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Net.Http;
 using StreamMesh.Core.Database;
 using StreamMesh.Core.Media;
+using StreamMesh.Core.Network;
+using StreamMesh.Core.Plugins;
 using StreamMesh.Core.Utils;
 using StreamMesh.Models;
-using StreamMesh.Core.Network;
-using StreamMesh.UI.Windows;
 using StreamMesh.UI.ViewModels;
-using System.Linq;
-using System.Collections.Generic;
-using System.Threading.Tasks;
-using StreamMesh.Core.Plugins;
+using StreamMesh.UI.Windows;
 
 using Button = System.Windows.Controls.Button;
 using CheckBox = System.Windows.Controls.CheckBox;
@@ -21,7 +23,6 @@ using ComboBox = System.Windows.Controls.ComboBox;
 using ComboBoxItem = System.Windows.Controls.ComboBoxItem;
 
 namespace StreamMesh.UI.Views
-
 {
     public partial class SettingsView : System.Windows.Controls.UserControl
     {
@@ -29,10 +30,9 @@ namespace StreamMesh.UI.Views
         private readonly DatabaseEngine _db = DatabaseEngine.Instance;
         private readonly XtreamService _xtream = new XtreamService();
 
-        private bool _isServerRunning = false;
-        private System.Threading.CancellationTokenSource? _validationCts;
-
-        private bool _isLoadedOnce = false;
+        private bool _isServerRunning;
+        private CancellationTokenSource? _validationCts;
+        private bool _isLoadedOnce;
 
         private static System.Windows.Media.SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
         {
@@ -54,16 +54,21 @@ namespace StreamMesh.UI.Views
             DataContext = ViewModel;
             if (ValidationLogsList != null) ValidationLogsList.ItemsSource = ViewModel.ValidationLogs;
 
-            ViewModel.PropertyChanged += (s, e) => {
-                if (e.PropertyName == nameof(ViewModel.SyncStatus)) {
-                    Dispatcher.InvokeAsync(() => {
+            ViewModel.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(ViewModel.SyncStatus))
+                {
+                    Dispatcher.InvokeAsync(() =>
+                    {
                         if (SyncProgress != null) SyncProgress.Value = ViewModel.SyncProgress;
                         if (SyncStatusText != null) SyncStatusText.Text = ViewModel.SyncStatus;
                         if (ViewModel.SyncProgress >= 100 && StartSyncBtn != null) StartSyncBtn.IsEnabled = true;
                     });
                 }
             };
-            this.Loaded += (s, e) => {
+
+            Loaded += (_, _) =>
+            {
                 DatabaseEngine.OnDatabaseUpdated -= OnExternalDatabaseUpdated;
                 DatabaseEngine.OnDatabaseUpdated += OnExternalDatabaseUpdated;
                 GitHubSyncEngine.OnSyncCompleted -= OnExternalSyncCompleted;
@@ -80,10 +85,28 @@ namespace StreamMesh.UI.Views
                     RefreshSourcesList();
                 }
             };
-            this.Unloaded += (s, e) => {
+
+            Unloaded += (_, _) =>
+            {
                 DatabaseEngine.OnDatabaseUpdated -= OnExternalDatabaseUpdated;
                 GitHubSyncEngine.OnSyncCompleted -= OnExternalSyncCompleted;
             };
+        }
+
+        private static void Notify(string message, bool isError = false, bool isWarning = false)
+        {
+            if (MainWindow.Instance != null)
+            {
+                MainWindow.Instance.ShowToast(message, isError, isWarning);
+            }
+            else if (isError)
+            {
+                System.Windows.MessageBox.Show(message, "Hata", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            else
+            {
+                System.Windows.MessageBox.Show(message, "Bilgi", MessageBoxButton.OK, isWarning ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            }
         }
 
         private void OnExternalDatabaseUpdated(object? sender, EventArgs e)
@@ -106,31 +129,77 @@ namespace StreamMesh.UI.Views
 
         private async Task LoadSettingsAsync()
         {
-            // 1. Asynchronously load ViewModel properties (sources with fast batch counts, IPTV accounts)
             await ViewModel.LoadSettingsAsync();
 
-            // 2. Asynchronously load additional player & UI settings
-            await Task.Run(() => {
-                string cache = _db.GetSetting("MpvCache", _db.GetSetting("FlyleafCache", "3500"));
-                bool hw = _db.GetSetting("MpvHwAccel", _db.GetSetting("FlyleafHwAccel", "true")) == "true";
-                bool audioNorm = _db.GetSetting("AudioNormEnabled", _db.GetSetting("FlyleafAudioNorm", "false")) == "true";
-                bool sharpen = _db.GetSetting("VideoEnhanceEnabled", _db.GetSetting("FlyleafSharpen", "false")) == "true";
-                string userAgent = _db.GetSetting("MpvUserAgent", _db.GetSetting("FlyleafUserAgent", ""));
-                bool tvMode = _db.GetSetting("TvMode", "false") == "true";
+            await Task.Run(() =>
+            {
+                int cache = AppSettingsService.GetMpvCacheMs();
+                bool hw = AppSettingsService.GetMpvHwAccel();
+                bool audioNorm = AppSettingsService.GetAudioNormEnabled();
+                bool sharpen = AppSettingsService.GetVideoEnhanceEnabled();
+                string userAgent = AppSettingsService.GetMpvUserAgent();
+                string prefAudio = AppSettingsService.GetPreferredAudioLanguage();
+                string prefSub = AppSettingsService.GetPreferredSubtitleLanguage();
+                string recFolder = AppSettingsService.GetRecordingFolder();
+                bool tvMode = AppSettingsService.GetTvMode();
+                bool closeToTray = AppSettingsService.GetCloseToTray();
+                string appLang = AppSettingsService.GetAppLanguage();
+                bool autoStartServer = AppSettingsService.GetAutoStartMediaServer();
+                bool enableSsdp = AppSettingsService.GetEnableSsdpDiscovery();
+                int serverPort = AppSettingsService.GetServerPort();
                 var epgs = _db.GetEpgSourceItems();
 
-                Dispatcher.InvokeAsync(() => {
-                    if (CachingBox != null) CachingBox.Text = cache;
+                var authPlugin = PluginManager.Instance.GetPluginById("user_auth") as UserAuthPlugin;
+                bool pinEnabled = authPlugin?.GetBool("EnableParentalPin", true) ?? true;
+                string pinValue = authPlugin?.GetString("ParentalPin", "0000") ?? "0000";
+
+                var epgPlugin = PluginManager.Instance.GetPluginById("epg_guide") as EpgPlugin;
+                int epgRefreshHours = epgPlugin?.GetInt("AutoRefreshHours", 12) ?? 12;
+                bool epgAutoPurge = epgPlugin?.GetBool("AutoPurgeExpired", true) ?? true;
+
+                var syncPlugin = PluginManager.Instance.GetPluginById("github_sync") as GitHubSyncPlugin;
+                bool autoCloudSync = syncPlugin?.GetBool("AutoSyncOnLaunch", false) ?? false;
+
+                var updatePlugin = PluginManager.Instance.GetPluginById("auto_updater") as UpdatePlugin;
+                bool autoCheckUpdate = updatePlugin?.GetBool("CheckOnStartup", true) ?? true;
+
+                Dispatcher.InvokeAsync(() =>
+                {
+                    if (CachingBox != null) CachingBox.Text = cache.ToString();
                     if (HwAccelCheck != null) HwAccelCheck.IsChecked = hw;
                     if (AudioNormCheck != null) AudioNormCheck.IsChecked = audioNorm;
                     if (VideoSharpenCheck != null) VideoSharpenCheck.IsChecked = sharpen;
                     if (UserAgentBox != null) UserAgentBox.Text = userAgent;
+                    if (PreferredAudioLangBox != null) PreferredAudioLangBox.Text = prefAudio;
+                    if (PreferredSubtitleLangBox != null) PreferredSubtitleLangBox.Text = prefSub;
+                    if (RecordingFolderBox != null) RecordingFolderBox.Text = recFolder;
                     if (TvModeCheck != null) TvModeCheck.IsChecked = tvMode;
+                    if (CloseToTrayCheck != null) CloseToTrayCheck.IsChecked = closeToTray;
+                    if (AutoStartServerCheck != null) AutoStartServerCheck.IsChecked = autoStartServer;
+                    if (EnableSsdpCheck != null) EnableSsdpCheck.IsChecked = enableSsdp;
+                    if (ServerPortBox != null) ServerPortBox.Text = serverPort.ToString();
+                    if (ParentalPinEnabledCheck != null) ParentalPinEnabledCheck.IsChecked = pinEnabled;
+                    if (ParentalPinBox != null) ParentalPinBox.Password = pinValue;
+                    if (EpgRefreshHoursBox != null) EpgRefreshHoursBox.Text = epgRefreshHours.ToString();
+                    if (EpgAutoPurgeCheck != null) EpgAutoPurgeCheck.IsChecked = epgAutoPurge;
+                    if (AutoCloudSyncCheck != null) AutoCloudSyncCheck.IsChecked = autoCloudSync;
+                    if (CheckAutoUpdateStartup != null) CheckAutoUpdateStartup.IsChecked = autoCheckUpdate;
                     if (EpgSourcesList != null) EpgSourcesList.ItemsSource = epgs;
+
+                    if (AppLanguageCombo != null)
+                    {
+                        foreach (var item in AppLanguageCombo.Items.OfType<ComboBoxItem>())
+                        {
+                            if (string.Equals(item.Tag as string, appLang, StringComparison.OrdinalIgnoreCase))
+                            {
+                                AppLanguageCombo.SelectedItem = item;
+                                break;
+                            }
+                        }
+                    }
                 });
             });
 
-            // 3. Asynchronously update server status UI without blocking
             await UpdateServerStatusUIAsync();
         }
 
@@ -142,25 +211,226 @@ namespace StreamMesh.UI.Views
             Task.Run(() =>
             {
                 var list = _db.GetEpgSourceItems();
-                Dispatcher.InvokeAsync(() => {
+                Dispatcher.InvokeAsync(() =>
+                {
                     if (EpgSourcesList != null) EpgSourcesList.ItemsSource = list;
                 });
             });
+        }
+
+        private void SaveSettings_Click(object sender, RoutedEventArgs e)
+        {
+            // Numeric validation for libmpv cache
+            if (!int.TryParse(CachingBox?.Text?.Trim(), out int cacheMs) ||
+                cacheMs < AppSettingsService.MinMpvCacheMs || cacheMs > AppSettingsService.MaxMpvCacheMs)
+            {
+                Notify($"Arabellek süresi {AppSettingsService.MinMpvCacheMs} – {AppSettingsService.MaxMpvCacheMs} ms arasında bir sayı olmalıdır.", isWarning: true);
+                return;
+            }
+
+            // Numeric validation for ServerPort
+            if (!int.TryParse(ServerPortBox?.Text?.Trim(), out int serverPort) || serverPort < 1 || serverPort > 65535)
+            {
+                Notify("Geçerli bir sunucu port numarası girin (1 - 65535).", isWarning: true);
+                return;
+            }
+
+            // Numeric validation for EPG refresh hours
+            if (!int.TryParse(EpgRefreshHoursBox?.Text?.Trim(), out int epgHours) || epgHours < 1 || epgHours > 168)
+            {
+                Notify("EPG yenileme sıklığı 1 – 168 saat arasında olmalıdır.", isWarning: true);
+                return;
+            }
+
+            bool tvMode = TvModeCheck?.IsChecked == true;
+            bool closeToTray = CloseToTrayCheck?.IsChecked == true;
+            string selectedLang = (AppLanguageCombo?.SelectedItem as ComboBoxItem)?.Tag as string ?? "tr";
+
+            AppSettingsService.SetMpvCacheMs(cacheMs);
+            AppSettingsService.SetMpvHwAccel(HwAccelCheck?.IsChecked == true);
+            AppSettingsService.SetAudioNormEnabled(AudioNormCheck?.IsChecked == true);
+            AppSettingsService.SetVideoEnhanceEnabled(VideoSharpenCheck?.IsChecked == true);
+            AppSettingsService.SetMpvUserAgent(UserAgentBox?.Text ?? "");
+            AppSettingsService.SetPreferredAudioLanguage(PreferredAudioLangBox?.Text ?? "");
+            AppSettingsService.SetPreferredSubtitleLanguage(PreferredSubtitleLangBox?.Text ?? "");
+            AppSettingsService.SetRecordingFolder(RecordingFolderBox?.Text ?? "");
+            AppSettingsService.SetTvMode(tvMode);
+            AppSettingsService.SetCloseToTray(closeToTray);
+            AppSettingsService.SetAppLanguage(selectedLang);
+            AppSettingsService.SetServerPort(serverPort);
+            AppSettingsService.SetAutoStartMediaServer(AutoStartServerCheck?.IsChecked == true);
+            AppSettingsService.SetEnableSsdpDiscovery(EnableSsdpCheck?.IsChecked == true);
+            ViewModel.ServerPort = serverPort.ToString();
+
+            // Sync core plugin mirrors cleanly
+            if (PluginManager.Instance.GetPluginById("user_auth") is UserAuthPlugin authPlugin)
+            {
+                authPlugin.SetSettingValue("EnableParentalPin", ParentalPinEnabledCheck?.IsChecked == true ? "true" : "false");
+                if (ParentalPinBox != null && !string.IsNullOrWhiteSpace(ParentalPinBox.Password))
+                {
+                    authPlugin.SetSettingValue("ParentalPin", ParentalPinBox.Password.Trim());
+                }
+                PluginManager.Instance.SavePluginSettings(authPlugin);
+            }
+
+            if (PluginManager.Instance.GetPluginById("epg_guide") is EpgPlugin epgPlugin)
+            {
+                epgPlugin.SetSettingValue("AutoRefreshHours", epgHours.ToString());
+                epgPlugin.SetSettingValue("AutoPurgeExpired", EpgAutoPurgeCheck?.IsChecked == true ? "true" : "false");
+                PluginManager.Instance.SavePluginSettings(epgPlugin);
+            }
+
+            if (PluginManager.Instance.GetPluginById("github_sync") is GitHubSyncPlugin syncPlugin)
+            {
+                syncPlugin.SetSettingValue("AutoSyncOnLaunch", AutoCloudSyncCheck?.IsChecked == true ? "true" : "false");
+                PluginManager.Instance.SavePluginSettings(syncPlugin);
+            }
+
+            if (PluginManager.Instance.GetPluginById("auto_updater") is UpdatePlugin updatePlugin)
+            {
+                updatePlugin.SetSettingValue("CheckOnStartup", CheckAutoUpdateStartup?.IsChecked == true ? "true" : "false");
+                PluginManager.Instance.SavePluginSettings(updatePlugin);
+            }
+
+            MainWindow.Instance?.ApplyTvModeSetting(tvMode);
+            Notify("Ayarlar kaydedildi ve eklentilerle senkronize edildi.");
+        }
+
+        private void BackupDatabase_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                string portableDb = Path.Combine(baseDir, "database_v2.db");
+                string localDb = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StreamMesh", "database_v2.db");
+                string sourceDb = File.Exists(localDb) ? localDb : portableDb;
+
+                if (!File.Exists(sourceDb))
+                {
+                    Notify("Yedeklenecek veritabanı dosyası bulunamadı.", isWarning: true);
+                    return;
+                }
+
+                var dlg = new Microsoft.Win32.SaveFileDialog
+                {
+                    Title = "Veritabanı Yedeğini Kaydet",
+                    Filter = "SQLite Veritabanı (*.db)|*.db",
+                    FileName = $"StreamMesh_Backup_{DateTime.Now:yyyyMMdd_HHmm}.db"
+                };
+
+                if (dlg.ShowDialog() == true)
+                {
+                    File.Copy(sourceDb, dlg.FileName, overwrite: true);
+                    Notify("Veritabanı yedeği başarıyla kaydedildi.");
+                }
+            }
+            catch (Exception ex)
+            {
+                LogService.LogError("BackupDatabase_Click failed", ex);
+                Notify($"Yedekleme hatası: {ex.Message}", isError: true);
+            }
+        }
+
+        private void OpenLogsFolder_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                string logsDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logs");
+                if (!Directory.Exists(logsDir)) Directory.CreateDirectory(logsDir);
+                Process.Start(new ProcessStartInfo { FileName = logsDir, UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                LogService.LogWarning($"OpenLogsFolder_Click error: {ex.Message}");
+                Notify($"Log klasörü açılamadı: {ex.Message}", isWarning: true);
+            }
+        }
+
+        private void BrowseRecordingFolder_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                using var dlg = new System.Windows.Forms.FolderBrowserDialog
+                {
+                    Description = "Yayın kayıtlarının kaydedileceği klasörü seçin",
+                    SelectedPath = Directory.Exists(RecordingFolderBox?.Text)
+                        ? RecordingFolderBox.Text
+                        : AppSettingsService.GetDefaultRecordingFolder()
+                };
+                if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK && RecordingFolderBox != null)
+                {
+                    RecordingFolderBox.Text = dlg.SelectedPath;
+                }
+            }
+            catch (Exception ex)
+            {
+                LogService.LogWarning($"BrowseRecordingFolder_Click error: {ex.Message}");
+            }
+        }
+
+        private void M3uDropZone_DragOver(object sender, System.Windows.DragEventArgs e)
+        {
+            if (e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))
+            {
+                e.Effects = System.Windows.DragDropEffects.Copy;
+                e.Handled = true;
+            }
+        }
+
+        private void M3uDropZone_Drop(object sender, System.Windows.DragEventArgs e)
+        {
+            if (e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] files && files.Length > 0)
+            {
+                M3uUrlBox.Text = files[0];
+                Notify("M3U dosyası seçildi. 'Yükle' butonu ile içe aktarabilirsiniz.");
+            }
+        }
+
+        private void CopyLink_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button btn || btn.Tag is not string boxName) return;
+            string? text = boxName switch
+            {
+                "M3uServerLink" => M3uServerLink?.Text,
+                "M3uDirectServerLink" => M3uDirectServerLink?.Text,
+                "WebServerLink" => WebServerLink?.Text,
+                _ => null
+            };
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                System.Windows.Clipboard.SetText(text);
+                Notify("Bağlantı panoya kopyalandı.");
+            }
+        }
+
+        private void OpenWebLink_Click(object sender, RoutedEventArgs e)
+        {
+            string url = WebServerLink?.Text ?? "";
+            if (string.IsNullOrWhiteSpace(url)) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                Notify($"Tarayıcı açılamadı: {ex.Message}", isWarning: true);
+            }
         }
 
         private async void AddIptvAccount_Click(object sender, RoutedEventArgs e)
         {
             string url = XtreamUrlBox.Text?.Trim() ?? "";
             string user = XtreamUserBox.Text?.Trim() ?? "";
-            string pass = XtreamPassBox.Text?.Trim() ?? "";
+            string pass = XtreamPassBox.Password ?? "";
 
             if (string.IsNullOrWhiteSpace(url))
             {
-                System.Windows.MessageBox.Show("Lütfen Sunucu URL adresini girin.", "Eksik Bilgi", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Notify("Lütfen Sunucu URL adresini girin.", isWarning: true);
                 return;
             }
 
-            if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             {
                 url = "http://" + url;
             }
@@ -168,13 +438,15 @@ namespace StreamMesh.UI.Views
             try
             {
                 var uri = new Uri(url);
-                var acc = new IptvAccount {
+                var acc = new IptvAccount
+                {
                     ServerUrl = url,
                     Username = user,
                     Password = pass,
-                    Name = uri.Host
+                    Name = uri.Host,
+                    Status = "Bağlanıyor..."
                 };
-                acc.Status = "Bağlanıyor...";
+
                 _db.SaveIptvAccount(acc);
                 RefreshIptvList();
 
@@ -183,22 +455,31 @@ namespace StreamMesh.UI.Views
 
                 if (success)
                 {
-                    System.Windows.MessageBox.Show($"Gerçek IPTV Sağlayıcısı başarıyla doğrulandı! Toplu kanal listesi ve VOD arşivi yüklendi (mükerrer yayınlar temizlendi).", "Başarılı", MessageBoxButton.OK, MessageBoxImage.Information);
+                    Notify($"'{acc.Name}' IPTV hesabı doğrulandı ve eklendi.");
                     XtreamUrlBox.Clear();
                     XtreamUserBox.Clear();
                     XtreamPassBox.Clear();
                 }
                 else
                 {
-                    try { _db.RemoveIptvAccount(acc.Id); } catch { }
-                    RefreshIptvList();
-                    RefreshSourcesList();
-                    System.Windows.MessageBox.Show("Bu adres geçerli bir gerçek IPTV sağlayıcısı değildir (toplu kanal listesi / VOD arşivi alınamadı). Normal M3U dosyası veya adresi olarak değerlendirilir, IPTV hesaplarına eklenmedi.", "Geçersiz IPTV Sağlayıcısı", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    var keepChoice = System.Windows.MessageBox.Show(
+                        "Bu sunucudan Xtream kanal listesi / VOD arşivi alınamadı.\n\nHesap kaydı listeden kaldırılsın mı?\n('Hayır' seçerseniz daha sonra tekrar denemek üzere listede tutulur.)",
+                        "IPTV Doğrulama Başarısız",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Warning);
+
+                    if (keepChoice == MessageBoxResult.Yes)
+                    {
+                        _db.RemoveIptvAccount(acc.Id);
+                        RefreshIptvList();
+                        RefreshSourcesList();
+                    }
                 }
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show("Hata: " + ex.Message, "Hata", MessageBoxButton.OK, MessageBoxImage.Error);
+                LogService.LogError("AddIptvAccount_Click failed", ex);
+                Notify($"IPTV hesap hatası: {ex.Message}", isError: true);
             }
         }
 
@@ -209,14 +490,14 @@ namespace StreamMesh.UI.Views
 
             if (string.IsNullOrWhiteSpace(portalUrl) || string.IsNullOrWhiteSpace(mac))
             {
-                System.Windows.MessageBox.Show("Lütfen Stalker Portal URL ve MAC adresini girin.", "Eksik Bilgi", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Notify("Lütfen Stalker Portal URL ve MAC adresini girin.", isWarning: true);
                 return;
             }
 
             if (ConnectStalkerBtn != null)
             {
                 ConnectStalkerBtn.IsEnabled = false;
-                ConnectStalkerBtn.Content = "⏳ Bağlanıyor...";
+                ConnectStalkerBtn.Content = "Bağlanıyor...";
             }
 
             try
@@ -224,7 +505,7 @@ namespace StreamMesh.UI.Views
                 var (success, channels, message) = await StalkerPortalService.FetchChannelsAsync(portalUrl, mac);
                 if (!success || channels.Count == 0)
                 {
-                    System.Windows.MessageBox.Show(message, "Stalker Portal Hatası", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    Notify(message, isWarning: true);
                     return;
                 }
 
@@ -233,21 +514,21 @@ namespace StreamMesh.UI.Views
                 await _db.SaveChannelsBatchAsync(channels, clearFirst: false, notifyUpdated: true);
                 RefreshSourcesList();
 
-                System.Windows.MessageBox.Show(message, "Stalker Portal Eklendi", MessageBoxButton.OK, MessageBoxImage.Information);
-                if (StalkerPortalUrlBox != null) StalkerPortalUrlBox.Clear();
-                if (StalkerMacBox != null) StalkerMacBox.Clear();
+                Notify(message);
+                StalkerPortalUrlBox?.Clear();
+                StalkerMacBox?.Clear();
             }
             catch (Exception ex)
             {
                 LogService.LogError("SettingsView.ConnectStalker_Click error", ex);
-                System.Windows.MessageBox.Show("Stalker Portal hatası: " + ex.Message, "Hata", MessageBoxButton.OK, MessageBoxImage.Error);
+                Notify($"Stalker Portal hatası: {ex.Message}", isError: true);
             }
             finally
             {
                 if (ConnectStalkerBtn != null)
                 {
                     ConnectStalkerBtn.IsEnabled = true;
-                    ConnectStalkerBtn.Content = "📡 MAC Portal Bağla";
+                    ConnectStalkerBtn.Content = "MAC Portal Bağla";
                 }
             }
         }
@@ -260,6 +541,7 @@ namespace StreamMesh.UI.Views
                     return;
                 _db.RemoveIptvAccount(id);
                 RefreshIptvList();
+                Notify("IPTV hesabı silindi.");
             }
         }
 
@@ -267,8 +549,7 @@ namespace StreamMesh.UI.Views
         {
             if (sender is Button b && b.CommandParameter is string id)
             {
-                var accounts = _db.GetAllIptvAccounts();
-                var acc = accounts.FirstOrDefault(a => a.Id == id);
+                var acc = _db.GetAllIptvAccounts().FirstOrDefault(a => a.Id == id);
                 if (acc != null)
                 {
                     ViewModel.ReAddProviderEpg(acc);
@@ -297,7 +578,7 @@ namespace StreamMesh.UI.Views
             if (btn != null)
             {
                 btn.IsEnabled = false;
-                btn.Content = "⏳ İndiriliyor...";
+                btn.Content = "İndiriliyor...";
             }
 
             try
@@ -305,26 +586,21 @@ namespace StreamMesh.UI.Views
                 var (success, count, msg) = await ImportAccountInternalAsync(acc);
                 RefreshIptvList();
                 DatabaseEngine.NotifyDatabaseUpdated();
-
                 if (success)
-                {
-                    System.Windows.MessageBox.Show($"Başarılı!\n{acc.Name} sağlayıcısından {count:N0} adet yayın (Canlı TV, Film ve Diziler) kütüphanenize eklendi.", "Kütüphaneye Aktarıldı", MessageBoxButton.OK, MessageBoxImage.Information);
-                }
+                    Notify($"{acc.Name}: {count:N0} içerik kütüphaneye eklendi.");
                 else
-                {
-                    System.Windows.MessageBox.Show($"İndirme sırasında bir sorun oluştu:\n{msg}", "Bilgi / Uyarı", MessageBoxButton.OK, MessageBoxImage.Warning);
-                }
+                    Notify($"İndirme uyarısı: {msg}", isWarning: true);
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show($"Hata: {ex.Message}", "Hata", MessageBoxButton.OK, MessageBoxImage.Error);
+                Notify($"Hata: {ex.Message}", isError: true);
             }
             finally
             {
                 if (btn != null)
                 {
                     btn.IsEnabled = true;
-                    btn.Content = "📥 Kütüphaneye İndir";
+                    btn.Content = "Kütüphaneye İndir";
                 }
             }
         }
@@ -335,7 +611,7 @@ namespace StreamMesh.UI.Views
             if (btn != null)
             {
                 btn.IsEnabled = false;
-                btn.Content = "⏳ Sağlayıcılar İndiriliyor...";
+                btn.Content = "İndiriliyor...";
             }
 
             try
@@ -343,13 +619,12 @@ namespace StreamMesh.UI.Views
                 var accounts = _db.GetAllIptvAccounts();
                 if (accounts.Count == 0)
                 {
-                    System.Windows.MessageBox.Show("Kayıtlı IPTV hesabı bulunamadı.", "Bilgi", MessageBoxButton.OK, MessageBoxImage.Information);
+                    Notify("Kayıtlı IPTV hesabı bulunamadı.", isWarning: true);
                     return;
                 }
 
                 int totalAdded = 0;
                 int successCount = 0;
-
                 foreach (var acc in accounts)
                 {
                     try
@@ -361,19 +636,22 @@ namespace StreamMesh.UI.Views
                             successCount++;
                         }
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        LogService.LogWarning($"ImportAllIptv failed for {acc.Name}: {ex.Message}");
+                    }
                 }
 
                 RefreshIptvList();
                 DatabaseEngine.NotifyDatabaseUpdated();
-                System.Windows.MessageBox.Show($"Tamamlandı!\n{successCount} sağlayıcıdan toplam {totalAdded:N0} adet yayın kütüphanenize eklendi.", "Toplu Aktarım Başarılı", MessageBoxButton.OK, MessageBoxImage.Information);
+                Notify($"{successCount} sağlayıcıdan {totalAdded:N0} içerik eklendi.");
             }
             finally
             {
                 if (btn != null)
                 {
                     btn.IsEnabled = true;
-                    btn.Content = "📥 Tüm Sağlayıcıları Kütüphaneye İndir";
+                    btn.Content = "Tüm Sağlayıcıları İndir";
                 }
             }
         }
@@ -395,36 +673,18 @@ namespace StreamMesh.UI.Views
                     Dispatcher.InvokeAsync(() =>
                     {
                         if (btn != null && !btn.IsEnabled)
-                        {
-                            btn.Content = msg.Length > 34 ? msg.Substring(0, 34) + "..." : msg;
-                        }
+                            btn.Content = msg.Length > 28 ? msg[..28] + "..." : msg;
                     });
                 }));
 
                 RefreshIptvList();
                 int afterCount = accounts?.Count ?? _db.GetAllIptvAccounts().Count;
                 int newlyFound = Math.Max(0, afterCount - beforeCount);
-
-                if (afterCount > 0)
-                {
-                    System.Windows.MessageBox.Show(
-                        $"Tarama tamamlandı!\nYeni doğrulanan hesap: {newlyFound}\nToplam aktif IPTV hesabı: {afterCount}",
-                        "IPTV Hesap Keşfi",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Information);
-                }
-                else
-                {
-                    System.Windows.MessageBox.Show(
-                        "Kütüphanedeki yayınlar arasında şu an yanıt veren aktif bir Xtream IPTV hesabı bulunamadı.",
-                        "IPTV Hesap Keşfi",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Information);
-                }
+                Notify($"Hesap keşfi bitti. Yeni: {newlyFound}, Toplam: {afterCount}");
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show($"Keşif sırasında hata: {ex.Message}", "Hata", MessageBoxButton.OK, MessageBoxImage.Error);
+                Notify($"Keşif hatası: {ex.Message}", isError: true);
             }
             finally
             {
@@ -450,21 +710,18 @@ namespace StreamMesh.UI.Views
                 var accounts = _db.GetAllIptvAccounts();
                 foreach (var acc in accounts)
                 {
-                    try
-                    {
-                        await _xtream.SyncAccountAsync(acc);
-                    }
-                    catch { }
+                    try { await _xtream.SyncAccountAsync(acc); }
+                    catch (Exception ex) { LogService.LogWarning($"RefreshIptvStats failed for {acc.Name}: {ex.Message}"); }
                 }
                 RefreshIptvList();
-                System.Windows.MessageBox.Show("Tüm IPTV hesaplarının kalan gün süreleri, eşzamanlı bağlantı limitleri ve kanal sayıları güncellendi!", "Güncelleme Başarılı", MessageBoxButton.OK, MessageBoxImage.Information);
+                Notify("IPTV hesap bilgileri güncellendi.");
             }
             finally
             {
                 if (btn != null)
                 {
                     btn.IsEnabled = true;
-                    btn.Content = "Bilgileri ve İstatistikleri Güncelle";
+                    btn.Content = "İstatistikleri Güncelle";
                 }
             }
         }
@@ -475,76 +732,68 @@ namespace StreamMesh.UI.Views
             {
                 if (!int.TryParse(ServerPortBox.Text?.Trim(), out int port) || port < 1 || port > 65535)
                 {
-                    System.Windows.MessageBox.Show("Geçerli bir port numarası girin (1 - 65535).", "Geçersiz Port", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    Notify("Geçerli bir port numarası girin (1 - 65535).", isWarning: true);
                     return;
                 }
                 ViewModel.ServerPort = port.ToString();
-                _db.SetSetting("ServerPort", port.ToString());
+                AppSettingsService.SetServerPort(port);
 
-                if (StreamMesh.App.Server == null || StreamMesh.App.Server.Port != port)
+                if (App.Server == null || App.Server.Port != port)
                 {
-                    StreamMesh.App.Server?.Stop();
-                    StreamMesh.App.Server = new StreamMesh.Core.Network.MediaServer(port);
+                    App.Server?.Stop();
+                    App.Server = new MediaServer(port);
                 }
 
-                bool started = StreamMesh.App.Server != null && StreamMesh.App.Server.Start();
-                _isServerRunning = started && (StreamMesh.App.Server?.IsRunning == true);
+                bool started = App.Server != null && App.Server.Start();
+                _isServerRunning = started && (App.Server?.IsRunning == true);
+                Notify(_isServerRunning ? $"Medya sunucusu port {port} üzerinde başlatıldı." : "Sunucu başlatılamadı.", isWarning: !_isServerRunning);
             }
             else
             {
-                StreamMesh.App.Server?.Stop();
+                App.Server?.Stop();
                 _isServerRunning = false;
+                Notify("Medya sunucusu durduruldu.");
             }
             UpdateServerStatusUI();
         }
 
         private void RepairNetwork_Click(object sender, RoutedEventArgs e)
         {
-            int currentPort = StreamMesh.App.Server?.Port ?? (int.TryParse(ServerPortBox?.Text, out int p) ? p : 8088);
-            
-            bool result = StreamMesh.Core.Network.MediaServer.RepairNetworkAclAndFirewall(currentPort);
+            int currentPort = App.Server?.Port ?? (int.TryParse(ServerPortBox?.Text, out int p) ? p : AppSettingsService.DefaultServerPort);
+            bool result = MediaServer.RepairNetworkAclAndFirewall(currentPort);
 
-            if (_isServerRunning && StreamMesh.App.Server != null)
+            if (_isServerRunning && App.Server != null)
             {
-                StreamMesh.App.Server.Stop();
-                StreamMesh.App.Server = new StreamMesh.Core.Network.MediaServer(currentPort);
-                StreamMesh.App.Server.Start();
-                _isServerRunning = StreamMesh.App.Server.IsRunning;
+                App.Server.Stop();
+                App.Server = new MediaServer(currentPort);
+                App.Server.Start();
+                _isServerRunning = App.Server.IsRunning;
             }
 
             UpdateServerStatusUI();
-
             if (result)
-            {
-                System.Windows.MessageBox.Show($"Port {currentPort} için Windows Güvenlik Duvarı kuralı ve URL izni otomatik güncellendi!\nAğdaki diğer bilgisayarlardan http://{StreamMesh.Core.Network.MediaServer.GetPrimaryLocalIPv4Address()}:{currentPort}/direct.m3u adresini tekrar deneyin.", "Ağ Onarımı Tamamlandı", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
+                Notify($"Port {currentPort} güvenlik duvarı ve URL izni güncellendi.");
             else
-            {
-                System.Windows.MessageBox.Show("Ağ izni onarılırken bir uyarı oluştu. Lütfen uygulamayı bir defalığına 'Yönetici Olarak Çalıştır' seçeneği ile başlatın.", "Bilgi", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
+                Notify("Ağ izni için uygulamayı bir defalığına Yönetici olarak çalıştırın.", isWarning: true);
         }
 
         private async Task UpdateServerStatusUIAsync()
         {
             if (ServerControlBtn == null) return;
 
-            bool isRunning = StreamMesh.App.Server?.IsRunning == true;
-            bool isLanAccessible = StreamMesh.App.Server?.IsLanAccessible == true;
-            string bindingMode = StreamMesh.App.Server?.BindingMode ?? "Kapalı";
+            bool isRunning = App.Server?.IsRunning == true;
+            bool isLanAccessible = App.Server?.IsLanAccessible == true;
+            string bindingMode = App.Server?.BindingMode ?? "Kapalı";
             _isServerRunning = isRunning;
 
             ServerControlBtn.Content = _isServerRunning ? "Sunucuyu Durdur" : "Sunucuyu Başlat";
 
-            int currentPort = StreamMesh.App.Server?.Port ?? (int.TryParse(ServerPortBox?.Text, out int p) ? p : 8088);
+            int currentPort = App.Server?.Port ?? AppSettingsService.GetServerPort();
             string portStr = currentPort.ToString();
-
             if (ServerPortBox != null && ServerPortBox.Text != portStr)
-            {
                 ServerPortBox.Text = portStr;
-            }
 
-            // Resolve real LAN IP in background task to never pause UI thread
-            string lanIp = await Task.Run(() => StreamMesh.Core.Network.MediaServer.GetPrimaryLocalIPv4Address());
+            string lanIp = await Task.Run(() => MediaServer.GetPrimaryLocalIPv4Address());
 
             if (M3uServerLink != null) M3uServerLink.Text = $"http://{lanIp}:{portStr}/playlist.m3u";
             if (M3uDirectServerLink != null) M3uDirectServerLink.Text = $"http://{lanIp}:{portStr}/direct.m3u";
@@ -556,34 +805,30 @@ namespace StreamMesh.UI.Views
                 {
                     LanStatusBorder.Background = LanBgStopped;
                     LanStatusText.Foreground = LanFgStopped;
-                    LanStatusText.Text = "🔴 Sunucu Kapalı";
+                    LanStatusText.Text = "Sunucu Kapalı";
                 }
                 else if (isLanAccessible)
                 {
                     LanStatusBorder.Background = LanBgActive;
                     LanStatusText.Foreground = LanFgActive;
-                    LanStatusText.Text = $"🟢 Ağ Erişimi Aktif ({bindingMode})";
+                    LanStatusText.Text = $"Ağ Erişimi Aktif ({bindingMode})";
                 }
                 else
                 {
                     LanStatusBorder.Background = LanBgWarn;
                     LanStatusText.Foreground = LanFgWarn;
-                    LanStatusText.Text = "⚠️ Yerel Ağ Kısıtlı (Sadece Localhost - Onar Butonuna Tıklayın)";
+                    LanStatusText.Text = "Yerel Ağ Kısıtlı — Onar";
                 }
             }
         }
 
-        private void UpdateServerStatusUI()
-        {
-            _ = UpdateServerStatusUIAsync();
-        }
+        private void UpdateServerStatusUI() => _ = UpdateServerStatusUIAsync();
 
         private void EditSource_Click(object sender, RoutedEventArgs e)
         {
             if (sender is Button b && b.CommandParameter is string url)
             {
-                var win = new SourceEditWindow(url);
-                win.Owner = Window.GetWindow(this);
+                var win = new SourceEditWindow(url) { Owner = Window.GetWindow(this) };
                 win.ShowDialog();
                 RefreshSourcesList();
             }
@@ -597,7 +842,8 @@ namespace StreamMesh.UI.Views
                 _db.AddEpgSource(url);
                 EpgUrlBox.Clear();
                 RefreshEpgList();
-                Task.Run(() => new EpgEngine().LoadEpgAsync(url));
+                Notify("EPG kaynağı eklendi, arka planda indiriliyor...");
+                _ = Task.Run(() => new EpgEngine().LoadEpgAsync(url));
             }
         }
 
@@ -609,6 +855,7 @@ namespace StreamMesh.UI.Views
                     return;
                 _db.RemoveEpgSource(url);
                 RefreshEpgList();
+                Notify("EPG kaynağı kaldırıldı.");
             }
         }
 
@@ -620,17 +867,16 @@ namespace StreamMesh.UI.Views
                 try
                 {
                     var epgEng = new EpgEngine();
-                    await Task.Run(() => epgEng.LoadEpgAsync(url, (msg, pct) => {
-                        Dispatcher.Invoke(() => {
-                            if (EpgStatusText != null) EpgStatusText.Text = msg;
-                        });
+                    await Task.Run(() => epgEng.LoadEpgAsync(url, (msg, _) =>
+                    {
+                        Dispatcher.Invoke(() => { if (EpgStatusText != null) EpgStatusText.Text = msg; });
                     }));
                     RefreshEpgList();
-                    System.Windows.MessageBox.Show($"EPG kaynağı başarıyla güncellendi: {url}", "Başarılı", MessageBoxButton.OK, MessageBoxImage.Information);
+                    Notify("EPG kaynağı güncellendi.");
                 }
                 catch (Exception ex)
                 {
-                    System.Windows.MessageBox.Show($"EPG güncellenirken hata oluştu: {ex.Message}", "Hata", MessageBoxButton.OK, MessageBoxImage.Error);
+                    Notify($"EPG güncelleme hatası: {ex.Message}", isError: true);
                 }
                 finally
                 {
@@ -639,67 +885,84 @@ namespace StreamMesh.UI.Views
             }
         }
 
-        private void TimeShift_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private void TimeShift_DropDownClosed(object? sender, EventArgs e)
         {
-            if (!this.IsLoaded) return;
-            if (sender is ComboBox cb && cb.IsLoaded && cb.Tag is string url && cb.SelectedItem is ComboBoxItem item && item.Tag is string tagStr && int.TryParse(tagStr, out int shift))
+            if (!IsLoaded) return;
+            if (sender is ComboBox cb && cb.Tag is string url && cb.SelectedItem is ComboBoxItem item &&
+                item.Tag is string tagStr && int.TryParse(tagStr, out int shift))
             {
-                if (!cb.IsDropDownOpen && !cb.IsKeyboardFocusWithin && e.RemovedItems.Count == 0)
-                    return;
-                if (_db.GetEpgSourceTimeShift(url) == shift)
-                    return;
-
+                if (_db.GetEpgSourceTimeShift(url) == shift) return;
                 _db.SetEpgSourceTimeShift(url, shift);
                 DatabaseEngine.NotifyDatabaseUpdated();
+                Notify($"EPG saat ofseti ({shift:+0;-0;0} saat) güncellendi.");
             }
         }
 
         private async void PurgeDeadEpgSources_Click(object sender, RoutedEventArgs e)
         {
-            if (System.Windows.MessageBox.Show("Yanıt vermeyen, ölü veya 404 / 500 hatalı EPG kaynakları test edilerek temizlenecek. Emin misiniz?", "Ölü EPG Kaynaklarını Temizle", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
-                return;
-
-            if (EpgStatusText != null) EpgStatusText.Text = "Ölü EPG kaynakları taranıyor...";
-            
-            int removedCount = 0;
             var sources = _db.GetEpgSources();
+            if (sources.Count == 0)
+            {
+                Notify("Kayıtlı EPG kaynağı yok.", isWarning: true);
+                return;
+            }
 
+            if (EpgStatusText != null) EpgStatusText.Text = "EPG kaynakları test ediliyor (silmeden önce liste gösterilecek)...";
+
+            var deadSources = new List<string>();
             await Task.Run(async () =>
             {
                 foreach (var src in sources)
                 {
                     if (!src.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
-
-                    bool isDead = false;
                     try
                     {
-                        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-                        using var req = new HttpRequestMessage(HttpMethod.Get, src);
-                        req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) StreamMesh/1.0");
+                        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                        using var req = new HttpRequestMessage(HttpMethod.Head, src);
+                        req.Headers.TryAddWithoutValidation("User-Agent", AppSettingsService.GetEffectiveUserAgent());
                         using var resp = await MediaHttpClient.Client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
-                        
-                        // Consider dead if 404 Not Found or 5xx Server Error
-                        if ((int)resp.StatusCode == 404 || (int)resp.StatusCode >= 500)
+
+                        // Only flag definitive 404/410 as dead (not temporary timeouts or 405 Method Not Allowed)
+                        if ((int)resp.StatusCode == 404 || (int)resp.StatusCode == 410)
                         {
-                            isDead = true;
+                            deadSources.Add(src);
                         }
                     }
-                    catch
+                    catch (Exception ex)
                     {
-                        isDead = true;
-                    }
-
-                    if (isDead)
-                    {
-                        _db.RemoveEpgSource(src);
-                        removedCount++;
+                        LogService.LogWarning($"[EPG Check] {src} geçici erişim hatası (silinmedi): {ex.Message}");
                     }
                 }
             });
 
+            if (deadSources.Count == 0)
+            {
+                if (EpgStatusText != null) EpgStatusText.Text = "Kesin ölü (404/410) EPG kaynağı bulunamadı.";
+                Notify("Tüm EPG kaynakları erişilebilir veya geçici meşgul; hiçbir kaynak silinmedi.");
+                return;
+            }
+
+            string preview = string.Join("\n• ", deadSources.Take(10));
+            if (deadSources.Count > 10) preview += $"\n... (+{deadSources.Count - 10} diğer)";
+
+            var confirm = System.Windows.MessageBox.Show(
+                $"{deadSources.Count} adet kesin ölü (404/410) EPG kaynağı bulundu:\n\n• {preview}\n\nBu kaynaklar silinsin mi?",
+                "Ölü EPG Kaynaklarını Onayla",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+
+            if (confirm != MessageBoxResult.Yes)
+            {
+                if (EpgStatusText != null) EpgStatusText.Text = "Temizlik iptal edildi.";
+                return;
+            }
+
+            foreach (var dead in deadSources)
+                _db.RemoveEpgSource(dead);
+
             RefreshEpgList();
-            if (EpgStatusText != null) EpgStatusText.Text = $"Ölü EPG temizliği tamamlandı. {removedCount} ölü kaynak silindi.";
-            System.Windows.MessageBox.Show($"{removedCount} adet yanıt vermeyen ölü EPG kaynağı başarıyla temizlendi.", "Temizlik Tamamlandı", MessageBoxButton.OK, MessageBoxImage.Information);
+            if (EpgStatusText != null) EpgStatusText.Text = $"{deadSources.Count} ölü EPG kaynağı silindi.";
+            Notify($"{deadSources.Count} ölü EPG kaynağı temizlendi.");
         }
 
         private async void UpdateAllEpg_Click(object sender, RoutedEventArgs e)
@@ -721,13 +984,12 @@ namespace StreamMesh.UI.Views
                     return;
                 }
 
-                var epgEng = new StreamMesh.Core.Media.EpgEngine();
+                var epgEng = new EpgEngine();
                 for (int i = 0; i < sources.Count; i++)
                 {
                     string src = sources[i];
                     int srcIdx = i + 1;
                     int srcTotal = sources.Count;
-
                     await Task.Run(async () =>
                     {
                         await epgEng.LoadEpgAsync(src, (msg, pct) =>
@@ -736,10 +998,7 @@ namespace StreamMesh.UI.Views
                             {
                                 if (EpgStatusText != null) EpgStatusText.Text = $"[{srcIdx}/{srcTotal}] {msg}";
                                 if (EpgProgressBar != null)
-                                {
-                                    double totalPct = ((srcIdx - 1) * 100.0 + pct) / srcTotal;
-                                    EpgProgressBar.Value = Math.Clamp(totalPct, 0, 100);
-                                }
+                                    EpgProgressBar.Value = Math.Clamp(((srcIdx - 1) * 100.0 + pct) / srcTotal, 0, 100);
                             });
                         });
                     });
@@ -747,33 +1006,19 @@ namespace StreamMesh.UI.Views
 
                 int totalCount = await _db.GetEpgProgramsCountAsync();
                 _db.SetSetting("LastAutoEpgUpdate", DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString());
-                if (EpgStatusText != null) EpgStatusText.Text = $"EPG güncellendi! Toplam {totalCount:N0} yayın akışı hazır.";
+                if (EpgStatusText != null) EpgStatusText.Text = $"EPG güncellendi. Toplam {totalCount:N0} program hazır.";
+                Notify($"EPG güncellendi ({totalCount:N0} program).");
             }
             catch (Exception ex)
             {
                 if (EpgStatusText != null) EpgStatusText.Text = $"Hata: {ex.Message}";
+                Notify($"EPG hatası: {ex.Message}", isError: true);
             }
             finally
             {
                 if (UpdateAllEpgBtn != null) UpdateAllEpgBtn.IsEnabled = true;
                 if (EpgProgressBar != null) EpgProgressBar.Visibility = Visibility.Collapsed;
             }
-        }
-
-        private void SaveSettings_Click(object sender, RoutedEventArgs e)
-        {
-            ViewModel.SaveSettings();
-            string audioNorm = AudioNormCheck.IsChecked == true ? "true" : "false";
-            string sharpen = VideoSharpenCheck.IsChecked == true ? "true" : "false";
-            bool tvMode = TvModeCheck.IsChecked == true;
-            _db.SetSetting("MpvCache", CachingBox.Text ?? "3500");
-            _db.SetSetting("MpvHwAccel", HwAccelCheck.IsChecked == true ? "true" : "false");
-            _db.SetSetting("AudioNormEnabled", audioNorm);
-            _db.SetSetting("VideoEnhanceEnabled", sharpen);
-            _db.SetSetting("MpvUserAgent", UserAgentBox.Text ?? "");
-            _db.SetSetting("TvMode", tvMode ? "true" : "false");
-            MainWindow.Instance?.ApplyTvModeSetting(tvMode);
-            System.Windows.MessageBox.Show("Ayarlar kaydedildi. Değişiklikler sonraki kanal açılışında uygulanacaktır.");
         }
 
         private void BrowseM3uFile_Click(object sender, RoutedEventArgs e)
@@ -784,9 +1029,7 @@ namespace StreamMesh.UI.Views
                 Filter = "Oynatma Listeleri (*.m3u;*.m3u8)|*.m3u;*.m3u8|Tüm Dosyalar (*.*)|*.*"
             };
             if (dlg.ShowDialog() == true)
-            {
                 M3uUrlBox.Text = dlg.FileName;
-            }
         }
 
         private async void AddSource_Click(object sender, RoutedEventArgs e)
@@ -807,23 +1050,12 @@ namespace StreamMesh.UI.Views
 
                 if (string.IsNullOrWhiteSpace(rawContent) || preScan.TotalEntries == 0)
                 {
-                    System.Windows.MessageBox.Show(
-                        "Belirtilen M3U kaynağı boş veya okunamadı. Adresi veya dosya yolunu kontrol edin.",
-                        "M3U Okuma Hatası",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Warning);
+                    Notify("Belirtilen M3U kaynağı boş veya okunamadı.", isWarning: true);
                     return;
                 }
 
-                var wizard = new StreamMesh.UI.Windows.M3uImportWizardWindow(url, preScan)
-                {
-                    Owner = Window.GetWindow(this)
-                };
-
-                if (wizard.ShowDialog() != true)
-                {
-                    return;
-                }
+                var wizard = new M3uImportWizardWindow(url, preScan) { Owner = Window.GetWindow(this) };
+                if (wizard.ShowDialog() != true) return;
 
                 if (AddM3uSourceBtn != null) AddM3uSourceBtn.Content = "Aktarılıyor...";
 
@@ -838,24 +1070,16 @@ namespace StreamMesh.UI.Views
 
                     await _db.SyncIncomingChannelsAsync(channels);
                     RefreshSourcesList();
-                    System.Windows.MessageBox.Show(
-                        $"{channels.Count:N0} temiz içerik analiz edilerek kütüphanenize eklendi.",
-                        "M3U Başarıyla Aktarıldı",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Information);
+                    Notify($"{channels.Count:N0} içerik kütüphaneye eklendi.");
                 }
                 else
                 {
-                    System.Windows.MessageBox.Show(
-                        "Liste analiz edildi fakat seçtiğiniz dil / 'und' filtresi kurallarına uyan yeni yayın bulunamadı. Kaynak kaydedilmedi.",
-                        "Bilgi",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Information);
+                    Notify("Filtre kurallarına uyan yeni yayın bulunamadı.", isWarning: true);
                 }
             }
             catch (Exception ex)
             {
-                System.Windows.MessageBox.Show($"M3U yüklenirken hata oluştu: {ex.Message}", "Hata", MessageBoxButton.OK, MessageBoxImage.Error);
+                Notify($"M3U yükleme hatası: {ex.Message}", isError: true);
             }
             finally
             {
@@ -873,7 +1097,7 @@ namespace StreamMesh.UI.Views
             {
                 _db.SetDefaultM3uSource(url);
                 RefreshSourcesList();
-                System.Windows.MessageBox.Show($"'{url}' başarıyla varsayılan yayın kaynağı olarak ayarlandı.", "Varsayılan Kaynak Güncellendi", MessageBoxButton.OK, MessageBoxImage.Information);
+                Notify("Varsayılan yayın kaynağı güncellendi.");
             }
         }
 
@@ -885,6 +1109,7 @@ namespace StreamMesh.UI.Views
                     return;
                 _db.RemoveM3uSource(url);
                 RefreshSourcesList();
+                Notify("Yayın kaynağı kaldırıldı.");
             }
         }
 
@@ -896,23 +1121,23 @@ namespace StreamMesh.UI.Views
 
         private async void ClearSources_Click(object sender, RoutedEventArgs e)
         {
-            if (System.Windows.MessageBox.Show("Tüm M3U ve EPG XML yayın kaynakları silinecek. Emin misiniz?", "🚨 Kaynakları Sil", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
+            if (System.Windows.MessageBox.Show("Tüm M3U ve EPG XML yayın kaynakları silinecek. Emin misiniz?", "Kaynakları Sil", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
             {
                 await _db.ClearAllSourcesAsync();
                 RefreshSourcesList();
                 RefreshEpgList();
-                System.Windows.MessageBox.Show("Tüm yayın ve EPG kaynakları silindi.", "Bilgi");
+                Notify("Tüm yayın ve EPG kaynakları silindi.");
             }
         }
 
         private async void ClearContents_Click(object sender, RoutedEventArgs e)
         {
-            if (System.Windows.MessageBox.Show("Tüm kanallar, filmler, diziler ve EPG yayın akışı verileri silinecek. Emin misiniz?", "🚨 İçerikleri Sil", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
+            if (System.Windows.MessageBox.Show("Tüm kanallar, filmler, diziler ve EPG yayın akışı verileri silinecek. Emin misiniz?", "İçerikleri Sil", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
             {
                 await _db.ClearAllContentsAsync();
                 RefreshSourcesList();
                 RefreshEpgList();
-                System.Windows.MessageBox.Show("Tüm kütüphane içerikleri silindi.", "Bilgi");
+                Notify("Tüm kütüphane içerikleri silindi.");
             }
         }
 
@@ -923,314 +1148,111 @@ namespace StreamMesh.UI.Views
             var allChannels = await _db.GetAllChannelsAsync();
             if (allChannels.Count == 0)
             {
-                System.Windows.MessageBox.Show("Test edilecek kanal bulunamadı.");
+                Notify("Test edilecek kanal bulunamadı.", isWarning: true);
                 return;
             }
 
             bool onlyUnverified = CheckOnlyUnverified.IsChecked == true;
             var channelsToTest = onlyUnverified ? allChannels.Where(c => !c.IsVerified).ToList() : allChannels;
-
             if (channelsToTest.Count == 0)
             {
-                System.Windows.MessageBox.Show("Test edilecek taranmamış kanal bulunamadı. (Tüm kanallar önceden taranmış ve doğrulanmış)");
+                Notify("Test edilecek taranmamış kanal bulunamadı.");
                 return;
             }
 
-            var groupedByHost = channelsToTest
-                .GroupBy(GetChannelHostKey)
-                .Select(g => new Queue<Channel>(g))
-                .ToList();
-
-            var interleavedChannels = new List<Channel>();
-            while (groupedByHost.Count > 0)
+            bool reportOnly = CheckReportOnly?.IsChecked == true;
+            if (!reportOnly)
             {
-                for (int i = groupedByHost.Count - 1; i >= 0; i--)
-                {
-                    var queue = groupedByHost[i];
-                    if (queue.Count > 0) interleavedChannels.Add(queue.Dequeue());
-                    if (queue.Count == 0) groupedByHost.RemoveAt(i);
-                }
+                var confirm = System.Windows.MessageBox.Show(
+                    $"{channelsToTest.Count:N0} kanal test edilecek ve erişilemeyenler KALICI olarak silinecek.\n\nDevam etmek istiyor musunuz?",
+                    "Silme Modu Onayı",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning);
+                if (confirm != MessageBoxResult.Yes) return;
             }
-            channelsToTest = interleavedChannels;
 
             int concurrency = 5;
             if (ComboConcurrency.SelectedItem is ComboBoxItem comboItem && comboItem.Content != null)
             {
-                string text = comboItem.Content.ToString() ?? "";
-                var match = System.Text.RegularExpressions.Regex.Match(text, @"\d+");
-                if (match.Success && int.TryParse(match.Value, out int parsed)) concurrency = Math.Max(1, parsed);
+                var match = System.Text.RegularExpressions.Regex.Match(comboItem.Content.ToString() ?? "", @"\d+");
+                if (match.Success && int.TryParse(match.Value, out int parsed)) concurrency = Math.Clamp(parsed, 1, 20);
             }
+
+            ValidationLevel level = ValidationLevel.Fast;
+            if (RadioDetailed.IsChecked == true) level = ValidationLevel.Detailed;
+            if (RadioFull.IsChecked == true) level = ValidationLevel.Full;
+            bool autoPurgeDead = !reportOnly && CheckFastDeadAccountPurge?.IsChecked == true;
 
             ViewModel.ValidationLogs.Clear();
             ValidationProgressBar.Value = 0;
             ValidationProgressBar.Maximum = channelsToTest.Count;
             StartValidationBtn.IsEnabled = false;
             StopValidationBtn.Visibility = Visibility.Visible;
-            _validationCts = new System.Threading.CancellationTokenSource();
+            _validationCts = new CancellationTokenSource();
 
-            ValidationLevel level = ValidationLevel.Fast;
-            if (RadioDetailed.IsChecked == true) level = ValidationLevel.Detailed;
-            if (RadioFull.IsChecked == true) level = ValidationLevel.Full;
-            bool autoPurgeDeadAccounts = CheckFastDeadAccountPurge?.IsChecked == true;
-
-            var startTime = DateTime.Now;
-            int totalToTest = channelsToTest.Count;
-            int processed = 0;
-            int online = 0;
-            int deleted = 0;
-            var deadChannelIds = new System.Collections.Concurrent.ConcurrentBag<string>();
-            var updatedChannels = new System.Collections.Concurrent.ConcurrentBag<Channel>();
-            var logQueue = new System.Collections.Concurrent.ConcurrentQueue<string>();
-
-            // Anında silme için thread-safe kuyruk
-            var deleteQueue = new System.Collections.Concurrent.ConcurrentQueue<string>();
-
-            // Hesap bazlı ardışık hata takibi (Ölü paket erken tespiti)
-            var accountFailureTracker = new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
-            var purgedAccountSignatures = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>();
-
-            ViewModel.ValidationLogs.Insert(0, $"{DateTime.Now:HH:mm:ss} - 🚀 Test başlatıldı: {totalToTest} kanal ({concurrency} iş parçacığı)");
-
-            var token = _validationCts.Token;
-
-            using var uiCts = new System.Threading.CancellationTokenSource();
-            var uiUpdaterTask = Task.Run(async () =>
-            {
-                while (!uiCts.Token.IsCancellationRequested)
-                {
-                    await Task.Delay(200).ConfigureAwait(false);
-                    var logItems = new List<string>();
-                    while (logQueue.TryDequeue(out var item)) logItems.Add(item);
-
-                    int curProcessed = processed;
-                    int curOnline = online;
-                    int curDeleted = deleted;
-                    int curRemaining = Math.Max(0, totalToTest - curProcessed);
-
-                    Dispatcher.Invoke(() =>
-                    {
-                        if (logItems.Count > 0)
-                        {
-                            foreach (var item in logItems) ViewModel.ValidationLogs.Insert(0, item);
-                            while (ViewModel.ValidationLogs.Count > 500) ViewModel.ValidationLogs.RemoveAt(ViewModel.ValidationLogs.Count - 1);
-                        }
-
-                        ValidationProgressBar.Value = curProcessed;
-                        var elapsed = DateTime.Now - startTime;
-                        double avgMs = curProcessed > 0 ? elapsed.TotalMilliseconds / curProcessed : 0;
-                        var remaining = curProcessed > 0 ? TimeSpan.FromMilliseconds((avgMs * curRemaining) / concurrency) : TimeSpan.Zero;
-
-                        ValidationHealthyText.Text = $"✅ Sağlam: {curOnline}";
-                        ValidationDeletedText.Text = $"🗑️ Silinen (Bozuk): {curDeleted}";
-                        ValidationPendingText.Text = $"⏳ Kalan: {curRemaining}";
-                        ValidationTotalText.Text = $"(Toplam: {totalToTest})";
-                        ValidationTimeText.Text = $"Geçen: {elapsed:mm\\:ss} / Kalan: {remaining:mm\\:ss}";
-                    });
-                }
-            });
-
-            // Arka planda bozuk bulunan kanalları veri tabanından anında silen iş parçacığı
-            var deleteWorkerTask = Task.Run(async () =>
-            {
-                while (!uiCts.Token.IsCancellationRequested || !deleteQueue.IsEmpty)
-                {
-                    var batchToDelete = new List<string>();
-                    while (batchToDelete.Count < 20 && deleteQueue.TryDequeue(out var deadId))
-                    {
-                        batchToDelete.Add(deadId);
-                    }
-
-                    if (batchToDelete.Count > 0)
-                    {
-                        try
-                        {
-                            DatabaseEngine.SuppressEvents = true;
-                            await _db.DeleteChannelsAsync(batchToDelete).ConfigureAwait(false);
-                        }
-                        catch (Exception ex)
-                        {
-                            LogService.LogWarning($"Validation delete batch failed: {ex.Message}");
-                        }
-                        finally
-                        {
-                            DatabaseEngine.SuppressEvents = false;
-                        }
-                    }
-                    else
-                    {
-                        await Task.Delay(150).ConfigureAwait(false);
-                    }
-                }
-            });
+            string modeLabel = reportOnly ? "Rapor Modu (Silme Kapalı)" : "Temizleme Modu";
+            ViewModel.ValidationLogs.Insert(0, $"{DateTime.Now:HH:mm:ss} - Test başladı ({modeLabel}): {channelsToTest.Count} kanal, {concurrency}x");
 
             try
             {
-                await Task.Run(async () =>
-                {
-                    using var globalSemaphore = new System.Threading.SemaphoreSlim(concurrency, concurrency);
-                    var hostLocks = new System.Collections.Concurrent.ConcurrentDictionary<string, System.Threading.SemaphoreSlim>();
-                    var urlCache = new System.Collections.Concurrent.ConcurrentDictionary<string, StreamMesh.Core.Utils.ValidationResult>();
-
-                    var tasks = channelsToTest.Select(async ch =>
+                var summary = await StreamValidationCoordinator.RunAsync(
+                    channelsToTest,
+                    level,
+                    concurrency,
+                    reportOnly,
+                    autoPurgeDead,
+                    progress =>
                     {
-                        if (token.IsCancellationRequested) return;
-                        string targetUrl = ch.GetOrderedUrlList().FirstOrDefault() ?? ch.GetUrlList().FirstOrDefault() ?? "";
-                        var accInfo = IptvAccountHelper.ParseAccountFromUrl(targetUrl);
-
-                        // Eğer bu IPTV paketi zaten ölü olarak tespit edilip komple silindiyse, kanalı atla
-                        if (accInfo != null && purgedAccountSignatures.ContainsKey(accInfo.SignatureKey))
+                        Dispatcher.InvokeAsync(() =>
                         {
-                            System.Threading.Interlocked.Increment(ref processed);
-                            return;
-                        }
-
-                        string hostKey = GetChannelHostKey(ch);
-                        var hostSemaphore = hostLocks.GetOrAdd(hostKey, _ => new System.Threading.SemaphoreSlim(1, 1));
-
-                        await globalSemaphore.WaitAsync(token).ConfigureAwait(false);
-                        try
-                        {
-                            if (token.IsCancellationRequested) return;
-
-                            if (accInfo != null && purgedAccountSignatures.ContainsKey(accInfo.SignatureKey))
+                            if (progress.NewLogs.Count > 0)
                             {
-                                return;
+                                foreach (var line in progress.NewLogs) ViewModel.ValidationLogs.Insert(0, line);
+                                while (ViewModel.ValidationLogs.Count > 400) ViewModel.ValidationLogs.RemoveAt(ViewModel.ValidationLogs.Count - 1);
                             }
+                            ValidationProgressBar.Value = progress.Processed;
+                            ValidationHealthyText.Text = $"Sağlam: {progress.Online}";
+                            ValidationDeletedText.Text = reportOnly ? $"Sorunlu: {progress.Offline}" : $"Silinen: {progress.Offline}";
+                            ValidationPendingText.Text = $"Kalan: {Math.Max(0, progress.Total - progress.Processed)}";
+                            ValidationTotalText.Text = $"(Toplam: {progress.Total})";
+                            ValidationTimeText.Text = $"Geçen: {progress.Elapsed:mm\\:ss} / Kalan: {progress.EstimatedRemaining:mm\\:ss}";
+                        });
+                    },
+                    _validationCts.Token);
 
-                            StreamMesh.Core.Utils.ValidationResult result;
-                            if (!string.IsNullOrEmpty(targetUrl) && urlCache.TryGetValue(targetUrl, out var cachedResult))
-                            {
-                                result = cachedResult;
-                            }
-                            else
-                            {
-                                await hostSemaphore.WaitAsync(token).ConfigureAwait(false);
-                                try
-                                {
-                                    if (token.IsCancellationRequested) return;
-                                    using var validator = new StreamValidator();
-                                    result = await validator.ValidateAsync(ch, level, null, token).ConfigureAwait(false);
-                                    if (!string.IsNullOrEmpty(targetUrl)) urlCache[targetUrl] = result;
-                                }
-                                finally { hostSemaphore.Release(); }
-                            }
-
-                            if (result.IsOnline)
-                            {
-                                System.Threading.Interlocked.Increment(ref online);
-                                ch.IsVerified = true;
-                                updatedChannels.Add(ch);
-                                logQueue.Enqueue($"{DateTime.Now:HH:mm:ss} - ✅ {ch.PrimaryName} Sağlam ({result.Status})");
-
-                                // Başarılı olunca sayaç sıfırlansın
-                                if (accInfo != null) accountFailureTracker[accInfo.SignatureKey] = 0;
-                            }
-                            else
-                            {
-                                ch.IsVerified = false;
-                                deadChannelIds.Add(ch.Id);
-                                System.Threading.Interlocked.Increment(ref deleted);
-                                // Bozuk kanalı anında silinmek üzere kuyruğa ekle
-                                deleteQueue.Enqueue(ch.Id);
-                                logQueue.Enqueue($"{DateTime.Now:HH:mm:ss} - 🗑️ {ch.PrimaryName} SİLİNDİ ({result.Status})");
-
-                                // Ölü Hesap / Paket Tespiti: Aynı hesap ardışık 3 kez başarısız olursa paketi komple sil
-                                if (autoPurgeDeadAccounts && accInfo != null && !string.IsNullOrEmpty(accInfo.Username))
-                                {
-                                    int failCount = accountFailureTracker.AddOrUpdate(accInfo.SignatureKey, 1, (_, count) => count + 1);
-                                    if (failCount >= 3 && purgedAccountSignatures.TryAdd(accInfo.SignatureKey, 1))
-                                    {
-                                        logQueue.Enqueue($"{DateTime.Now:HH:mm:ss} - ⚡ ÖLÜ HESAP TESPİT EDİLDİ: '{accInfo.Username}' (@{accInfo.HostWithPort}) ardışık {failCount} başarısız oldu. Kalan tüm kanalları tek seferde komple temizleniyor...");
-
-                                        _ = Task.Run(async () =>
-                                        {
-                                            try
-                                            {
-                                                var purgeRes = await IptvAccountHelper.PurgeAccountFromDatabaseAsync(accInfo, allChannels);
-                                                logQueue.Enqueue($"{DateTime.Now:HH:mm:ss} - 🚀 ÖLÜ HESAP TEMİZLENDİ: '{accInfo.Username}' paketine ait {purgeRes.TotalUrlsRemoved} link ({purgeRes.ChannelsDeletedEntirely} kanal) tek tıkla komple silindi!");
-                                            }
-                                            catch (Exception ex)
-                                            {
-                                                LogService.LogWarning($"Auto-purge failed for account {accInfo.Username}: {ex.Message}");
-                                            }
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                        catch (OperationCanceledException) { }
-                        catch { }
-                        finally
-                        {
-                            System.Threading.Interlocked.Increment(ref processed);
-                            globalSemaphore.Release();
-                        }
-                    });
-                    await Task.WhenAll(tasks).ConfigureAwait(false);
-                });
+                string finishMsg = reportOnly
+                    ? $"Rapor tamamlandı: {summary.Online} sağlam, {summary.Offline} sorunlu kanal bulundu (hiçbir kanal silinmedi)."
+                    : $"Doğrulama tamamlandı: {summary.Online} sağlam kanal korundu, {summary.Deleted} ölü kanal silindi.";
+                ViewModel.ValidationLogs.Insert(0, $"{DateTime.Now:HH:mm:ss} - {finishMsg}");
+                Notify(finishMsg);
+            }
+            catch (Exception ex)
+            {
+                LogService.LogError("SettingsView.StartValidation_Click error", ex);
+                Notify($"Doğrulama hatası: {ex.Message}", isError: true);
             }
             finally
             {
-                uiCts.Cancel();
-                try { await uiUpdaterTask; } catch { }
-                try { await deleteWorkerTask; } catch { }
-
-                // Sağlam ve güncellenen kanalları kaydet
-                if (updatedChannels.Count > 0)
-                {
-                    DatabaseEngine.SuppressEvents = true;
-                    try { await _db.SaveChannelsBatchAsync(updatedChannels.ToList()); } finally { DatabaseEngine.SuppressEvents = false; }
-                }
-
-                // Arayüz listelerini tazelemek için veri tabanı güncellemesini bildir
-                DatabaseEngine.NotifyDatabaseUpdated();
-
-                Dispatcher.Invoke(() => {
-                    ValidationHealthyText.Text = $"✅ Sağlam: {online}";
-                    ValidationDeletedText.Text = $"🗑️ Silinen (Bozuk): {deleted}";
-                    ValidationPendingText.Text = $"⏳ Kalan: 0";
-                    ValidationTotalText.Text = $"(Toplam: {totalToTest})";
-                    ViewModel.ValidationLogs.Insert(0, $"{DateTime.Now:HH:mm:ss} - 🎉 İşlem tamamlandı. {online} sağlam kanal doğrulandı, {deleted} bozuk kanal kütüphaneden silindi.");
-                    StartValidationBtn.IsEnabled = true;
-                    StopValidationBtn.Visibility = Visibility.Collapsed;
-                });
+                _validationCts?.Dispose();
                 _validationCts = null;
+                StartValidationBtn.IsEnabled = true;
+                StopValidationBtn.Visibility = Visibility.Collapsed;
             }
         }
 
         private void StopValidation_Click(object sender, RoutedEventArgs e) => _validationCts?.Cancel();
-
-        private static string GetChannelHostKey(Channel ch)
-        {
-            string url = ch.GetUrlList().FirstOrDefault() ?? "";
-            if (string.IsNullOrWhiteSpace(url)) return "unknown";
-            try { var uri = new Uri(url); return uri.Host.ToLowerInvariant(); } catch { return "unknown"; }
-        }
 
         #region Plugins & Modules Handlers
 
         private void TogglePluginCheckBox_Click(object sender, RoutedEventArgs e)
         {
             if (sender is CheckBox cb && cb.Tag is IPlugin plugin)
-            {
                 ViewModel.TogglePlugin(plugin);
-            }
         }
 
-        private void ToggleSelectedPlugin_Click(object sender, RoutedEventArgs e)
-        {
-            ViewModel.TogglePlugin(ViewModel.SelectedPlugin);
-        }
-
-        private void SavePluginSettings_Click(object sender, RoutedEventArgs e)
-        {
-            ViewModel.SaveSelectedPluginSettings();
-        }
-
-        private void ResetPluginSettings_Click(object sender, RoutedEventArgs e)
-        {
-            ViewModel.ResetSelectedPluginSettings();
-        }
+        private void ToggleSelectedPlugin_Click(object sender, RoutedEventArgs e) => ViewModel.TogglePlugin(ViewModel.SelectedPlugin);
+        private void SavePluginSettings_Click(object sender, RoutedEventArgs e) => ViewModel.SaveSelectedPluginSettings();
+        private void ResetPluginSettings_Click(object sender, RoutedEventArgs e) => ViewModel.ResetSelectedPluginSettings();
 
         private async void ExecuteSelectedPluginAction_Click(object sender, RoutedEventArgs e)
         {
@@ -1243,7 +1265,7 @@ namespace StreamMesh.UI.Views
                 {
                     if (!aiPlugin.IsEnabled)
                     {
-                        ViewModel.PluginActionFeedback = "⚠️ Birleşik Medya Zekâsı eklentisi devre dışı. Önce eklentiyi etkinleştirin.";
+                        ViewModel.PluginActionFeedback = "Birleşik Medya Zekâsı eklentisi devre dışı. Önce etkinleştirin.";
                         return;
                     }
 
@@ -1254,28 +1276,20 @@ namespace StreamMesh.UI.Views
                     }
                     else
                     {
-                        ViewModel.PluginActionFeedback = "🔍 Kütüphane çevrimdışı Medya Zekâsı ile analiz ediliyor, lütfen bekleyin...";
+                        ViewModel.PluginActionFeedback = "Kütüphane çevrimdışı Medya Zekâsı ile analiz ediliyor...";
                         try
                         {
                             var report = await Core.Media.Ai.MediaIntelligenceEngine.Instance.AnalyzeLibraryAsync();
-                            var preview = new StreamMesh.UI.Windows.AiClassificationPreviewWindow(report)
-                            {
-                                Owner = Window.GetWindow(this)
-                            };
+                            var preview = new AiClassificationPreviewWindow(report) { Owner = Window.GetWindow(this) };
                             bool? applied = preview.ShowDialog();
-                            if (applied == true)
-                            {
-                                ViewModel.PluginActionFeedback = $"✅ Onaylanan değişiklikler uygulandı (Güncellenen: {preview.AppliedUpdatedCount:N0}, Temizlenen: {preview.AppliedDeletedCount:N0}).";
-                            }
-                            else
-                            {
-                                ViewModel.PluginActionFeedback = $"ℹ️ Analiz tamamlandı ({report.Changes.Count:N0} öneri görüntülendi).";
-                            }
+                            ViewModel.PluginActionFeedback = applied == true
+                                ? $"Değişiklikler uygulandı (Güncellenen: {preview.AppliedUpdatedCount:N0}, Temizlenen: {preview.AppliedDeletedCount:N0})."
+                                : $"Analiz tamamlandı ({report.Changes.Count:N0} öneri görüntülendi).";
                             ViewModel.RefreshSelectedPluginDetails();
                         }
                         catch (Exception ex)
                         {
-                            ViewModel.PluginActionFeedback = $"❌ Analiz hatası: {ex.Message}";
+                            ViewModel.PluginActionFeedback = $"Analiz hatası: {ex.Message}";
                         }
                     }
                 }
@@ -1283,9 +1297,7 @@ namespace StreamMesh.UI.Views
             }
 
             if (ViewModel.SelectedPlugin.Id is "web_streaming_hub" or "geil_to_provider" or "hdfilmcehennemi_site" or "diziyou_site" or "artidijitalmedya_site")
-            {
                 ViewModel.SaveSelectedPluginSettings();
-            }
 
             string defaultAction = ViewModel.SelectedPlugin.Id switch
             {
@@ -1318,10 +1330,7 @@ namespace StreamMesh.UI.Views
             if (sender is Button btn && btn.Tag is string siteId && !string.IsNullOrWhiteSpace(siteId))
             {
                 ViewModel.SaveSelectedPluginSettings();
-                await ViewModel.ExecuteSelectedPluginActionAsync("SyncSingleSite", new Dictionary<string, object>
-                {
-                    ["siteId"] = siteId
-                });
+                await ViewModel.ExecuteSelectedPluginActionAsync("SyncSingleSite", new Dictionary<string, object> { ["siteId"] = siteId });
             }
         }
 
@@ -1340,33 +1349,13 @@ namespace StreamMesh.UI.Views
         private async void RemoveCustomWebSite_Click(object sender, RoutedEventArgs e)
         {
             if (sender is Button btn && btn.Tag is string siteId && !string.IsNullOrWhiteSpace(siteId))
-            {
-                await ViewModel.ExecuteSelectedPluginActionAsync("RemoveCustomSite", new Dictionary<string, object>
-                {
-                    ["siteId"] = siteId
-                });
-            }
+                await ViewModel.ExecuteSelectedPluginActionAsync("RemoveCustomSite", new Dictionary<string, object> { ["siteId"] = siteId });
         }
 
-        private async void ClearDeadQuarantineAction_Click(object sender, RoutedEventArgs e)
-        {
-            await ViewModel.ExecuteSelectedPluginActionAsync("ClearDeadQuarantine");
-        }
-
-        private async void ClearLogoCacheAction_Click(object sender, RoutedEventArgs e)
-        {
-            await ViewModel.ExecuteSelectedPluginActionAsync("ClearLogoCache");
-        }
-
-        private async void BroadcastSsdpAction_Click(object sender, RoutedEventArgs e)
-        {
-            await ViewModel.ExecuteSelectedPluginActionAsync("BroadcastNow");
-        }
-
-        private async void SyncIptvOrgAction_Click(object sender, RoutedEventArgs e)
-        {
-            await ViewModel.ExecuteSelectedPluginActionAsync("SyncIptvOrg");
-        }
+        private async void ClearDeadQuarantineAction_Click(object sender, RoutedEventArgs e) => await ViewModel.ExecuteSelectedPluginActionAsync("ClearDeadQuarantine");
+        private async void ClearLogoCacheAction_Click(object sender, RoutedEventArgs e) => await ViewModel.ExecuteSelectedPluginActionAsync("ClearLogoCache");
+        private async void BroadcastSsdpAction_Click(object sender, RoutedEventArgs e) => await ViewModel.ExecuteSelectedPluginActionAsync("BroadcastNow");
+        private async void SyncIptvOrgAction_Click(object sender, RoutedEventArgs e) => await ViewModel.ExecuteSelectedPluginActionAsync("SyncIptvOrg");
 
         private async void TestOllamaAction_Click(object sender, RoutedEventArgs e)
         {
@@ -1374,20 +1363,9 @@ namespace StreamMesh.UI.Views
             await ViewModel.ExecuteSelectedPluginActionAsync("TestOllama");
         }
 
-        private async void RollbackAiAction_Click(object sender, RoutedEventArgs e)
-        {
-            await ViewModel.ExecuteSelectedPluginActionAsync("Rollback");
-        }
-
-        private void EnableAllPlugins_Click(object sender, RoutedEventArgs e)
-        {
-            ViewModel.EnableAllPlugins();
-        }
-
-        private void DisableAllPlugins_Click(object sender, RoutedEventArgs e)
-        {
-            ViewModel.DisableAllPlugins();
-        }
+        private async void RollbackAiAction_Click(object sender, RoutedEventArgs e) => await ViewModel.ExecuteSelectedPluginActionAsync("Rollback");
+        private void EnableAllPlugins_Click(object sender, RoutedEventArgs e) => ViewModel.EnableAllPlugins();
+        private void DisableAllPlugins_Click(object sender, RoutedEventArgs e) => ViewModel.DisableAllPlugins();
 
         #endregion
     }

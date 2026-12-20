@@ -28,6 +28,29 @@ namespace StreamMesh.Core.Database.Repositories
 
         public Task<List<Channel>> GetLightweightChannelsAsync() => GetChannelsInternalAsync(lightweight: true);
 
+        public async Task<List<string>> GetExistingStreamUrlsAsync()
+        {
+            var urls = new List<string>();
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                await connection.OpenAsync().ConfigureAwait(false);
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = "SELECT Url FROM Channels WHERE Url IS NOT NULL AND Url != ''";
+                using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
+                while (await reader.ReadAsync().ConfigureAwait(false))
+                {
+                    if (!reader.IsDBNull(0))
+                        urls.Add(reader.GetString(0));
+                }
+            }
+            catch (Exception ex)
+            {
+                LogService.LogError("ChannelRepository.GetExistingStreamUrlsAsync failed", ex);
+            }
+            return urls;
+        }
+
         private async Task<List<Channel>> GetChannelsInternalAsync(bool lightweight)
         {
             var list = new List<Channel>();

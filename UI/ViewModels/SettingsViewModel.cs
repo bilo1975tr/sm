@@ -33,12 +33,9 @@ namespace StreamMesh.UI.ViewModels
         {
             "Tümü",
             "Yayın & Oynatıcı",
-            "Medya & Çalma",
-            "Ağ & Paylaşım",
-            "Veri & Rehber",
-            "Veri & Senkron",
+            "Veri & Web Kaynakları",
             "Meta Veri",
-            "Sistem & Bakım"
+            "Ağ & Sistem"
         };
 
         private IPlugin? _selectedPlugin;
@@ -285,7 +282,8 @@ namespace StreamMesh.UI.ViewModels
                                      p.Id.ToLowerInvariant().Contains(search) ||
                                      p.Category.ToLowerInvariant().Contains(search);
 
-                bool matchesCategory = category == "Tümü" || string.Equals(p.Category, category, StringComparison.OrdinalIgnoreCase);
+                bool matchesCategory = category == "Tümü" ||
+                                       string.Equals(NormalizePluginCategory(p.Category), category, StringComparison.OrdinalIgnoreCase);
 
                 return matchesSearch && matchesCategory;
             }).ToList();
@@ -301,6 +299,18 @@ namespace StreamMesh.UI.ViewModels
                 SelectedPlugin = DisplayedPlugins[0];
             }
             RefreshCounters();
+        }
+
+        private static string NormalizePluginCategory(string? raw)
+        {
+            return (raw ?? "").Trim() switch
+            {
+                "Yayın & Oynatıcı" or "Medya & Çalma" => "Yayın & Oynatıcı",
+                "Veri & Rehber" or "Veri & Senkron" => "Veri & Web Kaynakları",
+                "Meta Veri" => "Meta Veri",
+                "Ağ & Paylaşım" or "Sistem & Bakım" => "Ağ & Sistem",
+                _ => "Ağ & Sistem"
+            };
         }
 
         public void RefreshSelectedPluginDetails()
@@ -617,7 +627,15 @@ namespace StreamMesh.UI.ViewModels
             if (success)
             {
                 string cleanHost = IptvAccountHelper.ExtractHostAndPort(account.ServerUrl);
-                System.Windows.MessageBox.Show($"'{account.Name}' sağlayıcısının XMLTV EPG adresi başarıyla EPG Rehberine eklendi ve yenileniyor.\n\nEPG Adresi: http://{cleanHost}/xmltv.php?username={account.Username}&password=***", "EPG Kaynağı Eklendi", MessageBoxButton.OK, MessageBoxImage.Information);
+                var mainWin = System.Windows.Application.Current?.MainWindow as StreamMesh.UI.Windows.MainWindow;
+                if (mainWin != null)
+                {
+                    mainWin.ShowToast($"'{account.Name}' EPG kaynağı eklendi ({cleanHost}).");
+                }
+                else
+                {
+                    System.Windows.MessageBox.Show($"'{account.Name}' sağlayıcısının XMLTV EPG adresi EPG Rehberine eklendi.\n\nEPG Adresi: http://{cleanHost}/xmltv.php?username={account.Username}&password=***", "EPG Kaynağı Eklendi", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
             }
             else
             {

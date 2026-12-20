@@ -40,20 +40,24 @@
                         </Canvas>
                     </Viewbox>
 
-                    <RadioButton x:Name="NavEpgBtn" GroupName="MainRailNav" Style="{StaticResource NavButtonStyle}" Click="Nav_Click" Tag="EpgGuide" ToolTip="Canlı TV ve EPG Rehberi">
+                    <RadioButton x:Name="NavHomeBtn" GroupName="MainRailNav" Style="{StaticResource NavButtonStyle}" IsChecked="True" Click="Nav_Click" Tag="Home" ToolTip="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[NavLibrary]}">
+                        <Path Data="{StaticResource GeoHome}" Fill="{Binding RelativeSource={RelativeSource AncestorType=RadioButton}, Path=Foreground}" Width="18" Height="18" Stretch="Uniform"/>
+                    </RadioButton>
+
+                    <RadioButton x:Name="NavLiveTvBtn" GroupName="MainRailNav" Style="{StaticResource NavButtonStyle}" Click="Nav_Click" Tag="TV" ToolTip="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[NavLiveTv]}">
                         <Path Data="{StaticResource GeoAntenna}" Fill="{Binding RelativeSource={RelativeSource AncestorType=RadioButton}, Path=Foreground}" Width="18" Height="18" Stretch="Uniform"/>
                     </RadioButton>
 
-                    <RadioButton x:Name="NavMoviesBtn" GroupName="MainRailNav" Style="{StaticResource NavButtonStyle}" Click="Nav_Click" Tag="Movies" ToolTip="Filmler">
+                    <RadioButton x:Name="NavMoviesBtn" GroupName="MainRailNav" Style="{StaticResource NavButtonStyle}" Click="Nav_Click" Tag="Movies" ToolTip="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[Home_Movies]}">
                         <Path Data="{StaticResource GeoMovie}" Fill="{Binding RelativeSource={RelativeSource AncestorType=RadioButton}, Path=Foreground}" Width="18" Height="18" Stretch="Uniform"/>
                     </RadioButton>
 
-                    <RadioButton x:Name="NavSeriesBtn" GroupName="MainRailNav" Style="{StaticResource NavButtonStyle}" Click="Nav_Click" Tag="Series" ToolTip="Diziler">
+                    <RadioButton x:Name="NavSeriesBtn" GroupName="MainRailNav" Style="{StaticResource NavButtonStyle}" Click="Nav_Click" Tag="Series" ToolTip="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[Home_Series]}">
                         <Path Data="{StaticResource GeoTv}" Fill="{Binding RelativeSource={RelativeSource AncestorType=RadioButton}, Path=Foreground}" Width="18" Height="18" Stretch="Uniform"/>
                     </RadioButton>
 
-                    <RadioButton x:Name="NavHomeBtn" GroupName="MainRailNav" Style="{StaticResource NavButtonStyle}" IsChecked="True" Click="Nav_Click" Tag="Home" ToolTip="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[NavLibrary]}">
-                        <Path Data="{StaticResource GeoHome}" Fill="{Binding RelativeSource={RelativeSource AncestorType=RadioButton}, Path=Foreground}" Width="18" Height="18" Stretch="Uniform"/>
+                    <RadioButton x:Name="NavEpgBtn" GroupName="MainRailNav" Style="{StaticResource NavButtonStyle}" Click="Nav_Click" Tag="EpgGuide" ToolTip="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[NavEpg]}">
+                        <Path Data="{StaticResource GeoSources}" Fill="{Binding RelativeSource={RelativeSource AncestorType=RadioButton}, Path=Foreground}" Width="17" Height="17" Stretch="Uniform"/>
                     </RadioButton>
 
                     <RadioButton x:Name="NavSearchBtn" GroupName="MainRailNav" Style="{StaticResource NavButtonStyle}" Click="Nav_Click" Tag="AceSearch" ToolTip="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[GlobalSearch]}">
@@ -63,15 +67,15 @@
                     <RadioButton x:Name="NavPlayerBtn" GroupName="MainRailNav" Style="{StaticResource NavButtonStyle}" Click="Nav_Click" Tag="Player" ToolTip="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[NavPlayer]}">
                         <Path Data="{StaticResource GeoPlay}" Fill="{Binding RelativeSource={RelativeSource AncestorType=RadioButton}, Path=Foreground}" Width="16" Height="16" Stretch="Uniform"/>
                     </RadioButton>
-
-                    <RadioButton x:Name="NavSettingsBtn" GroupName="MainRailNav" Style="{StaticResource NavButtonStyle}" Click="Nav_Click" Tag="Settings" ToolTip="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[NavSettings]}">
-                        <Path Data="{StaticResource GeoSettings}" Fill="{Binding RelativeSource={RelativeSource AncestorType=RadioButton}, Path=Foreground}" Width="18" Height="18" Stretch="Uniform"/>
-                    </RadioButton>
                 </StackPanel>
 
-                <!-- Bottom Version & Exit -->
+                <!-- Bottom Settings, Version & Exit -->
                 <StackPanel Grid.Row="2" HorizontalAlignment="Center">
-                    <TextBlock x:Name="CurrentVersionBadge" Text="{Binding Version, StringFormat='v{0}'}" Foreground="#64748B" FontSize="9.5" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,0,0,8" ToolTip="StreamMesh Sürümü"/>
+                    <RadioButton x:Name="NavSettingsBtn" GroupName="MainRailNav" Style="{StaticResource NavButtonStyle}" Click="Nav_Click" Tag="Settings" ToolTip="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[NavSettings]}" Margin="0,0,0,6">
+                        <Path Data="{StaticResource GeoSettings}" Fill="{Binding RelativeSource={RelativeSource AncestorType=RadioButton}, Path=Foreground}" Width="18" Height="18" Stretch="Uniform"/>
+                    </RadioButton>
+
+                    <TextBlock x:Name="CurrentVersionBadge" Text="{Binding Version, StringFormat='v{0}'}" Foreground="#64748B" FontSize="9.5" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,0,0,6" ToolTip="StreamMesh Sürümü"/>
 
                     <Button Click="ExitApp_Click" Width="38" Height="38" Background="Transparent" BorderThickness="0" Cursor="Hand" ToolTip="Uygulamadan Çık">
                         <Button.Template>
@@ -95,22 +99,31 @@
         <Grid Grid.Column="1" Background="#0F131C">
             <ContentControl x:Name="MainContent" />
 
-            <!-- Top Center-Right Update Notification Pill (Only visible when update available) -->
-            <StackPanel x:Name="TopOverlay" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,12,0,0" Panel.ZIndex="1000">
+            <!-- Top Right Compact Update Notification (Only visible when update available) -->
+            <StackPanel x:Name="TopOverlay" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,12,18,0" Panel.ZIndex="1000">
                 <Button x:Name="UpdateBadgeButton" 
                         Click="UpdateBadge_Click" 
                         Visibility="Collapsed" 
                         Background="#DC2626" Foreground="White" FontWeight="SemiBold" FontSize="11.5" 
-                        Padding="12,5" Cursor="Hand" BorderThickness="0"
+                        Padding="12,6" Cursor="Hand" BorderThickness="0"
                         ToolTip="Yeni sürüm yayınlandı! Tıklayarak otomatik güncelleyin.">
                     <Button.Resources>
                         <Style TargetType="Border">
                             <Setter Property="CornerRadius" Value="6"/>
                         </Style>
                     </Button.Resources>
-                    <TextBlock x:Name="UpdateBadgeText" Text="Yeni Güncelleme Var — Tıkla ve Güncelle"/>
+                    <TextBlock x:Name="UpdateBadgeText" Text="{Binding UpdateMessage}"/>
                 </Button>
             </StackPanel>
+
+            <!-- Non-blocking Bottom-Right Toast Notification -->
+            <Border x:Name="GlobalToastBorder"
+                    HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                    Margin="0,0,22,22" Padding="16,11" MaxWidth="420"
+                    CornerRadius="8" Background="#065F46" BorderBrush="#10B981" BorderThickness="1"
+                    Visibility="Collapsed" Panel.ZIndex="1100" IsHitTestVisible="False">
+                <TextBlock x:Name="GlobalToastText" Text="" Foreground="#ECFDF5" FontSize="12.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            </Border>
         </Grid>
     </Grid>
 </Window>

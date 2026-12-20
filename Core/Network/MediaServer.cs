@@ -230,35 +230,62 @@ namespace StreamMesh.Core.Network
                     // Access Denied (Win32 Error 5 / ERROR_ACCESS_DENIED) -> URL ACL restriction for wildcard / LAN IP
                     LogService.LogWarning($"MediaServer: Wildcard/LAN prefix binding hit Windows HTTP.sys URL ACL restrictions on port {_port}. Falling back to localhost/127.0.0.1.");
 
-                    // Localhost fallback
-                    try
+                    // Localhost fallback: try localhost+127.0.0.1, then 127.0.0.1-only, then alternate port
+                    bool fallbackStarted = false;
+                    string[][] fallbackPrefixSets =
                     {
-                        if (_listener != null)
+                        new[] { $"http://localhost:{_port}/", $"http://127.0.0.1:{_port}/" },
+                        new[] { $"http://127.0.0.1:{_port}/" }
+                    };
+
+                    foreach (var prefixes in fallbackPrefixSets)
+                    {
+                        try
                         {
-                            try { _listener.Close(); } catch { }
+                            if (_listener != null)
+                            {
+                                try { _listener.Close(); } catch { }
+                            }
+
+                            _listener = new HttpListener();
+                            foreach (var prefix in prefixes) _listener.Prefixes.Add(prefix);
+
+                            _listener.Start();
+                            _isRunning = true;
+                            IsLanAccessible = false;
+                            BindingMode = "Sadece Bu Bilgisayar (Localhost - Güvenlik Duvarı Engelli)";
+                            Task.Run(ListenLoop);
+                            LogService.LogInfo($"MediaServer: Started in fallback mode on Port: {_port} [Bound to: {string.Join(", ", prefixes)}].");
+                            fallbackStarted = true;
+                            break;
                         }
-
-                        _listener = new HttpListener();
-                        _listener.Prefixes.Add($"http://localhost:{_port}/");
-                        _listener.Prefixes.Add($"http://127.0.0.1:{_port}/");
-
-                        _listener.Start();
-                        _isRunning = true;
-                        IsLanAccessible = false;
-                        BindingMode = "Sadece Bu Bilgisayar (Localhost - Güvenlik Duvarı Engelli)";
-                        Task.Run(ListenLoop);
-                        LogService.LogInfo($"MediaServer: Started in fallback mode on Port: {_port} [Bound to: localhost, 127.0.0.1].");
-                        return true;
+                        catch (HttpListenerException fallbackEx) when (fallbackEx.ErrorCode == 5 || fallbackEx.NativeErrorCode == 5)
+                        {
+                            LogService.LogWarning($"MediaServer: Fallback prefix [{string.Join(", ", prefixes)}] blocked by URL ACL on port {_port}.");
+                        }
+                        catch (HttpListenerException fallbackEx) when (fallbackEx.ErrorCode == 183 || fallbackEx.ErrorCode == 32 || fallbackEx.ErrorCode == 48 || fallbackEx.NativeErrorCode == 183 || fallbackEx.NativeErrorCode == 32 || fallbackEx.NativeErrorCode == 48)
+                        {
+                            LogService.LogWarning($"MediaServer: Port {_port} in use during fallback ({fallbackEx.Message}).");
+                            break;
+                        }
+                        catch (Exception fallbackEx)
+                        {
+                            LogService.LogError($"MediaServer Start Localhost Fallback Error (Win32/Ex: {fallbackEx.Message})", fallbackEx);
+                            break;
+                        }
                     }
-                    catch (HttpListenerException fallbackEx) when (fallbackEx.ErrorCode == 183 || fallbackEx.ErrorCode == 32 || fallbackEx.ErrorCode == 48 || fallbackEx.NativeErrorCode == 183 || fallbackEx.NativeErrorCode == 32 || fallbackEx.NativeErrorCode == 48)
+
+                    if (fallbackStarted) return true;
+
+                    attempts++;
+                    _port = basePort + attempts;
+                    if (attempts < maxAttempts)
                     {
-                        attempts++;
-                        _port = basePort + attempts;
-                        LogService.LogWarning($"MediaServer: Port in use, retrying on port {_port} (attempt {attempts}/{maxAttempts})...");
+                        LogService.LogWarning($"MediaServer: Retrying localhost binding on alternate port {_port} (attempt {attempts}/{maxAttempts})...");
                     }
-                    catch (Exception fallbackEx)
+                    else
                     {
-                        LogService.LogError($"MediaServer Start Localhost Fallback Error (Win32/Ex: {fallbackEx.Message})", fallbackEx);
+                        LogService.LogError($"MediaServer: Could not bind on any candidate port starting at {basePort}.");
                         return false;
                     }
                 }

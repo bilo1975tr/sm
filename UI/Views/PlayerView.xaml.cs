@@ -504,12 +504,9 @@ namespace StreamMesh.UI.Views
 
         private (bool hwAccel, int cacheMs, string userAgent) ReadEngineSettings()
         {
-            bool hwAccel = _db.GetSetting("MpvHwAccel", _db.GetSetting("FlyleafHwAccel", "true")) == "true";
-            int cacheMs = Math.Clamp(int.TryParse(_db.GetSetting("MpvCache", _db.GetSetting("FlyleafCache", "3500")), out int parsed) ? parsed : 3500, 2500, 25000);
-            string defaultUa = _db.GetSetting("MpvUserAgent", _db.GetSetting("FlyleafUserAgent", ""));
-            if (string.IsNullOrWhiteSpace(defaultUa))
-                defaultUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
-
+            bool hwAccel = AppSettingsService.GetMpvHwAccel();
+            int cacheMs = Math.Clamp(AppSettingsService.GetMpvCacheMs(), 2500, 25000);
+            string defaultUa = AppSettingsService.GetEffectiveUserAgent();
             return (hwAccel, cacheMs, defaultUa);
         }
 
@@ -1208,7 +1205,7 @@ namespace StreamMesh.UI.Views
                             UpdatePlayPauseIcon(false);
                             ShowPlaybackErrorBanner(channel, "Tüm yayın kaynakları denendi ancak bağlantı kurulamadı.");
                             ShowOsdTemporary();
-                            CheckAndShowDeadAccountAlert(candidateUrls);
+                            _ = CheckAndShowDeadAccountAlertAsync(candidateUrls);
                         });
                     }
                 }
@@ -1373,7 +1370,7 @@ namespace StreamMesh.UI.Views
 
             try
             {
-                string recDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "StreamMesh Recordings");
+                string recDir = AppSettingsService.GetRecordingFolder();
                 Directory.CreateDirectory(recDir);
 
                 string chName = ViewModel.CurrentChannel?.PrimaryName ?? "Yayin";
@@ -2684,7 +2681,7 @@ namespace StreamMesh.UI.Views
             SetTextIfChanged(OsdNextEpg, ref _lastNextEpgText, nextText);
         }
 
-        private async void CheckAndShowDeadAccountAlert(List<string> candidateUrls)
+        private async Task CheckAndShowDeadAccountAlertAsync(List<string> candidateUrls)
         {
             try
             {
@@ -2707,7 +2704,10 @@ namespace StreamMesh.UI.Views
                     DeadAccountAlertCard.Visibility = Visibility.Visible;
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                LogService.LogWarning($"CheckAndShowDeadAccountAlertAsync failed: {ex.Message}");
+            }
         }
 
         private async void BtnPurgeDeadAccount_Click(object sender, RoutedEventArgs e)

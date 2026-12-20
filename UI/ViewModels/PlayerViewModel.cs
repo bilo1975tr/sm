@@ -59,11 +59,9 @@ namespace StreamMesh.UI.ViewModels
 
         public PlayerViewModel()
         {
-            string audioNormVal = _db.GetSetting("AudioNormEnabled", _db.GetSetting("FlyleafAudioNorm", "false"));
-            string videoEnhanceVal = _db.GetSetting("VideoEnhanceEnabled", _db.GetSetting("FlyleafSharpen", "false"));
-            _isAudioNormEnabled = audioNormVal == "true";
-            _isVideoEnhanceEnabled = videoEnhanceVal == "true";
-            _preferredAudioLanguage = _db.GetSetting("PreferredAudioLanguage", "");
+            _isAudioNormEnabled = AppSettingsService.GetAudioNormEnabled();
+            _isVideoEnhanceEnabled = AppSettingsService.GetVideoEnhanceEnabled();
+            _preferredAudioLanguage = AppSettingsService.GetPreferredAudioLanguage();
         }
 
         public string GetPreferredLanguageForChannel(string channelId)

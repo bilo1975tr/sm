@@ -413,32 +413,46 @@ namespace StreamMesh.Core.Media
                     CustomHeaders = mergedHeaders
                 };
 
-                string manifestContent;
-                using (var ctsCheck = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
-                using (var request = new HttpRequestMessage(HttpMethod.Get, targetUrl))
+                string manifestContent = "";
+                bool fetched = false;
+                for (int attempt = 1; attempt <= 2; attempt++)
                 {
-                    ApplyRequestHeaders(request, session);
-                    using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ctsCheck.Token).ConfigureAwait(false);
-                    if (!response.IsSuccessStatusCode) return null;
-
-                    string? mediaType = response.Content.Headers.ContentType?.MediaType;
-                    if (!string.IsNullOrEmpty(mediaType) &&
-                        (mediaType.Contains("video/", StringComparison.OrdinalIgnoreCase) ||
-                         mediaType.Contains("audio/", StringComparison.OrdinalIgnoreCase) ||
-                         mediaType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase)))
+                    int timeoutSec = attempt == 1 ? 8 : 12;
+                    try
                     {
-                        return null;
+                        using var ctsCheck = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSec));
+                        using var request = new HttpRequestMessage(HttpMethod.Get, targetUrl);
+                        ApplyRequestHeaders(request, session);
+                        using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ctsCheck.Token).ConfigureAwait(false);
+                        if (!response.IsSuccessStatusCode) return null;
+
+                        string? mediaType = response.Content.Headers.ContentType?.MediaType;
+                        if (!string.IsNullOrEmpty(mediaType) &&
+                            (mediaType.Contains("video/", StringComparison.OrdinalIgnoreCase) ||
+                             mediaType.Contains("audio/", StringComparison.OrdinalIgnoreCase) ||
+                             mediaType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            return null;
+                        }
+
+                        if (response.Content.Headers.ContentLength is long cl && cl > 4 * 1024 * 1024)
+                            return null;
+
+                        manifestContent = await ReadBoundedTextAsync(response.Content, 2 * 1024 * 1024, ctsCheck.Token).ConfigureAwait(false);
+                        if (!manifestContent.Contains("#EXTM3U"))
+                            return null;
+
+                        MergeResponseCookies(response, session);
+                        fetched = true;
+                        break;
                     }
-
-                    if (response.Content.Headers.ContentLength is long cl && cl > 4 * 1024 * 1024)
-                        return null;
-
-                    manifestContent = await ReadBoundedTextAsync(response.Content, 2 * 1024 * 1024, ctsCheck.Token).ConfigureAwait(false);
-                    if (!manifestContent.Contains("#EXTM3U"))
-                        return null;
-
-                    MergeResponseCookies(response, session);
+                    catch (Exception ex) when (attempt == 1 && (ex is TaskCanceledException || ex is HttpRequestException))
+                    {
+                        LogService.LogWarning($"[HLS PROXY] Inspect timeout/transient ({GetShortUrl(streamUrl)}), retrying once...");
+                        await Task.Delay(400).ConfigureAwait(false);
+                    }
                 }
+                if (!fetched) return null;
 
                 string mediaPlaylistUrl = targetUrl;
                 if (manifestContent.Contains("#EXT-X-STREAM-INF"))
@@ -483,6 +497,11 @@ namespace StreamMesh.Core.Media
                     return session;
                 }
 
+                return null;
+            }
+            catch (OperationCanceledException)
+            {
+                LogService.LogWarning($"[HLS PROXY] Inspect timed out ({GetShortUrl(streamUrl)}), falling back to direct player.");
                 return null;
             }
             catch (Exception ex)

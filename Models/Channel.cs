@@ -534,6 +534,10 @@ namespace StreamMesh.Models
             public string MovieGenre { get; set; } = "";
         }
 
+        private static readonly Regex ImdbRatingRegex = new Regex(@"\((?:[★\*]|imdb)[:\-\s]?(\d+(?:\.\d+)?)\)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex ReleaseYearRegex = new Regex(@"\((19\d{2}|20\d{2})\)", RegexOptions.Compiled);
+        private static readonly Regex SeriesEpisodeRegex = new Regex(@"\bs(\d+)\s*e(\d+)\b|\b(\d+)x(\d+)\b|(?:(\d+)\.?\s*(?:sezon|staffel)\s*)?(?:bölüm|bolum|folge|episode|\bep\b|\bpart\b|kısım|kisim)\s*(\d+)|(?:(\d+)\.?\s*(?:sezon|staffel))", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         private MovieDetails ParseNameDetails(string rawName)
         {
             var details = new MovieDetails { CleanName = rawName ?? "", SeriesTitle = rawName ?? "" };
@@ -542,11 +546,11 @@ namespace StreamMesh.Models
             string working = rawName;
 
             // IMDb
-            var imdbMatch = Regex.Match(working, @"\((?:[★\*]|imdb)[:\-\s]?(\d+(?:\.\d+)?)\)", RegexOptions.IgnoreCase);
+            var imdbMatch = ImdbRatingRegex.Match(working);
             if (imdbMatch.Success) { details.ImdbRating = imdbMatch.Groups[1].Value; working = working.Replace(imdbMatch.Value, ""); }
 
             // Year
-            var yearMatch = Regex.Match(working, @"\((19\d{2}|20\d{2})\)");
+            var yearMatch = ReleaseYearRegex.Match(working);
             if (yearMatch.Success) { details.MovieYear = yearMatch.Groups[1].Value; working = working.Replace(yearMatch.Value, ""); }
 
             bool isMovieContext = (!string.IsNullOrWhiteSpace(Category) && (Category.Contains("film", StringComparison.OrdinalIgnoreCase) || Category.Contains("movie", StringComparison.OrdinalIgnoreCase))) ||
@@ -554,7 +558,7 @@ namespace StreamMesh.Models
                                   StreamMesh.Core.Media.Ai.MediaIntelligenceEngine.IsLikelyMovieFranchiseOrSequel(working, GroupTitle);
 
             // S01E01, 1x01, 1. Sezon 78. Bölüm, Staffel 1 Folge 2, Episode 5 vb.
-            var seriesMatch = Regex.Match(working, @"(?i)\bs(\d+)\s*e(\d+)\b|\b(\d+)x(\d+)\b|(?:(\d+)\.?\s*(?:sezon|staffel)\s*)?(?:bölüm|bolum|folge|episode|\bep\b|\bpart\b|kısım|kisim)\s*(\d+)|(?:(\d+)\.?\s*(?:sezon|staffel))");
+            var seriesMatch = SeriesEpisodeRegex.Match(working);
             bool acceptSeriesMatch = seriesMatch.Success;
             if (acceptSeriesMatch)
             {

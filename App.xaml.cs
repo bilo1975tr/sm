@@ -63,6 +63,7 @@ namespace StreamMesh
                 try
                 {
                     DatabaseEngine.Instance.InitializeAsync().GetAwaiter().GetResult();
+                    LocalizationManager.Instance.CurrentLanguage = AppSettingsService.GetAppLanguage();
                 }
                 catch (Exception dbInitEx)
                 {
@@ -165,36 +166,30 @@ namespace StreamMesh
         {
             LogService.LogInfo("[STARTUP] Servisler başlatılıyor...");
 
-            // 1. Veritabanını HEMEN VE İLK SIRADA başlat (Böylece UI ve tüm servisler hazır DB'yi bulur)
+            // 1. Eklenti ayarlarını MediaServer başlatılmadan ÖNCE yükle (yarış durumunu önler)
             try
             {
-                LogService.LogInfo("[STARTUP] Veritabanı başlatılıyor...");
-                await DatabaseEngine.Instance.InitializeAsync().ConfigureAwait(false);
-                LogService.LogInfo("[STARTUP] Veritabanı başarıyla hazırlandı.");
+                StreamMesh.Core.Plugins.PluginManager.Instance.LoadAllSettings();
             }
             catch (Exception ex)
             {
-                LogService.LogError("[STARTUP] Veritabanı başlatma hatası", ex);
+                LogService.LogError("[STARTUP] PluginManager LoadAllSettings hatası", ex);
             }
 
-            // 2. Media Server & SSDP Init (Eklenti ayarlarına göre başlat)
-            var db = DatabaseEngine.Instance;
+            // 2. Media Server & SSDP Init (Eklenti ayarları + tekil ServerPort kaynağı)
             var serverPlugin = StreamMesh.Core.Plugins.PluginManager.Instance.GetPluginById("local_network_server") as StreamMesh.Core.Plugins.LocalNetworkServerPlugin;
-
-            bool shouldStartServer = serverPlugin == null || (serverPlugin.IsEnabled && serverPlugin.GetBool("AutoStartOnLaunch"));
+            bool shouldStartServer = AppSettingsService.GetAutoStartMediaServer();
             if (shouldStartServer)
             {
                 try
                 {
-                    string fallbackPort = serverPlugin != null ? serverPlugin.GetString("ServerPort", "8088") : "8088";
-                    string savedPortStr = db.GetSetting("ServerPort", fallbackPort);
-                    int initialPort = int.TryParse(savedPortStr, out int p) && p > 0 ? p : 8088;
+                    int initialPort = AppSettingsService.GetServerPort();
 
                     Server = new MediaServer(initialPort);
                     if (Server.Start())
                     {
-                        db.SetSetting("ServerPort", Server.Port.ToString());
-                        if (serverPlugin == null || (serverPlugin.IsEnabled && serverPlugin.GetBool("EnableSsdpDiscovery", true)))
+                        AppSettingsService.SetServerPort(Server.Port);
+                        if (serverPlugin == null || (serverPlugin.IsEnabled && AppSettingsService.GetEnableSsdpDiscovery()))
                         {
                             Ssdp = new SsdpService();
                             Ssdp.Start(Server.Port);
@@ -219,7 +214,6 @@ namespace StreamMesh
             // 3. Eklenti yaşam döngüsünü başlat
             try
             {
-                StreamMesh.Core.Plugins.PluginManager.Instance.LoadAllSettings();
                 await StreamMesh.Core.Plugins.PluginManager.Instance.InitializeAllAsync().ConfigureAwait(false);
             }
             catch (Exception ex)

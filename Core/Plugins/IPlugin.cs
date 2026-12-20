@@ -53,7 +53,9 @@ namespace StreamMesh.Core.Plugins
 
         public bool IsBoolean => Type == PluginSettingType.Boolean;
         public bool IsSelect => Type == PluginSettingType.Select;
-        public bool IsText => Type == PluginSettingType.Text || Type == PluginSettingType.Password || Type == PluginSettingType.Number;
+        public bool IsPassword => Type == PluginSettingType.Password;
+        public bool IsNumber => Type == PluginSettingType.Number;
+        public bool IsText => Type == PluginSettingType.Text || Type == PluginSettingType.Number;
 
         public event PropertyChangedEventHandler? PropertyChanged;
         protected void OnPropertyChanged([CallerMemberName] string? name = null) =>

@@ -8,7 +8,10 @@ using Newtonsoft.Json.Linq;
 using SharpCompress.Archives;
 using SharpCompress.Common;
 using SharpCompress.Readers;
-using SkiaSharp;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
 using StreamMesh.Core.Database;
 using StreamMesh.Core.Media.Mpv;
 using StreamMesh.Core.Network;
@@ -24,12 +27,33 @@ namespace StreamMesh.Core
             _ = Task.Run(CheckAndInstallMpvAsync);
         }
 
+        private static bool IsRunningAsAdministrator()
+        {
+            try
+            {
+                if (!OperatingSystem.IsWindows()) return false;
+                using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+                var principal = new System.Security.Principal.WindowsPrincipal(identity);
+                return principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static void EnsureFirewallAndAntivirusRules()
         {
             Task.Run(() =>
             {
                 try
                 {
+                    if (!IsRunningAsAdministrator())
+                    {
+                        LogService.LogInfo("[FIREWALL] Standart kullanıcı modu: güvenlik duvarı kural kaydı atlandı.");
+                        return;
+                    }
+
                     string baseDir = AppDomain.CurrentDomain.BaseDirectory;
                     string exePath = Process.GetCurrentProcess().MainModule?.FileName ?? Path.Combine(baseDir, "StreamMesh.exe");
 
@@ -437,28 +461,37 @@ namespace StreamMesh.Core
 
         private static byte[] RenderBadgePng(int size, float margin, float rectSize, float radius, float fontSize, float textY)
         {
-            using var surface = SKSurface.Create(new SKImageInfo(size, size));
-            var canvas = surface.Canvas;
-            canvas.Clear(SKColors.Transparent);
+            using var bitmap = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+            using var g = Graphics.FromImage(bitmap);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            g.Clear(Color.Transparent);
 
-            using var paint = new SKPaint
+            float diameter = radius * 2f;
+            using var path = new GraphicsPath();
+            path.AddArc(margin, margin, diameter, diameter, 180, 90);
+            path.AddArc(margin + rectSize - diameter, margin, diameter, diameter, 270, 90);
+            path.AddArc(margin + rectSize - diameter, margin + rectSize - diameter, diameter, diameter, 0, 90);
+            path.AddArc(margin, margin + rectSize - diameter, diameter, diameter, 90, 90);
+            path.CloseFigure();
+
+            using (var brush = new LinearGradientBrush(
+                new PointF(0, 0),
+                new PointF(size, size),
+                Color.FromArgb(255, 2, 132, 199),
+                Color.FromArgb(255, 56, 189, 248)))
             {
-                Shader = SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(size, size),
-                    new[] { SKColor.Parse("#0284c7"), SKColor.Parse("#38bdf8") }, null, SKShaderTileMode.Clamp)
-            };
-            canvas.DrawRoundRect(margin, margin, rectSize, rectSize, radius, radius, paint);
+                g.FillPath(brush, path);
+            }
 
-            paint.Shader = null;
-            paint.Color = SKColors.White;
-            paint.TextSize = fontSize;
-            paint.IsAntialias = true;
-            paint.FakeBoldText = true;
-            paint.TextAlign = SKTextAlign.Center;
-            canvas.DrawText("SM", size / 2f, textY, paint);
+            using var font = new Font("Segoe UI", fontSize * 0.72f, FontStyle.Bold, GraphicsUnit.Pixel);
+            using var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            float centerY = margin + (rectSize / 2f);
+            g.DrawString("SM", font, Brushes.White, new PointF(size / 2f, centerY), sf);
 
-            using var image = surface.Snapshot();
-            using var data = image.Encode(SKEncodedImageFormat.Png, 100);
-            return data.ToArray();
+            using var ms = new MemoryStream();
+            bitmap.Save(ms, ImageFormat.Png);
+            return ms.ToArray();
         }
 
         private static void WriteIcoFromPng(string path, byte[] pngBytes)

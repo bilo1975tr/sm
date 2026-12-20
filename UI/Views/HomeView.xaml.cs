@@ -556,5 +556,10 @@ namespace StreamMesh.UI.Views
         {
             _vm.CancelValidation();
         }
+
+        private void OpenSettings_Click(object sender, RoutedEventArgs e)
+        {
+            MainWindow.Instance?.NavigateTo("Settings");
+        }
     }
 }

@@ -574,6 +574,7 @@ namespace StreamMesh.Core.Database
         public async Task<List<Channel>> GetSeriesEpisodesAsync(string seriesBaseName) => await _channels.GetSeriesEpisodesAsync(seriesBaseName);
         public async Task<List<Channel>> GetAllChannelsAsync() => await _channels.GetAllChannelsAsync();
         public async Task<List<Channel>> GetLightweightChannelsAsync() => await _channels.GetLightweightChannelsAsync();
+        public async Task<List<string>> GetExistingStreamUrlsAsync() => await _channels.GetExistingStreamUrlsAsync();
         public async Task<Channel?> GetChannelByIdAsync(string id) => await _channels.GetChannelByIdAsync(id);
         public async Task<List<Channel>> GetPendingMetadataChannelsAsync(int limit = 50) => await _channels.GetPendingMetadataChannelsAsync(limit);
         public async Task SaveChannelAsync(Channel ch, bool notifyUpdated = true) => await _channels.SaveChannelAsync(ch, notifyUpdated);

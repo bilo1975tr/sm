@@ -4,12 +4,11 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:utils="clr-namespace:StreamMesh.Core.Utils"
-             mc:Ignorable="d" d:DesignHeight="800" d:DesignWidth="1000"
+             mc:Ignorable="d" d:DesignHeight="800" d:DesignWidth="1120"
              Background="{StaticResource BgDark}">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter"/>
 
-        <!-- neTV Clean RadioButton Style -->
         <Style TargetType="RadioButton">
             <Setter Property="Foreground" Value="#E2E8F0"/>
             <Setter Property="FontSize" Value="13"/>
@@ -41,7 +40,6 @@
             </Setter>
         </Style>
 
-        <!-- neTV Clean CheckBox Style -->
         <Style TargetType="CheckBox">
             <Setter Property="Foreground" Value="#E2E8F0"/>
             <Setter Property="FontSize" Value="13"/>
@@ -75,89 +73,163 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <Style x:Key="SettingsPasswordBoxStyle" TargetType="PasswordBox">
+            <Setter Property="Background" Value="#141925"/>
+            <Setter Property="Foreground" Value="#F1F5F9"/>
+            <Setter Property="BorderBrush" Value="#2B3447"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+
+        <Style x:Key="SettingsNavTabStyle" TargetType="TabItem">
+            <Setter Property="Foreground" Value="#94A3B8"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="NavBd" Width="210" Padding="14,12" Margin="0,0,0,6"
+                                Background="Transparent" CornerRadius="8" BorderBrush="Transparent" BorderThickness="1">
+                            <ContentPresenter x:Name="ContentSite" VerticalAlignment="Center" HorizontalAlignment="Left" ContentSource="Header"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="NavBd" Property="Background" Value="#1A202E"/>
+                                <Setter TargetName="NavBd" Property="BorderBrush" Value="#2B3447"/>
+                                <Setter Property="Foreground" Value="#F1F5F9"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="NavBd" Property="Background" Value="#2563EB"/>
+                                <Setter TargetName="NavBd" Property="BorderBrush" Value="#3B82F6"/>
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </UserControl.Resources>
 
-    <Grid Margin="28,22,28,24">
+    <Grid Margin="24,20,24,20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Page Header -->
-        <StackPanel Margin="0,0,0,18">
-            <TextBlock Text="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[Set_Title]}"
-                       FontSize="24" FontWeight="Bold" Foreground="#F8FAFC"/>
-            <TextBlock Text="Kaynakları, IPTV sağlayıcılarını, EPG rehberini, oynatıcı tercihlerini ve yerel ağ sunucusunu yapılandırın."
-                       FontSize="12.5" Foreground="#94A3B8" Margin="0,4,0,0"/>
-        </StackPanel>
+        <!-- Clean Header -->
+        <Grid Grid.Row="0" Margin="0,0,0,18">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+                <TextBlock Text="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[Set_Title]}"
+                           FontSize="24" FontWeight="Bold" Foreground="#F8FAFC"/>
+                <TextBlock Text="Uygulama tercihleri, yayın kaynakları, EPG, oynatıcı, yerel ağ sunucusu ve modüller."
+                           FontSize="12.5" Foreground="#94A3B8" Margin="0,3,0,0"/>
+            </StackPanel>
+            <Button Grid.Column="1" Content="Tüm Ayarları Kaydet" Height="36" Padding="18,0"
+                    Style="{StaticResource PrimaryButtonStyle}" Click="SaveSettings_Click" VerticalAlignment="Center"/>
+        </Grid>
 
-        <TabControl Grid.Row="1" Background="Transparent" BorderThickness="0" Padding="0">
-            <TabControl.Resources>
-                <Style TargetType="TabItem">
-                    <Setter Property="Foreground" Value="#94A3B8"/>
-                    <Setter Property="FontSize" Value="12.5"/>
-                    <Setter Property="FontWeight" Value="SemiBold"/>
-                    <Setter Property="Cursor" Value="Hand"/>
-                    <Setter Property="Template">
-                        <Setter.Value>
-                            <ControlTemplate TargetType="TabItem">
-                                <Border Name="Border" Padding="14,9" Margin="0,0,6,12" Background="#161B26"
-                                        CornerRadius="6" BorderBrush="#2B3447" BorderThickness="1">
-                                    <ContentPresenter x:Name="ContentSite" VerticalAlignment="Center" HorizontalAlignment="Center" ContentSource="Header"/>
-                                </Border>
-                                <ControlTemplate.Triggers>
-                                    <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter TargetName="Border" Property="Background" Value="#22293B"/>
-                                        <Setter TargetName="Border" Property="BorderBrush" Value="#3B82F6"/>
-                                        <Setter Property="Foreground" Value="#F1F5F9"/>
-                                    </Trigger>
-                                    <Trigger Property="IsSelected" Value="True">
-                                        <Setter TargetName="Border" Property="Background" Value="#2563EB"/>
-                                        <Setter TargetName="Border" Property="BorderBrush" Value="#3B82F6"/>
-                                        <Setter Property="Foreground" Value="#FFFFFF"/>
-                                    </Trigger>
-                                </ControlTemplate.Triggers>
-                            </ControlTemplate>
-                        </Setter.Value>
-                    </Setter>
-                </Style>
-            </TabControl.Resources>
+        <!-- 6-Category Left Sidebar TabControl -->
+        <TabControl Grid.Row="1" TabStripPlacement="Left" Background="Transparent" BorderThickness="0" Padding="0"
+                    ItemContainerStyle="{StaticResource SettingsNavTabStyle}">
+            <TabControl.Template>
+                <ControlTemplate TargetType="TabControl">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="226"/>
+                            <ColumnDefinition Width="16"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Background="#131823" BorderBrush="#232B3B" BorderThickness="1" CornerRadius="10" Padding="8">
+                            <StackPanel IsItemsHost="True"/>
+                        </Border>
+                        <ContentPresenter Grid.Column="2" ContentSource="SelectedContent"/>
+                    </Grid>
+                </ControlTemplate>
+            </TabControl.Template>
 
-            <!-- 1. GENEL AYARLAR -->
-            <TabItem Header="Genel Ayarlar">
-                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" Padding="24" CornerRadius="8">
-                    <StackPanel MaxWidth="680" HorizontalAlignment="Left">
-                        <TextBlock Text="Görünüm ve Arayüz" FontWeight="Bold" Foreground="#F8FAFC" FontSize="17" Margin="0,0,0,4"/>
-                        <TextBlock Text="Televizyon veya uzak ekran kullanımı için arayüz ölçeklendirme tercihlerini ayarlayın."
-                                   Foreground="#94A3B8" FontSize="12" Margin="0,0,0,18"/>
-                        <CheckBox x:Name="TvModeCheck" Content="TV Modunu Etkinleştir (Büyük Arayüz)" Margin="0,0,0,22"/>
-                        <Button Content="Kaydet" Width="140" Height="36" Style="{StaticResource PrimaryButtonStyle}" Click="SaveSettings_Click" HorizontalAlignment="Left"/>
-                    </StackPanel>
+            <!-- 1. GENEL & GÜVENLİK -->
+            <TabItem Header="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[Set_CatGeneral]}">
+                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" Padding="24" CornerRadius="10">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel MaxWidth="720" HorizontalAlignment="Left">
+                            <TextBlock Text="Görünüm, Dil ve Pencere" FontWeight="Bold" Foreground="#F8FAFC" FontSize="17" Margin="0,0,0,4"/>
+                            <TextBlock Text="Arayüz dili, televizyon ölçeği ve kapatma davranışını belirleyin."
+                                       Foreground="#94A3B8" FontSize="12" Margin="0,0,0,16"/>
+
+                            <TextBlock Text="Arayüz Dili" Foreground="#E2E8F0" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,6"/>
+                            <ComboBox x:Name="AppLanguageCombo" Width="220" Height="36" MinHeight="36" HorizontalAlignment="Left" Margin="0,0,0,16">
+                                <ComboBoxItem Content="Türkçe" Tag="tr" IsSelected="True"/>
+                                <ComboBoxItem Content="English" Tag="en"/>
+                            </ComboBox>
+
+                            <CheckBox x:Name="TvModeCheck" Content="TV Modunu Etkinleştir (Büyük Arayüz %115)" Margin="0,0,0,12"/>
+                            <CheckBox x:Name="CloseToTrayCheck" Content="Pencere kapatıldığında (X) sistem tepsisinde çalışmaya devam et" Margin="0,0,0,22"/>
+
+                            <Rectangle Height="1" Fill="#2B3447" Margin="0,0,0,18"/>
+
+                            <TextBlock Text="Ebeveyn Koruması ve PIN" FontWeight="Bold" Foreground="#F8FAFC" FontSize="17" Margin="0,0,0,4"/>
+                            <TextBlock Text="Kilitli veya yetişkin kanallarını açmadan önce 4 haneli güvenlik PIN'i sorulsun."
+                                       Foreground="#94A3B8" FontSize="12" Margin="0,0,0,14"/>
+                            <CheckBox x:Name="ParentalPinEnabledCheck" Content="Ebeveyn Koruması PIN Doğrulamasını Etkinleştir" Margin="0,0,0,12"/>
+                            <TextBlock Text="Güvenlik PIN Kodu (Maskeli)" Foreground="#E2E8F0" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,6"/>
+                            <PasswordBox x:Name="ParentalPinBox" Width="180" Height="36" MaxLength="8" HorizontalAlignment="Left"
+                                         Style="{StaticResource SettingsPasswordBoxStyle}" Margin="0,0,0,22"/>
+
+                            <Rectangle Height="1" Fill="#2B3447" Margin="0,0,0,18"/>
+
+                            <TextBlock Text="Veri Yedekleme ve Günlükler" FontWeight="Bold" Foreground="#F8FAFC" FontSize="17" Margin="0,0,0,4"/>
+                            <TextBlock Text="Ayarlarınızın ve kanal listenizin yedeğini alın veya sorun incelemek için log klasörünü açın."
+                                       Foreground="#94A3B8" FontSize="12" Margin="0,0,0,14"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,20">
+                                <Button Content="Veritabanını Yedekle..." Height="36" Padding="16,0" Margin="0,0,10,0"
+                                        Style="{StaticResource SecondaryButtonStyle}" Click="BackupDatabase_Click"/>
+                                <Button Content="Log Klasörünü Aç" Height="36" Padding="16,0"
+                                        Style="{StaticResource SecondaryButtonStyle}" Click="OpenLogsFolder_Click"/>
+                            </StackPanel>
+
+                            <Button Content="Kaydet" Width="140" Height="36" Style="{StaticResource PrimaryButtonStyle}" Click="SaveSettings_Click" HorizontalAlignment="Left"/>
+                        </StackPanel>
+                    </ScrollViewer>
                 </Border>
             </TabItem>
 
-            <!-- 2. YAYIN KAYNAKLARI -->
-            <TabItem Header="Yayın Kaynakları">
-                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" Padding="24" CornerRadius="8">
+            <!-- 2. KAYNAKLAR & IPTV -->
+            <TabItem Header="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[Set_CatSources]}">
+                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" Padding="24" CornerRadius="10">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel>
+                            <!-- M3U / Local file -->
                             <TextBlock Text="M3U / Oynatma Listesi Ekle" FontWeight="Bold" Foreground="#F8FAFC" FontSize="17" Margin="0,0,0,4"/>
-                            <TextBlock Text="Uzak M3U URL adresi veya yerel oynatma listesi ekleyin." Foreground="#94A3B8" FontSize="12" Margin="0,0,0,14"/>
-                            <Grid Margin="0,0,0,20">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBox x:Name="M3uUrlBox" Height="38" Padding="10,0" VerticalContentAlignment="Center"/>
-                                <Button Grid.Column="1" Content="Dosya Seç..." Width="120" Height="38" Margin="10,0,0,0" Style="{StaticResource SecondaryButtonStyle}" Click="BrowseM3uFile_Click"/>
-                                <Button x:Name="AddM3uSourceBtn" Grid.Column="2" Content="Yükle" Width="110" Height="38" Margin="10,0,0,0" Style="{StaticResource PrimaryButtonStyle}" Click="AddSource_Click"/>
-                            </Grid>
+                            <TextBlock Text="Uzak M3U URL adresi girin, dosya seçin veya .m3u/.m3u8 dosyasını bu alana sürükleyip bırakın."
+                                       Foreground="#94A3B8" FontSize="12" Margin="0,0,0,12"/>
+                            <Border Background="#141925" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="8" Padding="12"
+                                    AllowDrop="True" DragOver="M3uDropZone_DragOver" Drop="M3uDropZone_Drop" Margin="0,0,0,14">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="M3uUrlBox" Height="38" Padding="10,0" VerticalContentAlignment="Center"/>
+                                    <Button Grid.Column="1" Content="Dosya Seç..." Width="116" Height="38" Margin="10,0,0,0"
+                                            Style="{StaticResource SecondaryButtonStyle}" Click="BrowseM3uFile_Click"/>
+                                    <Button x:Name="AddM3uSourceBtn" Grid.Column="2" Content="Yükle" Width="106" Height="38" Margin="10,0,0,0"
+                                            Style="{StaticResource PrimaryButtonStyle}" Click="AddSource_Click"/>
+                                </Grid>
+                            </Border>
 
-                            <Rectangle Height="1" Fill="#2B3447" Margin="0,4,0,18"/>
-                            <TextBlock Text="Aktif Yayın Kaynakları" FontWeight="Bold" Foreground="#F8FAFC" FontSize="16" Margin="0,0,0,12"/>
-
-                            <ListBox x:Name="M3uSourcesList" ItemsSource="{Binding Sources}" Height="310" Background="#131823" BorderBrush="#2B3447" BorderThickness="1" Margin="0,0,0,16" Padding="8"
+                            <TextBlock Text="Aktif Yayın Kaynakları" FontWeight="Bold" Foreground="#F8FAFC" FontSize="15" Margin="0,0,0,8"/>
+                            <ListBox x:Name="M3uSourcesList" ItemsSource="{Binding Sources}" Height="185" Background="#131823" BorderBrush="#2B3447"
+                                     BorderThickness="1" Margin="0,0,0,18" Padding="8"
                                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
                                 <ListBox.ItemContainerStyle>
                                     <Style TargetType="ListBoxItem">
@@ -176,7 +248,7 @@
                                 </ListBox.ItemContainerStyle>
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="6" Padding="12,10">
+                                        <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="6" Padding="12,9">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
@@ -189,7 +261,7 @@
                                                         </Border>
                                                         <TextBlock Text="{Binding Url}" Foreground="#F1F5F9" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                                                     </StackPanel>
-                                                    <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+                                                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
                                                         <Border Background="{Binding Color}" CornerRadius="4" Padding="6,2" Margin="0,0,10,0">
                                                             <TextBlock Text="{Binding Origin}" Foreground="White" FontSize="10" FontWeight="Bold"/>
                                                         </Border>
@@ -197,9 +269,9 @@
                                                     </StackPanel>
                                                 </StackPanel>
                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Button Content="Varsayılan Yap" Height="32" Padding="12,0" Margin="0,0,8,0" Style="{StaticResource PrimaryButtonStyle}" Click="SetDefaultSource_Click" CommandParameter="{Binding Url}" Visibility="{Binding MakeDefaultButtonVisibility}"/>
-                                                    <Button Content="Düzenle" Height="32" Padding="12,0" Margin="0,0,8,0" Style="{StaticResource SecondaryButtonStyle}" Click="EditSource_Click" CommandParameter="{Binding Url}"/>
-                                                    <Button Content="Kaldır" Height="32" Padding="12,0" Background="#7F1D1D" Foreground="#FCA5A5" Style="{StaticResource PrimaryButtonStyle}" Click="RemoveSource_Click" CommandParameter="{Binding Url}"/>
+                                                    <Button Content="Varsayılan Yap" Height="30" Padding="10,0" Margin="0,0,6,0" Style="{StaticResource PrimaryButtonStyle}" Click="SetDefaultSource_Click" CommandParameter="{Binding Url}" Visibility="{Binding MakeDefaultButtonVisibility}"/>
+                                                    <Button Content="Düzenle" Height="30" Padding="10,0" Margin="0,0,6,0" Style="{StaticResource SecondaryButtonStyle}" Click="EditSource_Click" CommandParameter="{Binding Url}"/>
+                                                    <Button Content="Kaldır" Height="30" Padding="10,0" Background="#7F1D1D" Foreground="#FCA5A5" Style="{StaticResource PrimaryButtonStyle}" Click="RemoveSource_Click" CommandParameter="{Binding Url}"/>
                                                 </StackPanel>
                                             </Grid>
                                         </Border>
@@ -207,28 +279,13 @@
                                 </ListBox.ItemTemplate>
                             </ListBox>
 
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <Button Content="Tüm Kaynakları Sil (M3U &amp; XML)" Height="38" Padding="16,0" Style="{StaticResource PrimaryButtonStyle}" Background="#991B1B" Click="ClearSources_Click" Margin="0,0,10,0"/>
-                                <Button Content="Tüm İçerikleri Sil (Kanal &amp; EPG)" Height="38" Padding="16,0" Style="{StaticResource PrimaryButtonStyle}" Background="#7F1D1D" Click="ClearContents_Click"/>
-                            </StackPanel>
-                        </StackPanel>
-                    </ScrollViewer>
-                </Border>
-            </TabItem>
+                            <Rectangle Height="1" Fill="#2B3447" Margin="0,0,0,16"/>
 
-            <!-- 3. IPTV HESAPLARI -->
-            <TabItem Header="IPTV Hesapları">
-                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" Padding="24" CornerRadius="8">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
-                        </Grid.RowDefinitions>
-                        <StackPanel Grid.Row="0">
-                            <TextBlock Text="Xtream / IPTV Hesabı Ekle" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,0,0,12" FontSize="17"/>
+                            <!-- Xtream / Stalker -->
+                            <TextBlock Text="Xtream / IPTV Hesabı Ekle" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,0,0,10" FontSize="16"/>
                             <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="1.3*"/>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
@@ -242,14 +299,14 @@
                                     <TextBox x:Name="XtreamUserBox" Height="36"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="2" Margin="0,0,10,0">
-                                    <TextBlock Text="Şifre" Foreground="#94A3B8" FontSize="11" Margin="0,0,0,4"/>
-                                    <TextBox x:Name="XtreamPassBox" Height="36"/>
+                                    <TextBlock Text="Şifre (Maskeli)" Foreground="#94A3B8" FontSize="11" Margin="0,0,0,4"/>
+                                    <PasswordBox x:Name="XtreamPassBox" Height="36" Style="{StaticResource SettingsPasswordBoxStyle}"/>
                                 </StackPanel>
-                                <Button Grid.Column="3" Content="Hesabı Ekle" Height="36" Padding="16,0" VerticalAlignment="Bottom" Style="{StaticResource PrimaryButtonStyle}" Click="AddIptvAccount_Click"/>
+                                <Button Grid.Column="3" Content="Hesabı Ekle" Height="36" Padding="16,0" VerticalAlignment="Bottom"
+                                        Style="{StaticResource PrimaryButtonStyle}" Click="AddIptvAccount_Click"/>
                             </Grid>
 
-                            <!-- Stalker / MAC Portal Bağlantısı -->
-                            <Border Background="#141925" CornerRadius="8" Padding="14" Margin="0,6,0,0" BorderBrush="#2B3447" BorderThickness="1">
+                            <Border Background="#141925" CornerRadius="8" Padding="12" Margin="0,4,0,12" BorderBrush="#2B3447" BorderThickness="1">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="2*"/>
@@ -264,155 +321,144 @@
                                         <TextBlock Text="MAG MAC Adresi (ör. 00:1A:79:...)" Foreground="#94A3B8" FontSize="11" Margin="0,0,0,4"/>
                                         <TextBox x:Name="StalkerMacBox" Height="36"/>
                                     </StackPanel>
-                                    <Button x:Name="ConnectStalkerBtn" Grid.Column="2" Content="MAC Portal Bağla" Height="36" VerticalAlignment="Bottom" Padding="16,0" Style="{StaticResource SecondaryButtonStyle}" Click="ConnectStalker_Click"/>
+                                    <Button x:Name="ConnectStalkerBtn" Grid.Column="2" Content="MAC Portal Bağla" Height="36" VerticalAlignment="Bottom"
+                                            Padding="16,0" Style="{StaticResource SecondaryButtonStyle}" Click="ConnectStalker_Click"/>
                                 </Grid>
                             </Border>
 
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-                                <Button x:Name="DiscoverIptvBtn" Content="Kütüphaneden Hesap Keşfet" Height="34" Padding="14,0" Margin="0,0,8,0" Style="{StaticResource PrimaryButtonStyle}" Click="DiscoverIptvAccounts_Click" ToolTip="Kütüphanedeki yayınlar arasında bulunan gerçek Xtream IPTV hesaplarını güvenli şekilde tarar ve doğrular"/>
-                                <Button Content="Tüm Sağlayıcıları Kütüphaneye İndir" Background="#059669" Height="34" Padding="14,0" Margin="0,0,8,0" Style="{StaticResource PrimaryButtonStyle}" Click="ImportAllIptvChannels_Click" ToolTip="Kayıtlı tüm aktif IPTV sağlayıcılarındaki tam kanal, film ve dizi yayınlarını kütüphanenize indirir"/>
-                                <Button Content="Bilgileri ve İstatistikleri Güncelle" Height="34" Padding="14,0" Style="{StaticResource SecondaryButtonStyle}" Click="RefreshIptvStats_Click"/>
-                            </StackPanel>
-                            <Rectangle Height="1" Fill="#2B3447" Margin="0,14"/>
-                        </StackPanel>
+                            <WrapPanel HorizontalAlignment="Right" Margin="0,0,0,12">
+                                <Button x:Name="DiscoverIptvBtn" Content="Kütüphaneden Hesap Keşfet" Height="34" Padding="14,0" Margin="0,0,8,4"
+                                        Style="{StaticResource PrimaryButtonStyle}" Click="DiscoverIptvAccounts_Click"/>
+                                <Button Content="Tüm Sağlayıcıları İndir" Background="#059669" Height="34" Padding="14,0" Margin="0,0,8,4"
+                                        Style="{StaticResource PrimaryButtonStyle}" Click="ImportAllIptvChannels_Click"/>
+                                <Button Content="İstatistikleri Güncelle" Height="34" Padding="14,0" Margin="0,0,0,4"
+                                        Style="{StaticResource SecondaryButtonStyle}" Click="RefreshIptvStats_Click"/>
+                            </WrapPanel>
 
-                        <ListBox Grid.Row="1" x:Name="IptvAccountsList" ItemsSource="{Binding IptvAccounts}" Background="Transparent" BorderThickness="0"
-                                 VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
-                            <ListBox.ItemContainerStyle>
-                                <Style TargetType="ListBoxItem">
-                                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                                    <Setter Property="Padding" Value="0"/>
-                                    <Setter Property="Margin" Value="0,0,0,12"/>
-                                    <Setter Property="Background" Value="Transparent"/>
-                                    <Setter Property="Template">
-                                        <Setter.Value>
-                                            <ControlTemplate TargetType="ListBoxItem">
-                                                <ContentPresenter/>
-                                            </ControlTemplate>
-                                        </Setter.Value>
-                                    </Setter>
-                                </Style>
-                            </ListBox.ItemContainerStyle>
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Background="#131823" CornerRadius="8" Padding="16" BorderBrush="#2B3447" BorderThickness="1">
-                                        <Grid>
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto"/>
-                                                <RowDefinition Height="Auto"/>
-                                                <RowDefinition Height="Auto"/>
-                                            </Grid.RowDefinitions>
-
-                                            <Grid Grid.Row="0">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Name}" Foreground="#F8FAFC" FontSize="16" FontWeight="Bold" Margin="0,0,10,4"/>
-                                                    <Border Background="#2563EB" CornerRadius="4" Padding="8,2" Margin="0,0,6,4" VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding Status}" Foreground="White" FontSize="11" FontWeight="SemiBold"/>
-                                                    </Border>
-                                                    <Border Background="#78350F" CornerRadius="4" Padding="8,2" Margin="0,0,6,4" VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding DaysRemainingText}" Foreground="#FDE68A" FontSize="11" FontWeight="Bold"/>
-                                                    </Border>
-                                                    <Border Background="{Binding IndexStatusColor}" CornerRadius="4" Padding="8,2" Margin="0,0,6,4" VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding IndexStatusText}" Foreground="White" FontSize="11" FontWeight="Bold"/>
-                                                    </Border>
-                                                </WrapPanel>
-                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Button Content="EPG Kaynağını Al" Height="32" Padding="12,0" Margin="0,0,8,0" Style="{StaticResource SecondaryButtonStyle}" Click="ReAddProviderEpg_Click" CommandParameter="{Binding Id}" ToolTip="Sağlayıcının XMLTV EPG adresini EPG Rehberine otomatik ekler / tazeler"/>
-                                                    <Button Content="Kütüphaneye İndir" Background="#059669" Foreground="White" Height="32" Padding="12,0" Margin="0,0,8,0" Style="{StaticResource PrimaryButtonStyle}" Click="ImportAccountChannels_Click" CommandParameter="{Binding Id}" ToolTip="Sağlayıcıya ait tüm canlı TV, film ve dizileri kütüphaneye indirip ekler"/>
-                                                    <Button Content="Sil" Background="#7F1D1D" Foreground="#FCA5A5" Width="62" Height="32" Style="{StaticResource PrimaryButtonStyle}" Click="RemoveIptv_Click" CommandParameter="{Binding Id}"/>
-                                                </StackPanel>
-                                            </Grid>
-
-                                            <WrapPanel Grid.Row="1" Margin="0,10,0,8">
-                                                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="6" Padding="10,5" Margin="0,0,8,6">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <TextBlock Text="Kullanıcı Sınırı: " Foreground="#94A3B8" FontSize="12"/>
-                                                        <TextBlock Text="{Binding ConnectionsText}" Foreground="#60A5FA" FontWeight="Bold" FontSize="12"/>
-                                                    </StackPanel>
-                                                </Border>
-
-                                                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="6" Padding="10,5" Margin="0,0,8,6">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <TextBlock Text="Bitiş Tarihi: " Foreground="#94A3B8" FontSize="12"/>
-                                                        <TextBlock Text="{Binding ExpiryDateFormatted}" Foreground="#4ADE80" FontWeight="Bold" FontSize="12"/>
-                                                    </StackPanel>
-                                                </Border>
-
-                                                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="6" Padding="10,5" Margin="0,0,8,6">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <TextBlock Text="Sunucu İndeksi (Canlı): " Foreground="#94A3B8" FontSize="12"/>
-                                                        <TextBlock Text="{Binding TotalLiveStreams, StringFormat='{}{0:N0} Kanal'}" Foreground="#FACC15" FontWeight="Bold" FontSize="12"/>
-                                                    </StackPanel>
-                                                </Border>
-
-                                                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="6" Padding="10,5" Margin="0,0,8,6">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <TextBlock Text="Kütüphaneye Ekli: " Foreground="#94A3B8" FontSize="12"/>
-                                                        <TextBlock Text="{Binding LocalChannelsCount, StringFormat='{}{0:N0} Kanal'}" Foreground="#93C5FD" FontWeight="Bold" FontSize="12"/>
-                                                    </StackPanel>
-                                                </Border>
-
-                                                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="6" Padding="10,5" Margin="0,0,8,6">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <TextBlock Text="Film (VOD): " Foreground="#94A3B8" FontSize="12"/>
-                                                        <TextBlock Text="{Binding TotalVodStreams, StringFormat='{}{0:N0} Film'}" Foreground="#F472B6" FontWeight="Bold" FontSize="12"/>
-                                                    </StackPanel>
-                                                </Border>
-
-                                                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="6" Padding="10,5" Margin="0,0,8,6" ToolTip="Dizi serisi / başlık sayısı (bölümler tek tek açılarak kütüphaneye dahil edilir)">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <TextBlock Text="Dizi Arşivi: " Foreground="#94A3B8" FontSize="12"/>
-                                                        <TextBlock Text="{Binding TotalSeriesStreams, StringFormat='{}{0:N0} Dizi'}" Foreground="#C084FC" FontWeight="Bold" FontSize="12"/>
-                                                    </StackPanel>
-                                                </Border>
-                                            </WrapPanel>
-
-                                            <Border Grid.Row="2" Background="#0F131C" BorderBrush="#22293B" BorderThickness="1" CornerRadius="6" Padding="10,8">
-                                                <Grid>
+                            <ListBox x:Name="IptvAccountsList" ItemsSource="{Binding IptvAccounts}" Background="Transparent" BorderThickness="0"
+                                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" Margin="0,0,0,18">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                        <Setter Property="Padding" Value="0"/>
+                                        <Setter Property="Margin" Value="0,0,0,10"/>
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ListBoxItem">
+                                                    <ContentPresenter/>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="#131823" CornerRadius="8" Padding="14" BorderBrush="#2B3447" BorderThickness="1">
+                                            <Grid>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                </Grid.RowDefinitions>
+                                                <Grid Grid.Row="0">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
                                                     </Grid.ColumnDefinitions>
-                                                    <StackPanel>
-                                                        <TextBlock Text="{Binding ServerUrl, StringFormat='Sunucu: {0}'}" Foreground="#64748B" FontSize="11" TextTrimming="CharacterEllipsis"/>
-                                                        <TextBlock Text="{Binding Username, StringFormat='Kullanıcı Adı: {0}'}" Foreground="#64748B" FontSize="11" Margin="0,2,0,0"/>
-                                                    </StackPanel>
-                                                    <StackPanel Grid.Column="1">
-                                                        <TextBlock Text="{Binding ServerVersion, StringFormat='Sunucu Sürümü: {0}'}" Foreground="#64748B" FontSize="11"/>
-                                                        <TextBlock Text="{Binding ServerTimezone, StringFormat='Saat Dilimi: {0}'}" Foreground="#64748B" FontSize="11" Margin="0,2,0,0"/>
+                                                    <WrapPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Name}" Foreground="#F8FAFC" FontSize="15" FontWeight="Bold" Margin="0,0,8,4"/>
+                                                        <Border Background="#2563EB" CornerRadius="4" Padding="7,2" Margin="0,0,6,4">
+                                                            <TextBlock Text="{Binding Status}" Foreground="White" FontSize="10.5" FontWeight="SemiBold"/>
+                                                        </Border>
+                                                        <Border Background="#78350F" CornerRadius="4" Padding="7,2" Margin="0,0,6,4">
+                                                            <TextBlock Text="{Binding DaysRemainingText}" Foreground="#FDE68A" FontSize="10.5" FontWeight="Bold"/>
+                                                        </Border>
+                                                        <Border Background="{Binding IndexStatusColor}" CornerRadius="4" Padding="7,2" Margin="0,0,6,4">
+                                                            <TextBlock Text="{Binding IndexStatusText}" Foreground="White" FontSize="10.5" FontWeight="Bold"/>
+                                                        </Border>
+                                                    </WrapPanel>
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Button Content="EPG Al" Height="30" Padding="10,0" Margin="0,0,6,0" Style="{StaticResource SecondaryButtonStyle}" Click="ReAddProviderEpg_Click" CommandParameter="{Binding Id}"/>
+                                                        <Button Content="Kütüphaneye İndir" Background="#059669" Foreground="White" Height="30" Padding="12,0" Margin="0,0,6,0" Style="{StaticResource PrimaryButtonStyle}" Click="ImportAccountChannels_Click" CommandParameter="{Binding Id}"/>
+                                                        <Button Content="Sil" Background="#7F1D1D" Foreground="#FCA5A5" Width="56" Height="30" Style="{StaticResource PrimaryButtonStyle}" Click="RemoveIptv_Click" CommandParameter="{Binding Id}"/>
                                                     </StackPanel>
                                                 </Grid>
-                                            </Border>
-                                        </Grid>
-                                    </Border>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
-                        </ListBox>
-                    </Grid>
+
+                                                <WrapPanel Grid.Row="1" Margin="0,8,0,6">
+                                                    <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="6" Padding="9,4" Margin="0,0,6,4">
+                                                        <TextBlock FontSize="11.5"><Run Text="Bağlantı: " Foreground="#94A3B8"/><Run Text="{Binding ConnectionsText, Mode=OneWay}" Foreground="#60A5FA" FontWeight="Bold"/></TextBlock>
+                                                    </Border>
+                                                    <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="6" Padding="9,4" Margin="0,0,6,4">
+                                                        <TextBlock FontSize="11.5"><Run Text="Bitiş: " Foreground="#94A3B8"/><Run Text="{Binding ExpiryDateFormatted, Mode=OneWay}" Foreground="#4ADE80" FontWeight="Bold"/></TextBlock>
+                                                    </Border>
+                                                    <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="6" Padding="9,4" Margin="0,0,6,4">
+                                                        <TextBlock FontSize="11.5"><Run Text="Canlı: " Foreground="#94A3B8"/><Run Text="{Binding TotalLiveStreams, Mode=OneWay, StringFormat='{}{0:N0}'}" Foreground="#FACC15" FontWeight="Bold"/></TextBlock>
+                                                    </Border>
+                                                    <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="6" Padding="9,4" Margin="0,0,6,4">
+                                                        <TextBlock FontSize="11.5"><Run Text="Ekli: " Foreground="#94A3B8"/><Run Text="{Binding LocalChannelsCount, Mode=OneWay, StringFormat='{}{0:N0}'}" Foreground="#93C5FD" FontWeight="Bold"/></TextBlock>
+                                                    </Border>
+                                                    <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="6" Padding="9,4" Margin="0,0,6,4">
+                                                        <TextBlock FontSize="11.5"><Run Text="Film: " Foreground="#94A3B8"/><Run Text="{Binding TotalVodStreams, Mode=OneWay, StringFormat='{}{0:N0}'}" Foreground="#F472B6" FontWeight="Bold"/></TextBlock>
+                                                    </Border>
+                                                    <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="6" Padding="9,4" Margin="0,0,6,4">
+                                                        <TextBlock FontSize="11.5"><Run Text="Dizi: " Foreground="#94A3B8"/><Run Text="{Binding TotalSeriesStreams, Mode=OneWay, StringFormat='{}{0:N0}'}" Foreground="#C084FC" FontWeight="Bold"/></TextBlock>
+                                                    </Border>
+                                                </WrapPanel>
+
+                                                <TextBlock Grid.Row="2" Foreground="#64748B" FontSize="11" TextTrimming="CharacterEllipsis">
+                                                    <Run Text="Sunucu: "/><Run Text="{Binding ServerUrl, Mode=OneWay}"/><Run Text="  •  Kullanıcı: "/><Run Text="{Binding Username, Mode=OneWay}"/>
+                                                </TextBlock>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+
+                            <Rectangle Height="1" Fill="#2B3447" Margin="0,0,0,16"/>
+
+                            <!-- Cloud Sync (merged from old tab 8) -->
+                            <TextBlock Text="Bulut / GitHub Listeleri Senkronizasyonu" FontWeight="Bold" Foreground="#F8FAFC" FontSize="16" Margin="0,0,0,4"/>
+                            <TextBlock Text="Açık kaynak kanal listelerini ve güncel yayın depolarını senkronize edin." Foreground="#94A3B8" FontSize="12" Margin="0,0,0,12"/>
+                            <CheckBox x:Name="AutoCloudSyncCheck" Content="Uygulama açılışında otomatik güncelleme kontrolü yap" Margin="0,0,0,12"/>
+                            <ProgressBar x:Name="SyncProgress" Height="8" Margin="0,0,0,10" Background="#131823" Foreground="#2563EB" BorderThickness="0"/>
+                            <Border Background="#131823" BorderBrush="#2B3447" BorderThickness="1" Padding="12" CornerRadius="6" Margin="0,0,0,12">
+                                <TextBlock x:Name="SyncStatusText" Text="Bulut güncelleme başlatılmaya hazır." Foreground="#F1F5F9" FontSize="12.5" TextWrapping="Wrap"/>
+                            </Border>
+                            <Button x:Name="StartSyncBtn" Content="Bulut Güncellemesini Başlat" Height="36" Padding="18,0" HorizontalAlignment="Left"
+                                    Style="{StaticResource PrimaryButtonStyle}" Click="StartCloudSync_Click"/>
+                        </StackPanel>
+                    </ScrollViewer>
                 </Border>
             </TabItem>
 
-            <!-- 4. EPG REHBER -->
-            <TabItem Header="EPG Rehber">
-                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" Padding="24" CornerRadius="8">
+            <!-- 3. EPG & REHBER -->
+            <TabItem Header="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[Set_CatEpg]}">
+                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" Padding="24" CornerRadius="10">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel>
-                            <TextBlock Text="EPG / XMLTV Kaynağı Ekle" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,0,0,12" FontSize="17"/>
-                            <Grid Margin="0,0,0,18">
+                            <TextBlock Text="EPG / XMLTV Kaynağı Ekle" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,0,0,10" FontSize="17"/>
+                            <Grid Margin="0,0,0,14">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBox x:Name="EpgUrlBox" Height="38" Padding="10,0" VerticalContentAlignment="Center"/>
-                                <Button Grid.Column="1" Content="Ekle" Width="110" Height="38" Margin="12,0,0,0" Style="{StaticResource PrimaryButtonStyle}" Click="AddEpgSource_Click"/>
+                                <Button Grid.Column="1" Content="Ekle" Width="110" Height="38" Margin="12,0,0,0"
+                                        Style="{StaticResource PrimaryButtonStyle}" Click="AddEpgSource_Click"/>
                             </Grid>
 
-                            <TextBlock Text="Kayıtlı EPG Kaynakları ve Sağlık Durumu" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,0,0,10" FontSize="16"/>
-                            <ListBox x:Name="EpgSourcesList" Height="310" Background="#131823" BorderBrush="#2B3447" BorderThickness="1" Margin="0,0,0,15" Padding="8">
+                            <WrapPanel Margin="0,0,0,14" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,22,4">
+                                    <TextBlock Text="Otomatik Yenileme (Saat):" Foreground="#CBD5E1" FontSize="12.5" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBox x:Name="EpgRefreshHoursBox" Width="64" Height="32" TextAlignment="Center" VerticalContentAlignment="Center"/>
+                                </StackPanel>
+                                <CheckBox x:Name="EpgAutoPurgeCheck" Content="Süresi geçmiş eski EPG kayıtlarını otomatik temizle" VerticalAlignment="Center" Margin="0,0,18,4"/>
+                                <Button Content="EPG Ayarını Kaydet" Height="32" Padding="12,0" Style="{StaticResource SecondaryButtonStyle}" Click="SaveSettings_Click"/>
+                            </WrapPanel>
+
+                            <TextBlock Text="Kayıtlı EPG Kaynakları ve Sağlık Durumu" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,0,0,10" FontSize="15"/>
+                            <ListBox x:Name="EpgSourcesList" Height="320" Background="#131823" BorderBrush="#2B3447" BorderThickness="1" Margin="0,0,0,14" Padding="8">
                                 <ListBox.ItemContainerStyle>
                                     <Style TargetType="ListBoxItem">
                                         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -441,11 +487,11 @@
                                                         <ColumnDefinition Width="*"/>
                                                         <ColumnDefinition Width="Auto"/>
                                                     </Grid.ColumnDefinitions>
-                                                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                        <Border Background="{Binding StatusColor}" CornerRadius="4" Padding="8,2" Margin="0,0,8,4">
-                                                            <TextBlock Text="{Binding Status}" Foreground="White" FontSize="11" FontWeight="Bold"/>
+                                                    <WrapPanel VerticalAlignment="Center">
+                                                        <Border Background="{Binding StatusColor}" CornerRadius="4" Padding="7,2" Margin="0,0,8,4">
+                                                            <TextBlock Text="{Binding Status}" Foreground="White" FontSize="10.5" FontWeight="Bold"/>
                                                         </Border>
-                                                        <TextBlock Text="{Binding Url}" Foreground="#F1F5F9" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,10,4" VerticalAlignment="Center"/>
+                                                        <TextBlock Text="{Binding Url}" Foreground="#F1F5F9" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,10,4" VerticalAlignment="Center"/>
                                                     </WrapPanel>
                                                     <StackPanel Grid.Column="1" Orientation="Horizontal">
                                                         <Button Content="Güncelle" Height="30" Padding="12,0" Margin="0,0,8,0" Style="{StaticResource SecondaryButtonStyle}" Click="RefreshSingleEpg_Click" CommandParameter="{Binding Url}"/>
@@ -454,27 +500,18 @@
                                                 </Grid>
                                                 <WrapPanel Grid.Row="1" Margin="0,8,0,0">
                                                     <Border Background="#141925" CornerRadius="5" Padding="8,4" Margin="0,0,8,4">
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <TextBlock Text="Kanal: " Foreground="#94A3B8" FontSize="11"/>
-                                                            <TextBlock Text="{Binding ChannelCount, StringFormat='{}{0:N0}'}" Foreground="#60A5FA" FontWeight="Bold" FontSize="11"/>
-                                                        </StackPanel>
+                                                        <TextBlock FontSize="11"><Run Text="Kanal: " Foreground="#94A3B8"/><Run Text="{Binding ChannelCount, Mode=OneWay, StringFormat='{}{0:N0}'}" Foreground="#60A5FA" FontWeight="Bold"/></TextBlock>
                                                     </Border>
                                                     <Border Background="#141925" CornerRadius="5" Padding="8,4" Margin="0,0,8,4">
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <TextBlock Text="Program: " Foreground="#94A3B8" FontSize="11"/>
-                                                            <TextBlock Text="{Binding ProgramCount, StringFormat='{}{0:N0}'}" Foreground="#4ADE80" FontWeight="Bold" FontSize="11"/>
-                                                        </StackPanel>
+                                                        <TextBlock FontSize="11"><Run Text="Program: " Foreground="#94A3B8"/><Run Text="{Binding ProgramCount, Mode=OneWay, StringFormat='{}{0:N0}'}" Foreground="#4ADE80" FontWeight="Bold"/></TextBlock>
                                                     </Border>
                                                     <Border Background="#141925" CornerRadius="5" Padding="8,4" Margin="0,0,8,4">
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <TextBlock Text="Son Güncelleme: " Foreground="#94A3B8" FontSize="11"/>
-                                                            <TextBlock Text="{Binding LastUpdatedFormatted}" Foreground="#FACC15" FontWeight="Bold" FontSize="11"/>
-                                                        </StackPanel>
+                                                        <TextBlock FontSize="11"><Run Text="Son Güncelleme: " Foreground="#94A3B8"/><Run Text="{Binding LastUpdatedFormatted, Mode=OneWay}" Foreground="#FACC15" FontWeight="Bold"/></TextBlock>
                                                     </Border>
                                                     <Border Background="#141925" CornerRadius="5" Padding="8,4" Margin="0,0,8,4">
                                                         <StackPanel Orientation="Horizontal">
                                                             <TextBlock Text="Saat Ofseti: " Foreground="#94A3B8" FontSize="11" VerticalAlignment="Center"/>
-                                                            <ComboBox SelectedValue="{Binding TimeShiftHours, Mode=TwoWay}" SelectionChanged="TimeShift_SelectionChanged" Tag="{Binding Url}" Width="110" Height="26" MinHeight="26" Background="#1A202E" Foreground="White" FontSize="11" VerticalAlignment="Center">
+                                                            <ComboBox SelectedValue="{Binding TimeShiftHours, Mode=TwoWay}" DropDownClosed="TimeShift_DropDownClosed" Tag="{Binding Url}" Width="116" Height="26" MinHeight="26" Background="#1A202E" Foreground="White" FontSize="11" VerticalAlignment="Center">
                                                                 <ComboBoxItem Content="-3 Saat" Tag="-3"/>
                                                                 <ComboBoxItem Content="-2 Saat" Tag="-2"/>
                                                                 <ComboBoxItem Content="-1 Saat" Tag="-1"/>
@@ -493,9 +530,9 @@
                                 </ListBox.ItemTemplate>
                             </ListBox>
 
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,4,0,0">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                 <Button x:Name="UpdateAllEpgBtn" Content="Tüm EPG Kaynaklarını Güncelle" Height="38" Padding="16,0" Style="{StaticResource PrimaryButtonStyle}" Click="UpdateAllEpg_Click" Margin="0,0,10,0"/>
-                                <Button Content="Ölü Kaynakları Temizle" Height="38" Padding="16,0" Style="{StaticResource PrimaryButtonStyle}" Background="#7F1D1D" Foreground="#FCA5A5" Click="PurgeDeadEpgSources_Click"/>
+                                <Button Content="Ölü Kaynakları Tara ve Temizle" Height="38" Padding="16,0" Style="{StaticResource PrimaryButtonStyle}" Background="#7F1D1D" Foreground="#FCA5A5" Click="PurgeDeadEpgSources_Click"/>
                             </StackPanel>
                             <TextBlock x:Name="EpgStatusText" HorizontalAlignment="Center" Margin="0,10,0,0" Foreground="#94A3B8" FontSize="12" TextTrimming="CharacterEllipsis"/>
                             <ProgressBar x:Name="EpgProgressBar" Height="4" Margin="0,8,0,0" Foreground="#3B82F6" Background="#141925" BorderThickness="0" Visibility="Collapsed"/>
@@ -504,32 +541,51 @@
                 </Border>
             </TabItem>
 
-            <!-- 5. OYNATICI AYARLARI -->
-            <TabItem Header="Oynatıcı Ayarları">
-                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" Padding="24" CornerRadius="8">
-                    <StackPanel MaxWidth="680" HorizontalAlignment="Left">
-                        <TextBlock Text="Oynatıcı Ayarları (libmpv)" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,0,0,4" FontSize="17"/>
-                        <TextBlock Text="Donanım hızlandırma, arabellek süresi ve ses/görüntü işleme tercihlerini yapılandırın."
-                                   Foreground="#94A3B8" FontSize="12" Margin="0,0,0,18"/>
+            <!-- 4. OYNATICI & KAYIT -->
+            <TabItem Header="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[Set_CatPlayer]}">
+                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" Padding="24" CornerRadius="10">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel MaxWidth="700" HorizontalAlignment="Left">
+                            <TextBlock Text="Oynatıcı Ayarları (libmpv)" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,0,0,4" FontSize="17"/>
+                            <TextBlock Text="Donanım hızlandırma, arabellek süresi, ses/görüntü işleme, varsayılan dil ve kayıt klasörünü yapılandırın."
+                                       Foreground="#94A3B8" FontSize="12" Margin="0,0,0,18"/>
 
-                        <TextBlock Text="Arabellek (ms)" Foreground="#E2E8F0" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,6"/>
-                        <TextBox x:Name="CachingBox" Height="36" Margin="0,0,0,16"/>
+                            <TextBlock Text="Arabellek Süresi (ms, 500 – 30000)" Foreground="#E2E8F0" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,6"/>
+                            <TextBox x:Name="CachingBox" Width="200" Height="36" HorizontalAlignment="Left" Margin="0,0,0,16"/>
 
-                        <TextBlock Text="User-Agent" Foreground="#E2E8F0" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,6"/>
-                        <TextBox x:Name="UserAgentBox" Height="36" Margin="0,0,0,18"/>
+                            <TextBlock Text="Varsayılan Ses Dili (ör. tur, eng, deu)" Foreground="#E2E8F0" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,6"/>
+                            <TextBox x:Name="PreferredAudioLangBox" Width="200" Height="36" HorizontalAlignment="Left" Margin="0,0,0,16"/>
 
-                        <CheckBox x:Name="HwAccelCheck" Content="GPU Hızlandırma (Donanım Dekoder)" Margin="0,0,0,12"/>
-                        <CheckBox x:Name="AudioNormCheck" Content="Ses Normalizasyonu (Ani Ses Yükselmesini Önle)" Margin="0,0,0,12"/>
-                        <CheckBox x:Name="VideoSharpenCheck" Content="Görüntü Netleştirme (Sharpen)" Margin="0,0,0,22"/>
+                            <TextBlock Text="Varsayılan Altyazı Dili (ör. tur, eng, deu)" Foreground="#E2E8F0" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,6"/>
+                            <TextBox x:Name="PreferredSubtitleLangBox" Width="200" Height="36" HorizontalAlignment="Left" Margin="0,0,0,16"/>
 
-                        <Button Content="Kaydet" Width="140" Height="36" Style="{StaticResource PrimaryButtonStyle}" Click="SaveSettings_Click" HorizontalAlignment="Left"/>
-                    </StackPanel>
+                            <TextBlock Text="User-Agent" Foreground="#E2E8F0" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,6"/>
+                            <TextBox x:Name="UserAgentBox" Height="36" Margin="0,0,0,16"/>
+
+                            <TextBlock Text="Yayın Kayıt Klasörü" Foreground="#E2E8F0" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,6"/>
+                            <Grid Margin="0,0,0,18">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="RecordingFolderBox" Height="36"/>
+                                <Button Grid.Column="1" Content="Gözat..." Width="100" Height="36" Margin="10,0,0,0"
+                                        Style="{StaticResource SecondaryButtonStyle}" Click="BrowseRecordingFolder_Click"/>
+                            </Grid>
+
+                            <CheckBox x:Name="HwAccelCheck" Content="GPU Hızlandırma (Donanım Dekoder)" Margin="0,0,0,12"/>
+                            <CheckBox x:Name="AudioNormCheck" Content="Ses Normalizasyonu (Ani Ses Yükselmesini Önle)" Margin="0,0,0,12"/>
+                            <CheckBox x:Name="VideoSharpenCheck" Content="Görüntü Netleştirme (Sharpen)" Margin="0,0,0,22"/>
+
+                            <Button Content="Kaydet" Width="140" Height="36" Style="{StaticResource PrimaryButtonStyle}" Click="SaveSettings_Click" HorizontalAlignment="Left"/>
+                        </StackPanel>
+                    </ScrollViewer>
                 </Border>
             </TabItem>
 
-            <!-- 6. MEDYA SUNUCUSU -->
-            <TabItem Header="Medya Sunucusu">
-                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" Padding="24" CornerRadius="8">
+            <!-- 5. AĞ & PAYLAŞIM -->
+            <TabItem Header="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[Set_CatNetwork]}">
+                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" Padding="24" CornerRadius="10">
                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                         <StackPanel>
                             <Grid Margin="0,0,0,16">
@@ -538,13 +594,18 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel>
-                                    <TextBlock Text="Media Server &amp; Yerel Ağ Paylaşımı" FontWeight="Bold" Foreground="#F8FAFC" FontSize="17"/>
-                                    <TextBlock Text="Aynı ağdaki diğer cihazlara Web TV veya M3U akışı yayınlayın." Foreground="#94A3B8" FontSize="12" Margin="0,2,0,0"/>
+                                    <TextBlock Text="Yerel Ağ Medya Sunucusu" FontWeight="Bold" Foreground="#F8FAFC" FontSize="17"/>
+                                    <TextBlock Text="Aynı ağdaki TV, telefon ve bilgisayarlara Web TV veya M3U akışı yayınlayın." Foreground="#94A3B8" FontSize="12" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <Border Grid.Column="1" x:Name="LanStatusBorder" Background="#064E3B" CornerRadius="6" Padding="12,5" VerticalAlignment="Center">
                                     <TextBlock x:Name="LanStatusText" Text="Ağ Erişimi Aktif" Foreground="#A7F3D0" FontSize="12" FontWeight="Bold"/>
                                 </Border>
                             </Grid>
+
+                            <WrapPanel Margin="0,0,0,14">
+                                <CheckBox x:Name="AutoStartServerCheck" Content="Uygulama açılışında sunucuyu otomatik başlat" Margin="0,0,22,6"/>
+                                <CheckBox x:Name="EnableSsdpCheck" Content="Smart TV / UPnP (SSDP) otomatik keşfini etkinleştir" Margin="0,0,0,6"/>
+                            </WrapPanel>
 
                             <Grid Margin="0,0,0,18">
                                 <Grid.ColumnDefinitions>
@@ -553,29 +614,56 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Margin="0,0,12,0">
-                                    <TextBlock Text="Port" Foreground="#94A3B8" FontSize="11" Margin="0,0,0,4"/>
-                                    <TextBox x:Name="ServerPortBox" Text="8088" Width="90" Height="36" Padding="8,0" VerticalContentAlignment="Center" HorizontalAlignment="Left"/>
+                                    <TextBlock Text="Port (Tekil Kaynak)" Foreground="#94A3B8" FontSize="11" Margin="0,0,0,4"/>
+                                    <TextBox x:Name="ServerPortBox" Text="8088" Width="96" Height="36" Padding="8,0" VerticalContentAlignment="Center" HorizontalAlignment="Left"/>
                                 </StackPanel>
-                                <Button Grid.Column="1" x:Name="ServerControlBtn" Content="Sunucuyu Başlat" Width="150" Height="36" VerticalAlignment="Bottom" Style="{StaticResource PrimaryButtonStyle}" Click="ToggleServer_Click" Margin="0,0,12,0"/>
-                                <Button Grid.Column="2" x:Name="RepairNetworkBtn" Content="Ağ &amp; Güvenlik Duvarı İznini Onar (Firewall/ACL)" Height="36" VerticalAlignment="Bottom" Style="{StaticResource SecondaryButtonStyle}" Click="RepairNetwork_Click"/>
+                                <Button Grid.Column="1" x:Name="ServerControlBtn" Content="Sunucuyu Başlat" Width="150" Height="36" VerticalAlignment="Bottom"
+                                        Style="{StaticResource PrimaryButtonStyle}" Click="ToggleServer_Click" Margin="0,0,12,0"/>
+                                <Button Grid.Column="2" x:Name="RepairNetworkBtn" Content="Ağ &amp; Güvenlik Duvarı İznini Onar" Height="36" VerticalAlignment="Bottom"
+                                        Style="{StaticResource SecondaryButtonStyle}" Click="RepairNetwork_Click"/>
                             </Grid>
 
-                            <TextBlock Text="Akıllı Yönlendirici M3U (StreamMesh Üzerinden, Yedek Korumalı):" Foreground="#94A3B8" FontSize="12" Margin="0,0,0,4"/>
-                            <TextBox x:Name="M3uServerLink" IsReadOnly="True" Margin="0,0,0,12" Padding="8"/>
+                            <TextBlock Text="Akıllı Yönlendirici M3U (Yedek Korumalı):" Foreground="#94A3B8" FontSize="12" Margin="0,0,0,4"/>
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="M3uServerLink" IsReadOnly="True" Padding="8" Height="36" VerticalContentAlignment="Center"/>
+                                <Button Grid.Column="1" Content="Kopyala" Width="92" Height="36" Margin="8,0,0,0" Style="{StaticResource SecondaryButtonStyle}"
+                                        Click="CopyLink_Click" Tag="M3uServerLink"/>
+                            </Grid>
 
-                            <TextBlock Text="Doğrudan (Düz / Normal) M3U (Orijinal İnternet Linkleri):" Foreground="#94A3B8" FontSize="12" Margin="0,0,0,4"/>
-                            <TextBox x:Name="M3uDirectServerLink" IsReadOnly="True" Margin="0,0,0,12" Padding="8"/>
+                            <TextBlock Text="Doğrudan M3U (Orijinal Yayın Bağlantıları):" Foreground="#94A3B8" FontSize="12" Margin="0,0,0,4"/>
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="M3uDirectServerLink" IsReadOnly="True" Padding="8" Height="36" VerticalContentAlignment="Center"/>
+                                <Button Grid.Column="1" Content="Kopyala" Width="92" Height="36" Margin="8,0,0,0" Style="{StaticResource SecondaryButtonStyle}"
+                                        Click="CopyLink_Click" Tag="M3uDirectServerLink"/>
+                            </Grid>
 
-                            <TextBlock Text="Web Tarayıcı Arayüzü (Ağdaki Diğer Cihazlar İçin):" Foreground="#94A3B8" FontSize="12" Margin="0,0,0,4"/>
-                            <TextBox x:Name="WebServerLink" IsReadOnly="True" Margin="0,0,0,20" Padding="8"/>
+                            <TextBlock Text="Web Tarayıcı Arayüzü:" Foreground="#94A3B8" FontSize="12" Margin="0,0,0,4"/>
+                            <Grid Margin="0,0,0,20">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="WebServerLink" IsReadOnly="True" Padding="8" Height="36" VerticalContentAlignment="Center"/>
+                                <Button Grid.Column="1" Content="Kopyala" Width="92" Height="36" Margin="8,0,0,0" Style="{StaticResource SecondaryButtonStyle}"
+                                        Click="CopyLink_Click" Tag="WebServerLink"/>
+                                <Button Grid.Column="2" Content="Tarayıcıda Aç" Height="36" Padding="14,0" Margin="8,0,0,0" Style="{StaticResource PrimaryButtonStyle}"
+                                        Click="OpenWebLink_Click"/>
+                            </Grid>
 
                             <Border Background="#141925" CornerRadius="8" Padding="16" BorderBrush="#2B3447" BorderThickness="1">
                                 <StackPanel>
-                                    <TextBlock Text="Ağdaki Diğer Bilgisayarlar / TV'ler Erişemiyorsa Çözüm Adımları:" Foreground="#FACC15" FontWeight="Bold" FontSize="13" Margin="0,0,0,8"/>
-                                    <TextBlock Text="1. Güvenlik Duvarı (Windows Firewall): Windows varsayılan olarak dışarıdan gelen TCP port bağlantılarını engeller. Yukarıdaki 'Ağ &amp; Güvenlik Duvarı İznini Onar' butonuna tıklayarak kuralı tek tıkla ekleyebilirsiniz." Foreground="#CBD5E1" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6" LineHeight="18"/>
-                                    <TextBlock Text="2. Ağ Profili (Özel Ağ): Windows Ağ ayarlarınızda bağlı olduğunuz Wi-Fi veya Ethernet ağının 'Ortak Ağ' yerine 'Özel Ağ' (Private Network) olarak ayarlı olduğundan emin olun." Foreground="#CBD5E1" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6" LineHeight="18"/>
-                                    <TextBlock Text="3. Yönetici Olarak Çalıştırma: Uygulamaya sağ tıklayıp 'Yönetici Olarak Çalıştır' derseniz Windows port kilidini otomatik olarak kaldırır." Foreground="#CBD5E1" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6" LineHeight="18"/>
-                                    <TextBlock Text="4. Antivirüs / VPN: Kaspersky, ESET, Avast veya aktif bir VPN yazılımınız varsa belirlediğiniz Port için TCP izin kuralı ekleyin." Foreground="#CBD5E1" FontSize="12" TextWrapping="Wrap" LineHeight="18"/>
+                                    <TextBlock Text="Bağlantı Sorun Giderme" Foreground="#FACC15" FontWeight="Bold" FontSize="13" Margin="0,0,0,6"/>
+                                    <TextBlock Text="1. 'Ağ &amp; Güvenlik Duvarı İznini Onar' butonu ile port iznini ekleyin.&#x0a;2. Ağ profilinizin 'Özel Ağ' olduğundan emin olun.&#x0a;3. Gerekirse uygulamayı bir defalığına Yönetici olarak çalıştırın."
+                                               Foreground="#CBD5E1" FontSize="12" TextWrapping="Wrap" LineHeight="19"/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -583,324 +671,248 @@
                 </Border>
             </TabItem>
 
-            <!-- 7. YAYIN KONTROLÜ -->
-            <TabItem Header="Yayın Kontrolü">
-                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" Padding="24" CornerRadius="8">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
-                            <RowDefinition Height="Auto"/>
-                        </Grid.RowDefinitions>
+            <!-- 6. BAKIM & MODÜLLER -->
+            <TabItem Header="{Binding Source={x:Static utils:LocalizationManager.Instance}, Path=[Set_CatModules]}">
+                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" Padding="20" CornerRadius="10">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                            <!-- Quick Maintenance & Stream Validation -->
+                            <Border Background="#131823" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,0,0,16">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Text="Birleşik Yayın Sağlık Kontrolü" FontWeight="Bold" Foreground="#F8FAFC" FontSize="16"/>
+                                            <TextBlock Text="Varsayılan olarak güvenli rapor modunda çalışır; isterseniz ölü kanalları silebilirsiniz." Foreground="#94A3B8" FontSize="11.5" Margin="0,2,0,0"/>
+                                        </StackPanel>
+                                        <CheckBox Grid.Column="1" x:Name="CheckAutoUpdateStartup" Content="Açılışta güncelleme denetle" VerticalAlignment="Center"/>
+                                    </Grid>
 
-                        <StackPanel Grid.Row="0">
-                            <TextBlock Text="Yayın Sağlık Kontrolü" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,0,0,4" FontSize="17"/>
-                            <TextBlock Text="Listedeki tüm kanalların erişilebilirliğini ve yayın kalitesini test edin." Foreground="#94A3B8" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,16"/>
+                                    <WrapPanel Margin="0,0,0,10">
+                                        <RadioButton x:Name="RadioFast" Content="Hızlı (Link)" IsChecked="True" Margin="0,0,18,6"/>
+                                        <RadioButton x:Name="RadioDetailed" Content="Detaylı (Oynatma)" Margin="0,0,18,6"/>
+                                        <RadioButton x:Name="RadioFull" Content="Tam (Kodek/Çözünürlük)" Margin="0,0,18,6"/>
+                                    </WrapPanel>
 
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
-                                <RadioButton x:Name="RadioFast" Content="Hızlı (Sadece Link)" IsChecked="True" Margin="0,0,22,0"/>
-                                <RadioButton x:Name="RadioDetailed" Content="Detaylı (Oynatma Testi)" Margin="0,0,22,0"/>
-                                <RadioButton x:Name="RadioFull" Content="En Detaylı (Kodek/Çözünürlük)"/>
-                            </StackPanel>
+                                    <WrapPanel Margin="0,0,0,12" VerticalAlignment="Center">
+                                        <CheckBox x:Name="CheckOnlyUnverified" Content="Sadece kontrol edilmeyenler" IsChecked="True" Margin="0,0,18,6"/>
+                                        <CheckBox x:Name="CheckReportOnly" Content="Sadece raporla (kanalları silme)" IsChecked="True" Foreground="#86EFAC" Margin="0,0,18,6"/>
+                                        <CheckBox x:Name="CheckFastDeadAccountPurge" Content="Ölü hesabı toplu temizle" Foreground="#FCA5A5" IsChecked="False" Margin="0,0,18,6"/>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,6">
+                                            <TextBlock Text="Paralellik:" Foreground="#94A3B8" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <ComboBox x:Name="ComboConcurrency" Width="74" Height="30" MinHeight="30">
+                                                <ComboBoxItem Content="3 x"/>
+                                                <ComboBoxItem Content="5 x" IsSelected="True"/>
+                                                <ComboBoxItem Content="10 x"/>
+                                                <ComboBoxItem Content="20 x"/>
+                                            </ComboBox>
+                                        </StackPanel>
+                                    </WrapPanel>
 
-                            <WrapPanel Margin="0,0,0,16" VerticalAlignment="Center">
-                                <CheckBox x:Name="CheckOnlyUnverified" Content="Sadece Kontrol Edilmeyenleri Tara" IsChecked="True" Margin="0,0,22,6"/>
-                                <CheckBox x:Name="CheckFastDeadAccountPurge" Content="Ölü Hesap Algılandığında Paketi Komple Sil (Hızlı Temizlik)" Foreground="#FCA5A5" IsChecked="True" ToolTip="Bir IPTV hesabında üst üste 3 kanal hata verirse, kalan binlerce kanalı tek tek beklemek yerine hesaba ait tüm kanalları tek seferde komple siler." Margin="0,0,22,6"/>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,6">
-                                    <TextBlock Text="Eşzamanlı İş Parçacığı:" Foreground="#94A3B8" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                    <ComboBox x:Name="ComboConcurrency" Width="78" Height="30" MinHeight="30" VerticalAlignment="Center">
-                                        <ComboBoxItem Content="3 x" />
-                                        <ComboBoxItem Content="5 x" IsSelected="True" />
-                                        <ComboBoxItem Content="10 x" />
-                                        <ComboBoxItem Content="20 x" />
-                                    </ComboBox>
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Button x:Name="StartValidationBtn" Content="Testi Başlat" Height="36" Style="{StaticResource PrimaryButtonStyle}" Click="StartValidation_Click"/>
+                                        <Button Grid.Column="1" x:Name="StopValidationBtn" Content="Durdur" Width="110" Height="36" Margin="10,0,0,0" Style="{StaticResource PrimaryButtonStyle}" Background="#991B1B" Click="StopValidation_Click" Visibility="Collapsed"/>
+                                    </Grid>
+
+                                    <ListBox x:Name="ValidationLogsList" Height="115" Background="#0F131C" BorderBrush="#2B3447" BorderThickness="1" Foreground="#CBD5E1" FontSize="11.5" Margin="0,0,0,8">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="2,1"/>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+
+                                    <Grid Margin="0,0,0,6">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock x:Name="ValidationHealthyText" Text="Sağlam: 0" Foreground="#4ADE80" FontWeight="SemiBold" FontSize="12" Margin="0,0,14,0"/>
+                                            <TextBlock x:Name="ValidationDeletedText" Text="Sorunlu/Silinen: 0" Foreground="#F87171" FontWeight="SemiBold" FontSize="12" Margin="0,0,14,0"/>
+                                            <TextBlock x:Name="ValidationPendingText" Text="Kalan: 0" Foreground="#94A3B8" FontSize="12" Margin="0,0,14,0"/>
+                                            <TextBlock x:Name="ValidationTotalText" Text="(Toplam: 0)" Foreground="#64748B" FontSize="11.5"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="ValidationTimeText" Text="--:--" HorizontalAlignment="Right" Foreground="#94A3B8" FontSize="11.5"/>
+                                    </Grid>
+                                    <ProgressBar x:Name="ValidationProgressBar" Height="6" Background="#0F131C" Foreground="#2563EB" BorderThickness="0"/>
                                 </StackPanel>
-                            </WrapPanel>
+                            </Border>
 
-                            <Grid Margin="0,0,0,14">
+                            <!-- Plugins & Modules -->
+                            <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <Button x:Name="StartValidationBtn" Content="Testi Başlat" Height="38" Style="{StaticResource PrimaryButtonStyle}" Click="StartValidation_Click"/>
-                                <Button Grid.Column="1" x:Name="StopValidationBtn" Content="Durdur" Width="110" Height="38" Margin="10,0,0,0" Style="{StaticResource PrimaryButtonStyle}" Background="#991B1B" Click="StopValidation_Click" Visibility="Collapsed"/>
-                            </Grid>
-                        </StackPanel>
-
-                        <Border Grid.Row="1" Background="#131823" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="6" Padding="10">
-                            <ListBox x:Name="ValidationLogsList" Background="Transparent" BorderThickness="0" Foreground="#CBD5E1" FontSize="11.5" ScrollViewer.VerticalScrollBarVisibility="Auto">
-                                <ListBox.ItemTemplate>
-                                    <DataTemplate>
-                                        <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,0,0,3"/>
-                                    </DataTemplate>
-                                </ListBox.ItemTemplate>
-                            </ListBox>
-                        </Border>
-
-                        <StackPanel Grid.Row="2" Margin="0,14,0,0">
-                            <Grid Margin="0,0,0,6">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock x:Name="ValidationHealthyText" Text="Sağlam: 0" Foreground="#4ADE80" FontWeight="SemiBold" FontSize="13" Margin="0,0,16,0"/>
-                                    <TextBlock x:Name="ValidationDeletedText" Text="Silinen (Bozuk): 0" Foreground="#F87171" FontWeight="SemiBold" FontSize="13" Margin="0,0,16,0"/>
-                                    <TextBlock x:Name="ValidationPendingText" Text="Kalan: 0" Foreground="#94A3B8" FontSize="13" Margin="0,0,16,0"/>
-                                    <TextBlock x:Name="ValidationTotalText" Text="(Toplam: 0)" Foreground="#64748B" FontSize="12"/>
-                                </StackPanel>
-                                <TextBlock x:Name="ValidationTimeText" Text="--:--" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#94A3B8" FontSize="12"/>
-                            </Grid>
-                            <ProgressBar x:Name="ValidationProgressBar" Height="8" Background="#131823" Foreground="#2563EB" BorderThickness="0"/>
-                        </StackPanel>
-                    </Grid>
-                </Border>
-            </TabItem>
-
-            <!-- 8. BULUT GÜNCELLEME -->
-            <TabItem Header="Bulut Güncelleme">
-                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" Padding="24" CornerRadius="8">
-                    <StackPanel MaxWidth="680" HorizontalAlignment="Left">
-                        <TextBlock Text="Bulut Güncelleme" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,0,0,4" FontSize="17"/>
-                        <TextBlock Text="Açık kaynak kanal listelerini ve güncel yayın depolarını senkronize edin."
-                                   Foreground="#94A3B8" FontSize="12" Margin="0,0,0,16"/>
-                        <ProgressBar x:Name="SyncProgress" Height="10" Margin="0,0,0,14" Background="#131823" Foreground="#2563EB" BorderThickness="0"/>
-                        <Border Background="#131823" BorderBrush="#2B3447" BorderThickness="1" Padding="14" CornerRadius="6" Margin="0,0,0,16">
-                            <TextBlock x:Name="SyncStatusText" Text="Bulut güncelleme başlatılmaya hazır." Foreground="#F1F5F9" FontSize="13.5" TextWrapping="Wrap" LineHeight="20"/>
-                        </Border>
-                        <Button x:Name="StartSyncBtn" Content="Güncellemeyi Başlat" Width="200" Height="40" HorizontalAlignment="Left" Style="{StaticResource PrimaryButtonStyle}" Click="StartCloudSync_Click"/>
-                    </StackPanel>
-                </Border>
-            </TabItem>
-
-            <!-- 9. EKLENTİLER & MODÜLLER -->
-            <TabItem Header="Eklentiler ve Modüller">
-                <Border Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" Padding="20" CornerRadius="8">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
-                        </Grid.RowDefinitions>
-
-                        <!-- Top Toolbar -->
-                        <Grid Grid.Row="0" Margin="0,0,0,14">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-
-                            <StackPanel>
                                 <WrapPanel VerticalAlignment="Center">
-                                    <TextBlock Text="Eklenti &amp; Modül Yönetim Merkezi" FontWeight="Bold" Foreground="#F8FAFC" FontSize="17" Margin="0,0,12,0" VerticalAlignment="Center"/>
-                                    <Border Background="#141925" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="4" Padding="8,2" Margin="0,0,6,0" VerticalAlignment="Center">
+                                    <TextBlock Text="Eklenti &amp; Modül Merkezi" FontWeight="Bold" Foreground="#F8FAFC" FontSize="16" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                    <Border Background="#141925" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="4" Padding="8,2" Margin="0,0,6,0">
                                         <TextBlock Text="{Binding ActivePluginsCount, StringFormat='{}{0} Aktif'}" Foreground="#4ADE80" FontSize="11" FontWeight="Bold"/>
                                     </Border>
-                                    <Border Background="#141925" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="4" Padding="8,2" VerticalAlignment="Center">
+                                    <Border Background="#141925" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="4" Padding="8,2">
                                         <TextBlock Text="{Binding TotalPluginsCount, StringFormat='{}{0} Toplam'}" Foreground="#94A3B8" FontSize="11" FontWeight="SemiBold"/>
                                     </Border>
                                 </WrapPanel>
-                                <TextBlock Text="Çekirdek medya, arama, ağ, meta veri ve sistem modüllerini etkinleştirin veya parametrelerini yapılandırın." Foreground="#94A3B8" FontSize="11.5" Margin="0,4,0,0"/>
-                            </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <TextBox x:Name="PluginSearchBox" Width="150" Height="32" Padding="8,0" VerticalContentAlignment="Center" Margin="0,0,6,0"
+                                             Text="{Binding PluginSearchText, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <ComboBox x:Name="PluginCategoryCombo" Width="156" Height="32" MinHeight="32"
+                                              ItemsSource="{Binding PluginCategories}"
+                                              SelectedItem="{Binding SelectedCategoryFilter, Mode=TwoWay}" Margin="0,0,6,0"/>
+                                    <Button Content="Tümü Aç" Height="32" Padding="10,0" Margin="0,0,6,0" Style="{StaticResource PrimaryButtonStyle}" Background="#059669" Click="EnableAllPlugins_Click"/>
+                                    <Button Content="Tümü Kapat" Height="32" Padding="10,0" Style="{StaticResource PrimaryButtonStyle}" Background="#7F1D1D" Foreground="#FCA5A5" Click="DisableAllPlugins_Click"/>
+                                </StackPanel>
+                            </Grid>
 
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBox x:Name="PluginSearchBox" Width="170" Height="34" Padding="10,0" VerticalContentAlignment="Center" Margin="0,0,8,0"
-                                         Text="{Binding PluginSearchText, UpdateSourceTrigger=PropertyChanged}"/>
-                                <ComboBox x:Name="PluginCategoryCombo" Width="140" Height="34" MinHeight="34"
-                                          ItemsSource="{Binding PluginCategories}"
-                                          SelectedItem="{Binding SelectedCategoryFilter, Mode=TwoWay}"
-                                          Margin="0,0,8,0"/>
-                                <Button Content="Tümünü Aç" Height="34" Padding="12,0" Margin="0,0,6,0" Style="{StaticResource PrimaryButtonStyle}" Background="#059669" Click="EnableAllPlugins_Click"/>
-                                <Button Content="Tümünü Kapat" Height="34" Padding="12,0" Style="{StaticResource PrimaryButtonStyle}" Background="#7F1D1D" Foreground="#FCA5A5" Click="DisableAllPlugins_Click"/>
-                            </StackPanel>
-                        </Grid>
+                            <Grid MinHeight="420" Margin="0,0,0,18">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="320"/>
+                                    <ColumnDefinition Width="12"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
 
-                        <!-- Main 2-Column Workspace -->
-                        <Grid Grid.Row="1">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="370"/>
-                                <ColumnDefinition Width="14"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Background="#131823" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="8" Padding="8">
+                                    <ListBox x:Name="PluginsListBox" ItemsSource="{Binding DisplayedPlugins}" SelectedItem="{Binding SelectedPlugin, Mode=TwoWay}"
+                                             Background="Transparent" BorderThickness="0" MaxHeight="520" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                             VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+                                        <ListBox.ItemContainerStyle>
+                                            <Style TargetType="ListBoxItem">
+                                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                                <Setter Property="Padding" Value="0"/>
+                                                <Setter Property="Margin" Value="0,0,0,6"/>
+                                                <Setter Property="Background" Value="Transparent"/>
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="ListBoxItem">
+                                                            <Border x:Name="ItemBd" Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="6" Padding="9">
+                                                                <ContentPresenter/>
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="ItemBd" Property="Background" Value="#22293B"/>
+                                                                    <Setter TargetName="ItemBd" Property="BorderBrush" Value="#3B82F6"/>
+                                                                </Trigger>
+                                                                <Trigger Property="IsSelected" Value="True">
+                                                                    <Setter TargetName="ItemBd" Property="Background" Value="#1E293B"/>
+                                                                    <Setter TargetName="ItemBd" Property="BorderBrush" Value="#2563EB"/>
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                            </Style>
+                                        </ListBox.ItemContainerStyle>
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Width="32" Height="32" CornerRadius="6" Background="#0F131C" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Icon}" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Name}" Foreground="#F8FAFC" FontWeight="SemiBold" FontSize="12.5" TextTrimming="CharacterEllipsis"/>
+                                                        <WrapPanel Margin="0,2,0,0">
+                                                            <Border Background="{Binding StatusBadgeColor}" CornerRadius="3" Padding="5,1" Margin="0,0,5,0">
+                                                                <TextBlock Text="{Binding StatusText}" Foreground="White" FontSize="9" FontWeight="Bold"/>
+                                                            </Border>
+                                                            <TextBlock Text="{Binding Version, StringFormat='v{0}'}" Foreground="#94A3B8" FontSize="9.5" VerticalAlignment="Center"/>
+                                                        </WrapPanel>
+                                                    </StackPanel>
+                                                    <CheckBox Grid.Column="2" IsChecked="{Binding IsEnabled, Mode=TwoWay}" VerticalAlignment="Center"
+                                                              Margin="4,0,0,0" Click="TogglePluginCheckBox_Click" Tag="{Binding}"/>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                </Border>
 
-                            <!-- Left: Plugins List -->
-                            <Border Grid.Column="0" Background="#131823" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="8" Padding="8">
-                                <ListBox x:Name="PluginsListBox" ItemsSource="{Binding DisplayedPlugins}" SelectedItem="{Binding SelectedPlugin, Mode=TwoWay}"
-                                         Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                         VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
-                                    <ListBox.ItemContainerStyle>
-                                        <Style TargetType="ListBoxItem">
-                                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                                            <Setter Property="Padding" Value="0"/>
-                                            <Setter Property="Margin" Value="0,0,0,6"/>
-                                            <Setter Property="Background" Value="Transparent"/>
-                                            <Setter Property="Template">
-                                                <Setter.Value>
-                                                    <ControlTemplate TargetType="ListBoxItem">
-                                                        <Border x:Name="ItemBd" Background="#1A202E" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="6" Padding="10">
-                                                            <ContentPresenter/>
-                                                        </Border>
-                                                        <ControlTemplate.Triggers>
-                                                            <Trigger Property="IsMouseOver" Value="True">
-                                                                <Setter TargetName="ItemBd" Property="Background" Value="#22293B"/>
-                                                                <Setter TargetName="ItemBd" Property="BorderBrush" Value="#3B82F6"/>
-                                                            </Trigger>
-                                                            <Trigger Property="IsSelected" Value="True">
-                                                                <Setter TargetName="ItemBd" Property="Background" Value="#1E293B"/>
-                                                                <Setter TargetName="ItemBd" Property="BorderBrush" Value="#2563EB"/>
-                                                                <Setter TargetName="ItemBd" Property="BorderThickness" Value="1.5"/>
-                                                            </Trigger>
-                                                        </ControlTemplate.Triggers>
-                                                    </ControlTemplate>
-                                                </Setter.Value>
-                                            </Setter>
-                                        </Style>
-                                    </ListBox.ItemContainerStyle>
-                                    <ListBox.ItemTemplate>
-                                        <DataTemplate>
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-
-                                                <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" Background="#0F131C" Margin="0,0,10,0" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Icon}" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                </Border>
-
-                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Name}" Foreground="#F8FAFC" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis"/>
-                                                    <WrapPanel Margin="0,3,0,0">
-                                                        <Border Background="#2563EB" CornerRadius="3" Padding="5,1" Margin="0,0,6,0">
-                                                            <TextBlock Text="{Binding Category}" Foreground="White" FontSize="9.5" FontWeight="SemiBold"/>
-                                                        </Border>
-                                                        <Border Background="{Binding StatusBadgeColor}" CornerRadius="3" Padding="5,1" Margin="0,0,6,0">
-                                                            <TextBlock Text="{Binding StatusText}" Foreground="White" FontSize="9.5" FontWeight="Bold"/>
-                                                        </Border>
-                                                        <TextBlock Text="{Binding Version, StringFormat='v{0}'}" Foreground="#94A3B8" FontSize="9.5" VerticalAlignment="Center"/>
-                                                    </WrapPanel>
-                                                </StackPanel>
-
-                                                <CheckBox Grid.Column="2" IsChecked="{Binding IsEnabled, Mode=TwoWay}"
-                                                          VerticalAlignment="Center" Margin="6,0,0,0" ToolTip="Eklentiyi Aç / Kapat"
-                                                          Click="TogglePluginCheckBox_Click" Tag="{Binding}"/>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListBox.ItemTemplate>
-                                </ListBox>
-                            </Border>
-
-                            <!-- Right: Plugin Configuration & Inspector Panel -->
-                            <Border Grid.Column="2" Background="#131823" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="8" Padding="18">
-                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <Border Grid.Column="2" Background="#131823" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="8" Padding="16">
                                     <StackPanel>
-                                        <!-- Plugin Header Card -->
-                                        <Border Background="#1A202E" CornerRadius="8" Padding="16" Margin="0,0,0,14" BorderBrush="#2B3447" BorderThickness="1">
+                                        <Border Background="#1A202E" CornerRadius="8" Padding="14" Margin="0,0,0,12" BorderBrush="#2B3447" BorderThickness="1">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto"/>
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-
-                                                <Border Width="48" Height="48" CornerRadius="8" Background="#0F131C" Margin="0,0,14,0" VerticalAlignment="Top">
-                                                    <TextBlock Text="{Binding SelectedPluginIcon}" FontSize="24" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                </Border>
-
-                                                <StackPanel Grid.Column="1">
-                                                    <TextBlock Text="{Binding SelectedPluginName}" Foreground="#F8FAFC" FontWeight="Bold" FontSize="17"/>
-                                                    <WrapPanel Margin="0,4,0,6">
-                                                        <Border Background="#2563EB" CornerRadius="4" Padding="6,2" Margin="0,0,6,0">
-                                                            <TextBlock Text="{Binding SelectedPluginCategory}" Foreground="White" FontSize="10" FontWeight="Bold"/>
-                                                        </Border>
-                                                        <Border Background="{Binding SelectedPluginStatusBadgeColor}" CornerRadius="4" Padding="6,2" Margin="0,0,8,0">
-                                                            <TextBlock Text="{Binding SelectedPluginStatusText}" Foreground="White" FontSize="10" FontWeight="Bold"/>
-                                                        </Border>
-                                                        <TextBlock Text="{Binding SelectedPluginVersion}" Foreground="#60A5FA" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                                        <TextBlock Text="{Binding SelectedPluginAuthor, StringFormat='Geliştirici: {0}'}" Foreground="#94A3B8" FontSize="11" VerticalAlignment="Center"/>
-                                                    </WrapPanel>
-                                                    <TextBlock Text="{Binding SelectedPluginDescription}" Foreground="#CBD5E1" FontSize="12" TextWrapping="Wrap" LineHeight="18"/>
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding SelectedPluginName}" Foreground="#F8FAFC" FontWeight="Bold" FontSize="16"/>
+                                                    <TextBlock Text="{Binding SelectedPluginDescription}" Foreground="#CBD5E1" FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                                 </StackPanel>
-
-                                                <Button Grid.Column="2" Content="{Binding SelectedPluginStatusText, StringFormat='Durum: {0}'}"
-                                                        Height="32" Padding="12,0" VerticalAlignment="Top" Style="{StaticResource PrimaryButtonStyle}"
-                                                        Background="{Binding SelectedPluginStatusBadgeColor}" Click="ToggleSelectedPlugin_Click"/>
+                                                <Button Grid.Column="1" Content="{Binding SelectedPluginStatusText}" Height="30" Padding="12,0" VerticalAlignment="Top"
+                                                        Style="{StaticResource PrimaryButtonStyle}" Background="{Binding SelectedPluginStatusBadgeColor}" Click="ToggleSelectedPlugin_Click"/>
                                             </Grid>
                                         </Border>
 
-                                        <!-- Feedback Banner -->
-                                        <Border Background="#064E3B" CornerRadius="6" Padding="12,8" Margin="0,0,0,14" BorderBrush="#059669" BorderThickness="1"
+                                        <Border Background="#064E3B" CornerRadius="6" Padding="10,7" Margin="0,0,0,12" BorderBrush="#059669" BorderThickness="1"
                                                 Visibility="{Binding PluginActionFeedbackVisibility}">
-                                            <TextBlock Text="{Binding PluginActionFeedback}" Foreground="#A7F3D0" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                            <TextBlock Text="{Binding PluginActionFeedback}" Foreground="#A7F3D0" FontSize="11.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                         </Border>
 
-                                        <!-- Live Statistics Row -->
-                                        <TextBlock Text="Canlı Metrikler &amp; Durum İstatistikleri" Foreground="#F8FAFC" FontWeight="Bold" FontSize="14" Margin="0,0,0,10"/>
-                                        <ItemsControl ItemsSource="{Binding SelectedPluginStats}" Margin="0,0,0,18">
+                                        <ItemsControl ItemsSource="{Binding SelectedPluginStats}" Margin="0,0,0,12">
                                             <ItemsControl.ItemsPanel>
-                                                <ItemsPanelTemplate>
-                                                    <WrapPanel Orientation="Horizontal"/>
-                                                </ItemsPanelTemplate>
+                                                <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
                                             </ItemsControl.ItemsPanel>
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
-                                                    <Border Background="#1A202E" CornerRadius="6" Padding="12,8" Margin="0,0,10,10" MinWidth="140" BorderBrush="#2B3447" BorderThickness="1">
+                                                    <Border Background="#1A202E" CornerRadius="6" Padding="10,6" Margin="0,0,8,8" MinWidth="120" BorderBrush="#2B3447" BorderThickness="1">
                                                         <StackPanel>
-                                                            <TextBlock Text="{Binding Key}" Foreground="#94A3B8" FontSize="10.5" TextTrimming="CharacterEllipsis"/>
-                                                            <TextBlock Text="{Binding Value}" Foreground="#F8FAFC" FontWeight="Bold" FontSize="13" Margin="0,3,0,0"/>
+                                                            <TextBlock Text="{Binding Key}" Foreground="#94A3B8" FontSize="10"/>
+                                                            <TextBlock Text="{Binding Value}" Foreground="#F8FAFC" FontWeight="Bold" FontSize="12.5"/>
                                                         </StackPanel>
                                                     </Border>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
 
-                                        <!-- Settings Section -->
-                                        <Grid Margin="0,0,0,10">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Text="Eklenti Parametreleri &amp; Ayarları" Foreground="#F8FAFC" FontWeight="Bold" FontSize="14" VerticalAlignment="Center"/>
-                                            <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                <Button Content="Tüm Siteleri Tara" Height="32" Padding="10,0" Margin="0,0,6,0" Style="{StaticResource SecondaryButtonStyle}"
-                                                        Visibility="{Binding AiSiteToolsVisibility}" Click="SyncAllCustomSitesAction_Click"/>
-                                                <Button Content="Ölü Önbelleği Temizle" Height="32" Padding="10,0" Margin="0,0,6,0" Style="{StaticResource SecondaryButtonStyle}"
-                                                        Visibility="{Binding AiSiteToolsVisibility}" Click="ClearDeadQuarantineAction_Click"/>
-                                                <Button Content="Logo Önbelleğini Temizle" Height="32" Padding="10,0" Margin="0,0,6,0" Style="{StaticResource SecondaryButtonStyle}"
-                                                        Visibility="{Binding MetadataToolsVisibility}" Click="ClearLogoCacheAction_Click"/>
-                                                <Button Content="Ağda Anons Et (SSDP)" Height="32" Padding="10,0" Margin="0,0,6,0" Style="{StaticResource SecondaryButtonStyle}"
-                                                        Visibility="{Binding NetworkToolsVisibility}" Click="BroadcastSsdpAction_Click"/>
-                                                <Button Content="iptv-org Güncelle" Height="32" Padding="10,0" Margin="0,0,6,0" Style="{StaticResource SecondaryButtonStyle}"
-                                                        Visibility="{Binding MediaIntelligenceToolsVisibility}" Click="SyncIptvOrgAction_Click"/>
-                                                <Button Content="Ollama Test" Height="32" Padding="10,0" Margin="0,0,6,0" Style="{StaticResource SecondaryButtonStyle}"
-                                                        Visibility="{Binding MediaIntelligenceToolsVisibility}" Click="TestOllamaAction_Click"/>
-                                                <Button Content="Geri Al (Rollback)" Height="32" Padding="10,0" Margin="0,0,6,0" Style="{StaticResource SecondaryButtonStyle}"
-                                                        BorderBrush="#991B1B" Foreground="#FCA5A5"
-                                                        Visibility="{Binding MediaIntelligenceToolsVisibility}" Click="RollbackAiAction_Click"/>
-                                                <Button Content="{Binding SelectedPluginActionLabel}" Height="32" Padding="12,0" Style="{StaticResource SecondaryButtonStyle}" Click="ExecuteSelectedPluginAction_Click"/>
-                                            </WrapPanel>
-                                        </Grid>
+                                        <WrapPanel Margin="0,0,0,10">
+                                            <Button Content="Tüm Siteleri Tara" Height="30" Padding="10,0" Margin="0,0,6,6" Style="{StaticResource SecondaryButtonStyle}"
+                                                    Visibility="{Binding AiSiteToolsVisibility}" Click="SyncAllCustomSitesAction_Click"/>
+                                            <Button Content="Ölü Önbelleği Temizle" Height="30" Padding="10,0" Margin="0,0,6,6" Style="{StaticResource SecondaryButtonStyle}"
+                                                    Visibility="{Binding AiSiteToolsVisibility}" Click="ClearDeadQuarantineAction_Click"/>
+                                            <Button Content="Logo Önbelleğini Temizle" Height="30" Padding="10,0" Margin="0,0,6,6" Style="{StaticResource SecondaryButtonStyle}"
+                                                    Visibility="{Binding MetadataToolsVisibility}" Click="ClearLogoCacheAction_Click"/>
+                                            <Button Content="SSDP Anons Et" Height="30" Padding="10,0" Margin="0,0,6,6" Style="{StaticResource SecondaryButtonStyle}"
+                                                    Visibility="{Binding NetworkToolsVisibility}" Click="BroadcastSsdpAction_Click"/>
+                                            <Button Content="iptv-org Güncelle" Height="30" Padding="10,0" Margin="0,0,6,6" Style="{StaticResource SecondaryButtonStyle}"
+                                                    Visibility="{Binding MediaIntelligenceToolsVisibility}" Click="SyncIptvOrgAction_Click"/>
+                                            <Button Content="Ollama Test" Height="30" Padding="10,0" Margin="0,0,6,6" Style="{StaticResource SecondaryButtonStyle}"
+                                                    Visibility="{Binding MediaIntelligenceToolsVisibility}" Click="TestOllamaAction_Click"/>
+                                            <Button Content="Geri Al (Rollback)" Height="30" Padding="10,0" Margin="0,0,6,6" Style="{StaticResource SecondaryButtonStyle}"
+                                                    BorderBrush="#991B1B" Foreground="#FCA5A5" Visibility="{Binding MediaIntelligenceToolsVisibility}" Click="RollbackAiAction_Click"/>
+                                            <Button Content="{Binding SelectedPluginActionLabel}" Height="30" Padding="12,0" Margin="0,0,0,6" Style="{StaticResource SecondaryButtonStyle}" Click="ExecuteSelectedPluginAction_Click"/>
+                                        </WrapPanel>
 
-                                        <!-- Settings List -->
-                                        <ItemsControl ItemsSource="{Binding SelectedPluginSettings}" Margin="0,0,0,18">
+                                        <ItemsControl ItemsSource="{Binding SelectedPluginSettings}" Margin="0,0,0,12">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
-                                                    <Border Background="#1A202E" CornerRadius="6" Padding="14" Margin="0,0,0,10" BorderBrush="#2B3447" BorderThickness="1">
+                                                    <Border Background="#1A202E" CornerRadius="6" Padding="12" Margin="0,0,0,8" BorderBrush="#2B3447" BorderThickness="1">
                                                         <Grid>
                                                             <Grid.RowDefinitions>
                                                                 <RowDefinition Height="Auto"/>
                                                                 <RowDefinition Height="Auto"/>
                                                                 <RowDefinition Height="Auto"/>
                                                             </Grid.RowDefinitions>
-
-                                                            <TextBlock Grid.Row="0" Text="{Binding Label}" Foreground="#F8FAFC" FontWeight="SemiBold" FontSize="13"/>
-                                                            <TextBlock Grid.Row="1" Text="{Binding Description}" Foreground="#94A3B8" FontSize="11.5" Margin="0,2,0,8" TextWrapping="Wrap"/>
+                                                            <TextBlock Grid.Row="0" Text="{Binding Label}" Foreground="#F8FAFC" FontWeight="SemiBold" FontSize="12.5"/>
+                                                            <TextBlock Grid.Row="1" Text="{Binding Description}" Foreground="#94A3B8" FontSize="11" Margin="0,2,0,6" TextWrapping="Wrap"/>
 
                                                             <CheckBox Grid.Row="2" Content="Etkinleştir" IsChecked="{Binding BoolValue, Mode=TwoWay}"
                                                                       Visibility="{Binding IsBoolean, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-
                                                             <ComboBox Grid.Row="2" ItemsSource="{Binding Options}" SelectedItem="{Binding Value, Mode=TwoWay}"
-                                                                      Height="34" MinHeight="34" Padding="8,0"
+                                                                      Height="32" MinHeight="32" Padding="8,0"
                                                                       Visibility="{Binding IsSelect, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-
+                                                            <PasswordBox Grid.Row="2" Height="32" Style="{StaticResource SettingsPasswordBoxStyle}"
+                                                                         utils:PasswordBoxHelper.BoundPassword="{Binding Value, Mode=TwoWay}"
+                                                                         Visibility="{Binding IsPassword, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                                             <TextBox Grid.Row="2" Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                                     MinHeight="34" MaxHeight="130" Padding="8,6" VerticalContentAlignment="Center"
+                                                                     MinHeight="32" MaxHeight="110" Padding="8,5" VerticalContentAlignment="Center"
                                                                      TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
                                                                      Visibility="{Binding IsText, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                                         </Grid>
@@ -909,65 +921,32 @@
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
 
-                                        <!-- Registered Web Sites Breakdown (Addresses + Film / Series / Live TV counts) -->
-                                        <StackPanel Visibility="{Binding WebSitesSummaryVisibility}" Margin="0,0,0,18">
-                                            <TextBlock Text="Kayıtlı Siteler, Adresleri ve İçerik Sayıları" Foreground="#F8FAFC" FontWeight="Bold" FontSize="14" Margin="0,0,0,10"/>
-
-                                            <Border Visibility="{Binding WebSitesEmptyVisibility}" Background="#141925" CornerRadius="6" Padding="14" BorderBrush="#2B3447" BorderThickness="1">
-                                                <TextBlock Text="Henüz kayıtlı özel web sitesi yok. Yukarıdaki 'Yeni Web Sitesi Adresi' kutusuna bir adres yazıp 'Siteyi AI ile Analiz Et &amp; Ekle' butonuna tıklayın." Foreground="#94A3B8" FontSize="12" TextWrapping="Wrap"/>
+                                        <StackPanel Visibility="{Binding WebSitesSummaryVisibility}" Margin="0,0,0,12">
+                                            <TextBlock Text="Kayıtlı Web Siteleri" Foreground="#F8FAFC" FontWeight="Bold" FontSize="13.5" Margin="0,0,0,8"/>
+                                            <Border Visibility="{Binding WebSitesEmptyVisibility}" Background="#141925" CornerRadius="6" Padding="12" BorderBrush="#2B3447" BorderThickness="1">
+                                                <TextBlock Text="Henüz kayıtlı özel web sitesi yok." Foreground="#94A3B8" FontSize="11.5"/>
                                             </Border>
-
                                             <ItemsControl ItemsSource="{Binding SelectedPluginSites}">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate>
-                                                        <Border Background="#1A202E" CornerRadius="6" Padding="12" Margin="0,0,0,8" BorderBrush="#2B3447" BorderThickness="1">
+                                                        <Border Background="#1A202E" CornerRadius="6" Padding="10" Margin="0,0,0,6" BorderBrush="#2B3447" BorderThickness="1">
                                                             <Grid>
-                                                                <Grid.RowDefinitions>
-                                                                    <RowDefinition Height="Auto"/>
-                                                                    <RowDefinition Height="Auto"/>
-                                                                    <RowDefinition Height="Auto"/>
-                                                                    <RowDefinition Height="Auto"/>
-                                                                </Grid.RowDefinitions>
-
-                                                                <Grid Grid.Row="0">
-                                                                    <Grid.ColumnDefinitions>
-                                                                        <ColumnDefinition Width="*"/>
-                                                                        <ColumnDefinition Width="Auto"/>
-                                                                    </Grid.ColumnDefinitions>
-                                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                                        <CheckBox IsChecked="{Binding IsSiteEnabled, Mode=TwoWay}" Tag="{Binding SiteId}" Click="ToggleWebSiteEnabled_Click" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                                                        <TextBlock Text="{Binding DisplayName}" Foreground="#F8FAFC" FontWeight="Bold" FontSize="13.5" VerticalAlignment="Center"/>
-                                                                        <Border Background="#1E293B" CornerRadius="4" Padding="6,2" Margin="8,0,0,0" BorderBrush="#334155" BorderThickness="1" VerticalAlignment="Center">
-                                                                            <TextBlock Text="{Binding LanguageBadge}" Foreground="#38BDF8" FontSize="10.5" FontWeight="Bold"/>
-                                                                        </Border>
-                                                                        <Border Background="#172554" CornerRadius="4" Padding="6,2" Margin="6,0,0,0" BorderBrush="#1D4ED8" BorderThickness="1" VerticalAlignment="Center">
-                                                                            <TextBlock Text="{Binding SourceTypeBadge}" Foreground="#93C5FD" FontSize="10.5" FontWeight="SemiBold"/>
-                                                                        </Border>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="Auto"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <StackPanel>
+                                                                    <StackPanel Orientation="Horizontal">
+                                                                        <CheckBox IsChecked="{Binding IsSiteEnabled, Mode=TwoWay}" Tag="{Binding SiteId}" Click="ToggleWebSiteEnabled_Click" Margin="0,0,6,0"/>
+                                                                        <TextBlock Text="{Binding DisplayName}" Foreground="#F8FAFC" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center"/>
+                                                                        <TextBlock Text="{Binding LanguageBadge}" Foreground="#38BDF8" FontSize="10.5" FontWeight="Bold" Margin="8,0,0,0" VerticalAlignment="Center"/>
                                                                     </StackPanel>
-                                                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                                                        <Button Content="Tara" Height="26" Padding="10,0" Margin="0,0,6,0" FontSize="11" Style="{StaticResource SecondaryButtonStyle}" Tag="{Binding SiteId}" Click="ReSyncSingleWebSite_Click"/>
-                                                                        <Button Content="Sil" Height="26" Padding="10,0" FontSize="11" Style="{StaticResource SecondaryButtonStyle}" BorderBrush="#991B1B" Foreground="#FCA5A5" Tag="{Binding SiteId}" Visibility="{Binding RemoveButtonVisibility}" Click="RemoveCustomWebSite_Click"/>
-                                                                    </StackPanel>
-                                                                </Grid>
-
-                                                                <TextBlock Grid.Row="1" Text="{Binding BaseUrl}" Foreground="#60A5FA" FontSize="12" Margin="0,4,0,8" TextWrapping="Wrap"/>
-
-                                                                <WrapPanel Grid.Row="2" Orientation="Horizontal">
-                                                                    <Border Background="#0F172A" CornerRadius="4" Padding="8,4" Margin="0,0,6,4" BorderBrush="#334155" BorderThickness="1">
-                                                                        <TextBlock Text="{Binding FilmCountText}" Foreground="#FBBF24" FontSize="11.5" FontWeight="SemiBold"/>
-                                                                    </Border>
-                                                                    <Border Background="#0F172A" CornerRadius="4" Padding="8,4" Margin="0,0,6,4" BorderBrush="#334155" BorderThickness="1">
-                                                                        <TextBlock Text="{Binding SeriesCountText}" Foreground="#A78BFA" FontSize="11.5" FontWeight="SemiBold"/>
-                                                                    </Border>
-                                                                    <Border Background="#0F172A" CornerRadius="4" Padding="8,4" Margin="0,0,6,4" BorderBrush="#334155" BorderThickness="1">
-                                                                        <TextBlock Text="{Binding LiveCountText}" Foreground="#4ADE80" FontSize="11.5" FontWeight="SemiBold"/>
-                                                                    </Border>
-                                                                    <Border Background="#0F172A" CornerRadius="4" Padding="8,4" Margin="0,0,6,4" BorderBrush="#334155" BorderThickness="1">
-                                                                        <TextBlock Text="{Binding RejectedText}" Foreground="#94A3B8" FontSize="11.5"/>
-                                                                    </Border>
-                                                                </WrapPanel>
-
-                                                                <TextBlock Grid.Row="3" Text="{Binding NotesText}" Visibility="{Binding NotesVisibility}" Foreground="#94A3B8" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                                                    <TextBlock Text="{Binding BaseUrl}" Foreground="#60A5FA" FontSize="11" Margin="0,2,0,0"/>
+                                                                </StackPanel>
+                                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                    <Button Content="Tara" Height="26" Padding="10,0" Margin="0,0,6,0" FontSize="11" Style="{StaticResource SecondaryButtonStyle}" Tag="{Binding SiteId}" Click="ReSyncSingleWebSite_Click"/>
+                                                                    <Button Content="Sil" Height="26" Padding="10,0" FontSize="11" Style="{StaticResource SecondaryButtonStyle}" BorderBrush="#991B1B" Foreground="#FCA5A5" Tag="{Binding SiteId}" Visibility="{Binding RemoveButtonVisibility}" Click="RemoveCustomWebSite_Click"/>
+                                                                </StackPanel>
                                                             </Grid>
                                                         </Border>
                                                     </DataTemplate>
@@ -975,16 +954,35 @@
                                             </ItemsControl>
                                         </StackPanel>
 
-                                        <!-- Save & Reset Buttons -->
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
-                                            <Button Content="Varsayılana Dön" Width="140" Height="36" Margin="0,0,10,0" Style="{StaticResource SecondaryButtonStyle}" Click="ResetPluginSettings_Click"/>
-                                            <Button Content="Değişiklikleri Kaydet" Width="170" Height="36" Style="{StaticResource PrimaryButtonStyle}" Background="#059669" Click="SavePluginSettings_Click"/>
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                            <Button Content="Varsayılana Dön" Width="130" Height="34" Margin="0,0,8,0" Style="{StaticResource SecondaryButtonStyle}" Click="ResetPluginSettings_Click"/>
+                                            <Button Content="Eklenti Ayarını Kaydet" Height="34" Padding="14,0" Style="{StaticResource PrimaryButtonStyle}" Background="#059669" Click="SavePluginSettings_Click"/>
                                         </StackPanel>
                                     </StackPanel>
-                                </ScrollViewer>
+                                </Border>
+                            </Grid>
+
+                            <!-- Separated Danger Zone -->
+                            <Border Background="#2A1216" BorderBrush="#7F1D1D" BorderThickness="1" CornerRadius="8" Padding="16">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="Tehlikeli Bölge" Foreground="#FCA5A5" FontWeight="Bold" FontSize="14"/>
+                                        <TextBlock Text="Bu işlemler geri alınamaz. Önce Genel &amp; Güvenlik sekmesinden veritabanı yedeği almanız önerilir." Foreground="#E2A4AB" FontSize="11.5" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Content="Tüm Kaynakları Sil" Height="34" Padding="14,0" Margin="0,0,8,0"
+                                                Style="{StaticResource PrimaryButtonStyle}" Background="#991B1B" Click="ClearSources_Click"/>
+                                        <Button Content="Tüm İçerikleri Sil" Height="34" Padding="14,0"
+                                                Style="{StaticResource PrimaryButtonStyle}" Background="#7F1D1D" Click="ClearContents_Click"/>
+                                    </StackPanel>
+                                </Grid>
                             </Border>
-                        </Grid>
-                    </Grid>
+                        </StackPanel>
+                    </ScrollViewer>
                 </Border>
             </TabItem>
         </TabControl>

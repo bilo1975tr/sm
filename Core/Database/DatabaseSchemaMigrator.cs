@@ -162,7 +162,6 @@ namespace StreamMesh.Core.Database
                 CREATE INDEX IF NOT EXISTS idx_channels_name ON Channels (Name);
                 CREATE INDEX IF NOT EXISTS idx_channels_favorite ON Channels (IsFavorite);
                 CREATE INDEX IF NOT EXISTS idx_epg_channel_time ON EpgPrograms (ChannelName, StartTime, EndTime);
-                CREATE INDEX IF NOT EXISTS idx_epg_channel_name ON EpgPrograms (ChannelName);
                 CREATE INDEX IF NOT EXISTS idx_epg_time ON EpgPrograms (StartTime, EndTime);
                 CREATE INDEX IF NOT EXISTS idx_epgchannels_name ON EpgChannels (Name);
                 CREATE INDEX IF NOT EXISTS idx_channels_pwc_date ON Channels (PersonalWatchCount, AddedDate);
@@ -174,6 +173,36 @@ namespace StreamMesh.Core.Database
             await command.ExecuteNonQueryAsync().ConfigureAwait(false);
 
             await ApplyColumnMigrationsAsync(connection).ConfigureAwait(false);
+            await MigrateLegacySettingsAsync(connection).ConfigureAwait(false);
+        }
+
+        private static async Task MigrateLegacySettingsAsync(SqliteConnection connection)
+        {
+            (string oldKey, string newKey)[] migrations = {
+                ("FlyleafCache", "MpvCache"),
+                ("FlyleafHwAccel", "MpvHwAccel"),
+                ("FlyleafAudioNorm", "AudioNormEnabled"),
+                ("FlyleafSharpen", "VideoEnhanceEnabled"),
+                ("FlyleafUserAgent", "MpvUserAgent")
+            };
+
+            foreach (var (oldKey, newKey) in migrations)
+            {
+                try
+                {
+                    using var cmd = connection.CreateCommand();
+                    cmd.CommandText = @"
+                        INSERT OR IGNORE INTO AppSettings (Key, Value)
+                        SELECT $newKey, Value FROM AppSettings WHERE Key = $oldKey AND Value IS NOT NULL AND Value != '';";
+                    cmd.Parameters.AddWithValue("$newKey", newKey);
+                    cmd.Parameters.AddWithValue("$oldKey", oldKey);
+                    await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    LogService.LogWarning($"Legacy setting migration warning ({oldKey}->{newKey}): {ex.Message}");
+                }
+            }
         }
 
         private static async Task ApplyColumnMigrationsAsync(SqliteConnection connection)

@@ -429,13 +429,38 @@ namespace StreamMesh.Core.Media
 
         private async Task<string> GetJsonAbsoluteAsync(string url, CancellationToken ct, int timeoutSec = 15)
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, url);
-            req.Headers.TryAddWithoutValidation("Accept", "application/json");
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(timeoutSec));
-            using var resp = await MediaHttpClient.Client.SendAsync(req, cts.Token).ConfigureAwait(false);
-            resp.EnsureSuccessStatusCode();
-            return await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+            const int maxAttempts = 3;
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                req.Headers.TryAddWithoutValidation("Accept", "application/json");
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                cts.CancelAfter(TimeSpan.FromSeconds(timeoutSec));
+                using var resp = await MediaHttpClient.Client.SendAsync(req, cts.Token).ConfigureAwait(false);
+
+                if (resp.StatusCode == HttpStatusCode.TooManyRequests && attempt < maxAttempts)
+                {
+                    TimeSpan delay = TimeSpan.FromMilliseconds(1500 * attempt);
+                    if (resp.Headers.RetryAfter?.Delta is TimeSpan delta && delta > TimeSpan.Zero)
+                    {
+                        delay = delta > TimeSpan.FromSeconds(12) ? TimeSpan.FromSeconds(12) : delta;
+                    }
+                    else if (resp.Headers.RetryAfter?.Date is DateTimeOffset retryDate)
+                    {
+                        var diff = retryDate - DateTimeOffset.UtcNow;
+                        if (diff > TimeSpan.Zero)
+                            delay = diff > TimeSpan.FromSeconds(12) ? TimeSpan.FromSeconds(12) : diff;
+                    }
+
+                    await Task.Delay(delay, ct).ConfigureAwait(false);
+                    continue;
+                }
+
+                resp.EnsureSuccessStatusCode();
+                return await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+            }
+
+            throw new HttpRequestException("Rate limit exceeded (429 Too Many Requests).", null, HttpStatusCode.TooManyRequests);
         }
 
         #endregion
@@ -658,8 +683,13 @@ namespace StreamMesh.Core.Media
 
             var allEpisodes = new ConcurrentBag<Channel>();
             int processedSeries = 0;
+            int skippedRateLimit = 0;
+            int consecutive429 = 0;
+            int logged429Warnings = 0;
+            long cooldownUntilTicks = 0;
+            int rateLimitTripped = 0;
             int totalSeries = seriesStubs.Count;
-            using var gate = new SemaphoreSlim(4, 4);
+            using var gate = new SemaphoreSlim(2, 2);
 
             var tasks = seriesStubs.Select(async stub =>
             {
@@ -667,8 +697,23 @@ namespace StreamMesh.Core.Media
                 try
                 {
                     ct.ThrowIfCancellationRequested();
+                    if (Volatile.Read(ref rateLimitTripped) == 1)
+                    {
+                        Interlocked.Increment(ref skippedRateLimit);
+                        return;
+                    }
+
+                    long waitTicks = Interlocked.Read(ref cooldownUntilTicks) - DateTime.UtcNow.Ticks;
+                    if (waitTicks > 0)
+                    {
+                        await Task.Delay(TimeSpan.FromTicks(waitTicks), ct).ConfigureAwait(false);
+                    }
+
+                    await Task.Delay(120, ct).ConfigureAwait(false);
+
                     string tid = NormalizeTmdbId(stub["id"]?.ToString());
                     var eps = await GetSeriesEpisodeChannelsAsync(tid, stub, ct).ConfigureAwait(false);
+                    Interlocked.Exchange(ref consecutive429, 0);
                     foreach (var ep in eps) allEpisodes.Add(ep);
                     int done = Interlocked.Increment(ref processedSeries);
                     if (done % 3 == 0 || done == totalSeries)
@@ -678,6 +723,23 @@ namespace StreamMesh.Core.Media
                 {
                     throw;
                 }
+                catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
+                {
+                    int hits = Interlocked.Increment(ref consecutive429);
+                    Interlocked.Increment(ref skippedRateLimit);
+                    long nextCooldown = DateTime.UtcNow.AddSeconds(Math.Min(6, 2 + hits)).Ticks;
+                    Interlocked.Exchange(ref cooldownUntilTicks, nextCooldown);
+
+                    if (Interlocked.Increment(ref logged429Warnings) <= 3)
+                    {
+                        LogService.LogWarning($"[GeilToService] Sunucu hız limiti (429), bekleme uygulanıyor ({hits}/6).");
+                    }
+
+                    if (hits >= 6)
+                    {
+                        Interlocked.Exchange(ref rateLimitTripped, 1);
+                    }
+                }
                 catch (Exception ex)
                 {
                     LogService.LogWarning($"[GeilToService] Series detail fetch skipped: {ex.Message}");
@@ -686,6 +748,10 @@ namespace StreamMesh.Core.Media
             });
 
             await Task.WhenAll(tasks).ConfigureAwait(false);
+            if (skippedRateLimit > 0)
+            {
+                LogService.LogWarning($"[GeilToService] Hız limiti (429) nedeniyle {skippedRateLimit}/{totalSeries} dizi detayı bu turda atlandı.");
+            }
             var ordered = allEpisodes
                 .OrderBy(e => e.SeriesBaseName)
                 .ThenBy(e => e.SeasonNumber)

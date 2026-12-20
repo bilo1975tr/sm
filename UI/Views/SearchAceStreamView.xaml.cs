@@ -73,17 +73,18 @@ namespace StreamMesh.UI.Views
                 // Kütüphanede zaten var olan kanalları tespit et ve butonlarını güncelle
                 try
                 {
-                    var existingChannels = await _db.GetAllChannelsAsync();
+                    var existingRawUrls = await _db.GetExistingStreamUrlsAsync();
                     var existingUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     var existingAceIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var ch in existingChannels)
+                    foreach (var rawUrl in existingRawUrls)
                     {
-                        if (!string.IsNullOrWhiteSpace(ch.Url))
+                        if (!string.IsNullOrWhiteSpace(rawUrl))
                         {
-                            existingUrls.Add(ch.Url.Trim());
-                            if (AceIdExtractor.IsAceStreamUrl(ch.Url))
+                            string trimmed = rawUrl.Trim();
+                            existingUrls.Add(trimmed);
+                            if (AceIdExtractor.IsAceStreamUrl(trimmed))
                             {
-                                string aceId = AceIdExtractor.ExtractAceId(ch.Url);
+                                string aceId = AceIdExtractor.ExtractAceId(trimmed);
                                 if (!string.IsNullOrWhiteSpace(aceId))
                                     existingAceIds.Add(aceId);
                             }

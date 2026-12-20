@@ -30,6 +30,7 @@ namespace StreamMesh.UI.Windows
         private readonly UpdateService _updateService = new UpdateService();
         private DispatcherTimer _epgTimer;
         private DispatcherTimer _metaTimer;
+        private DispatcherTimer? _globalToastTimer;
         private System.Windows.Forms.NotifyIcon? _notifyIcon;
         private bool _isExplicitExit = false;
 
@@ -80,7 +81,7 @@ namespace StreamMesh.UI.Windows
             _ = Task.Run(async () =>
             {
                 await Task.Delay(5000).ConfigureAwait(false);
-                CheckForUpdatesAsync();
+                await CheckForUpdatesAsync().ConfigureAwait(false);
             });
 
             _epgTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(12) };
@@ -92,21 +93,57 @@ namespace StreamMesh.UI.Windows
             _metaTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(30) };
             _metaTimer.Tick += async (s, e) => { await RunAutoMetadataEnrichmentAsync(); };
             _metaTimer.Start();
-            _ = Task.Run(async () => { await Task.Delay(90000); await RunAutoMetadataEnrichmentAsync(); });
+            _ = Task.Run(async () => { await Task.Delay(90000).ConfigureAwait(false); await RunAutoMetadataEnrichmentAsync(); });
 
             this.KeyDown += MainWindow_KeyDown;
             this.StateChanged += MainWindow_StateChanged;
             this.IsVisibleChanged += MainWindow_IsVisibleChanged;
+        }
 
-            // Pre-warm SettingsView in background so opening settings is instantaneous
-            _ = Dispatcher.InvokeAsync(() =>
+        public void ShowToast(string message, bool isError = false, bool isWarning = false, int durationMs = 3200)
+        {
+            if (string.IsNullOrWhiteSpace(message)) return;
+            void Apply()
             {
-                try
+                if (GlobalToastBorder == null || GlobalToastText == null) return;
+                GlobalToastText.Text = message;
+
+                if (isError)
                 {
-                    _settingsView ??= new SettingsView();
+                    GlobalToastBorder.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x7F, 0x1D, 0x1D));
+                    GlobalToastBorder.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xEF, 0x44, 0x44));
+                    GlobalToastText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFE, 0xE2, 0xE2));
                 }
-                catch { }
-            }, DispatcherPriority.Background);
+                else if (isWarning)
+                {
+                    GlobalToastBorder.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x78, 0x35, 0x0F));
+                    GlobalToastBorder.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xF5, 0x9E, 0x0B));
+                    GlobalToastText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFE, 0xF3, 0xC7));
+                }
+                else
+                {
+                    GlobalToastBorder.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x06, 0x5F, 0x46));
+                    GlobalToastBorder.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0x10, 0xB9, 0x81));
+                    GlobalToastText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xEC, 0xFD, 0xF5));
+                }
+
+                GlobalToastBorder.Visibility = Visibility.Visible;
+                _globalToastTimer ??= new DispatcherTimer();
+                _globalToastTimer.Stop();
+                _globalToastTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(durationMs, 1500, 10000));
+                _globalToastTimer.Tick -= GlobalToastTimer_Tick;
+                _globalToastTimer.Tick += GlobalToastTimer_Tick;
+                _globalToastTimer.Start();
+            }
+
+            if (Dispatcher.CheckAccess()) Apply();
+            else Dispatcher.InvokeAsync(Apply);
+        }
+
+        private void GlobalToastTimer_Tick(object? sender, EventArgs e)
+        {
+            _globalToastTimer?.Stop();
+            if (GlobalToastBorder != null) GlobalToastBorder.Visibility = Visibility.Collapsed;
         }
 
         private void MainWindow_StateChanged(object? sender, EventArgs e)
@@ -137,7 +174,7 @@ namespace StreamMesh.UI.Windows
 
         private string _availableRemoteVersion = "";
 
-        private async void CheckForUpdatesAsync()
+        private async Task CheckForUpdatesAsync()
         {
             try
             {
@@ -154,12 +191,15 @@ namespace StreamMesh.UI.Windows
                     await Dispatcher.InvokeAsync(() =>
                     {
                         ViewModel.IsUpdateAvailable = true;
-                        ViewModel.UpdateMessage = $"Yeni Güncelleme Var! (v{remoteVer}) - Tıkla ve Güncelle";
+                        ViewModel.UpdateMessage = $"Yeni Güncelleme (v{remoteVer}) — Güncelle";
                         UpdateBadgeButton.Visibility = Visibility.Visible;
                     });
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                LogService.LogWarning($"[UPDATE] Güncelleme denetimi başarısız: {ex.Message}");
+            }
         }
 
         private async void UpdateBadge_Click(object sender, RoutedEventArgs e)
@@ -238,7 +278,7 @@ namespace StreamMesh.UI.Windows
         {
             try
             {
-                bool enabled = overrideState ?? (StreamMesh.Core.Database.DatabaseEngine.Instance.GetSetting("TvMode", "false") == "true");
+                bool enabled = overrideState ?? StreamMesh.Core.Utils.AppSettingsService.GetTvMode();
                 double scale = enabled ? 1.15 : 1.0;
                 if (TvModeScaleTransform != null)
                 {
@@ -246,7 +286,10 @@ namespace StreamMesh.UI.Windows
                     TvModeScaleTransform.ScaleY = scale;
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                StreamMesh.Core.Utils.LogService.LogWarning($"ApplyTvModeSetting failed: {ex.Message}");
+            }
         }
 
         public void SetMiniPlayer(bool enable)
@@ -482,6 +525,7 @@ namespace StreamMesh.UI.Windows
         {
             try { _epgTimer?.Stop(); } catch { }
             try { _metaTimer?.Stop(); } catch { }
+            try { _globalToastTimer?.Stop(); } catch { }
             try { _playerView.Dispose(); } catch { }
         }
 
@@ -503,6 +547,21 @@ namespace StreamMesh.UI.Windows
             if (_isExplicitExit)
             {
                 base.OnClosing(e);
+                return;
+            }
+
+            if (!AppSettingsService.GetCloseToTray())
+            {
+                _isExplicitExit = true;
+                DisposeResources();
+                if (_notifyIcon != null)
+                {
+                    _notifyIcon.Visible = false;
+                    _notifyIcon.Dispose();
+                    _notifyIcon = null;
+                }
+                base.OnClosing(e);
+                System.Windows.Application.Current.Shutdown();
                 return;
             }
 
@@ -538,6 +597,9 @@ namespace StreamMesh.UI.Windows
                 case "Home":
                     if (NavHomeBtn != null) NavHomeBtn.IsChecked = true;
                     break;
+                case "TV":
+                    if (NavLiveTvBtn != null) NavLiveTvBtn.IsChecked = true;
+                    break;
                 case "Movies":
                     if (NavMoviesBtn != null) NavMoviesBtn.IsChecked = true;
                     break;
@@ -572,6 +634,19 @@ namespace StreamMesh.UI.Windows
                         _homeView.RestoreHomeModeSnapshot();
                         _lastRailLibraryTag = "Home";
                     }
+                    MainContent.Content = _homeView;
+                    break;
+                case "TV":
+                    if (string.Equals(_lastRailLibraryTag, "Home", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _homeView.SaveHomeModeSnapshot();
+                    }
+                    if (!string.Equals(_lastRailLibraryTag, "TV", StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(_homeView.CurrentCategory, "TV", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _homeView.SelectCategory("TV");
+                    }
+                    _lastRailLibraryTag = "TV";
                     MainContent.Content = _homeView;
                     break;
                 case "Movies":

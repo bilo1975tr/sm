@@ -621,6 +621,22 @@
                                 </DataTemplate>
                             </ListView.ItemTemplate>
                         </ListView>
+
+                        <!-- Empty State -->
+                        <Border Background="#131823" BorderBrush="#232B3B" BorderThickness="1" CornerRadius="10"
+                                Padding="36,32" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460"
+                                Visibility="{Binding HasNoChannels, Converter={StaticResource BooleanToVisibilityConverter}}">
+                            <StackPanel HorizontalAlignment="Center">
+                                <Border Width="52" Height="52" CornerRadius="26" Background="#1E2738" HorizontalAlignment="Center" Margin="0,0,0,14">
+                                    <Path Data="{StaticResource GeoSearch}" Fill="#60A5FA" Width="22" Height="22" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock Text="Gösterilecek içerik bulunamadı" FontSize="17" FontWeight="SemiBold" Foreground="#F1F5F9" HorizontalAlignment="Center" TextAlignment="Center"/>
+                                <TextBlock Text="Arama veya kategori filtrenizi temizleyebilir ya da Ayarlar bölümünden yeni bir M3U / Xtream kaynağı ekleyebilirsiniz."
+                                           FontSize="12.5" Foreground="#94A3B8" TextWrapping="Wrap" TextAlignment="Center" Margin="0,8,0,20" LineHeight="19"/>
+                                <Button Content="Kaynak Ekle (Ayarlar)" Style="{StaticResource PrimaryButtonStyle}" Background="#2563EB"
+                                        Padding="20,9" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" Click="OpenSettings_Click"/>
+                            </StackPanel>
+                        </Border>
                     </Grid>
                 </Grid>
             </Grid>

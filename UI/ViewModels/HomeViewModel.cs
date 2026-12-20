@@ -123,7 +123,7 @@ namespace StreamMesh.UI.ViewModels
         public bool CanToggleGroupSidebar => GroupCategories.Count > 1;
         public bool ShowGroupSidebar => _isGroupSidebarOpen && GroupCategories.Count > 1;
 
-        private bool _isGroupSidebarOpen = true;
+        private bool _isGroupSidebarOpen = AppSettingsService.GetGroupSidebarOpen();
         public bool IsGroupSidebarOpen
         {
             get => _isGroupSidebarOpen;
@@ -153,7 +153,14 @@ namespace StreamMesh.UI.ViewModels
             }
         }
 
-        public void ToggleGroupSidebar() => IsGroupSidebarOpen = !IsGroupSidebarOpen;
+        public void ToggleGroupSidebar()
+        {
+            IsGroupSidebarOpen = !IsGroupSidebarOpen;
+            if (!IsDedicatedVodMode)
+            {
+                AppSettingsService.SetGroupSidebarOpen(IsGroupSidebarOpen);
+            }
+        }
 
         private void RebuildFilteredGroups()
         {
@@ -315,15 +322,16 @@ namespace StreamMesh.UI.ViewModels
 
             var confirm = System.Windows.MessageBox.Show(
                 $"Kanal Canlılık Doğrulaması Başlatılsın mı?\n\n" +
-                $"• Kapsam: {scopeDescription}\n" +
-                $"• Kural: Yayın akışı açılmayan veya çökmüş ölü kanallar kütüphaneden kalıcı olarak SİLİNECEKTİR.\n" +
-                $"• Yalnızca aktif, canlı kanallar kalacaktır.\n\n" +
-                $"Devam etmek istiyor musunuz?",
-                "Doğrulama Onayı",
-                System.Windows.MessageBoxButton.YesNo,
-                System.Windows.MessageBoxImage.Warning);
+                $"• Kapsam: {scopeDescription}\n\n" +
+                $"EVET: Ölü kanalları kütüphaneden kalıcı olarak SİL.\n" +
+                $"HAYIR: Sadece RAPORLA (hiçbir kanal silinmez).\n" +
+                $"İPTAL: İşlemden vazgeç.",
+                "Doğrulama Modu Seçin",
+                System.Windows.MessageBoxButton.YesNoCancel,
+                System.Windows.MessageBoxImage.Question);
 
-            if (confirm != System.Windows.MessageBoxResult.Yes) return;
+            if (confirm == System.Windows.MessageBoxResult.Cancel) return;
+            bool reportOnly = (confirm == System.Windows.MessageBoxResult.No);
 
             _validationCts?.Cancel();
             _validationCts = new System.Threading.CancellationTokenSource();
@@ -331,81 +339,51 @@ namespace StreamMesh.UI.ViewModels
 
             IsValidatingChannels = true;
             ValidationProgressPercent = 0;
-            ValidationStatusText = $"{targetChannels.Count} kanal taranıyor...";
-
-            int total = targetChannels.Count;
-            int tested = 0;
-            int aliveCount = 0;
-            int deadCount = 0;
-
-            var deadChannelIds = new System.Collections.Concurrent.ConcurrentBag<string>();
-            var validator = new StreamValidator();
+            ValidationStatusText = reportOnly
+                ? $"{targetChannels.Count} kanal rapor modunda taranıyor..."
+                : $"{targetChannels.Count} kanal taranıyor...";
 
             try
             {
-                using var semaphore = new System.Threading.SemaphoreSlim(8);
-
-                var tasks = targetChannels.Select(async ch =>
-                {
-                    await semaphore.WaitAsync(token);
-                    try
+                var summary = await StreamValidationCoordinator.RunAsync(
+                    targetChannels,
+                    ValidationLevel.Fast,
+                    concurrency: 8,
+                    reportOnly: reportOnly,
+                    autoPurgeDeadAccounts: false,
+                    onProgress: p =>
                     {
-                        if (token.IsCancellationRequested) return;
+                        int pct = p.Total > 0 ? (int)((double)p.Processed / p.Total * 100) : 0;
+                        string status = reportOnly
+                            ? $"{p.Processed} / {p.Total} test edildi (Aktif: {p.Online}, Sorunlu: {p.Offline})"
+                            : $"{p.Processed} / {p.Total} test edildi (Aktif: {p.Online}, Silinecek: {p.Offline})";
 
-                        var res = await validator.ValidateAsync(ch, ValidationLevel.Fast, null, token);
-                        if (res.IsOnline)
-                        {
-                            System.Threading.Interlocked.Increment(ref aliveCount);
-                        }
-                        else
-                        {
-                            deadChannelIds.Add(ch.Id);
-                            System.Threading.Interlocked.Increment(ref deadCount);
-                        }
-                    }
-                    catch (OperationCanceledException) { }
-                    catch
-                    {
-                        deadChannelIds.Add(ch.Id);
-                        System.Threading.Interlocked.Increment(ref deadCount);
-                    }
-                    finally
-                    {
-                        semaphore.Release();
-                        int currentTested = System.Threading.Interlocked.Increment(ref tested);
-                        int pct = (int)((double)currentTested / total * 100);
-
-                        System.Windows.Application.Current?.Dispatcher.Invoke(() =>
+                        System.Windows.Application.Current?.Dispatcher.InvokeAsync(() =>
                         {
                             ValidationProgressPercent = pct;
-                            ValidationStatusText = $"{currentTested} / {total} test edildi (Aktif: {aliveCount}, Silinecek: {deadCount})";
+                            ValidationStatusText = status;
                         });
-                    }
-                });
+                    },
+                    cancellationToken: token);
 
-                await Task.WhenAll(tasks);
-
-                if (deadChannelIds.Count > 0)
+                if (!reportOnly && summary.Deleted > 0)
                 {
-                    ValidationStatusText = $"{deadChannelIds.Count} ölü kanal kütüphaneden temizleniyor...";
-                    await _db.DeleteChannelsAsync(deadChannelIds.ToList());
+                    await LoadDataAsync();
                 }
 
-                await LoadDataAsync();
+                string title = summary.WasCancelled ? "Doğrulama Durduruldu" : "Doğrulama Bitti";
+                string deletedLine = reportOnly
+                    ? $"• Erişilemeyen (Rapor): {summary.Offline}"
+                    : $"• Temizlenen / Silinen: {summary.Deleted}";
 
                 System.Windows.MessageBox.Show(
-                    $"Kanal Doğrulama Tamamlandı!\n\n" +
-                    $"• Test Edilen: {tested}\n" +
-                    $"• Aktif Kalan: {aliveCount}\n" +
-                    $"• Temizlenen / Silinen: {deadCount}",
-                    "Doğrulama Bitti",
+                    $"Kanal Doğrulama {(summary.WasCancelled ? "durduruldu" : "tamamlandı")}!\n\n" +
+                    $"• Test Edilen: {summary.Processed}\n" +
+                    $"• Aktif Kalan: {summary.Online}\n" +
+                    deletedLine,
+                    title,
                     System.Windows.MessageBoxButton.OK,
-                    System.Windows.MessageBoxImage.Information);
-            }
-            catch (OperationCanceledException)
-            {
-                System.Windows.MessageBox.Show("Doğrulama işlemi durduruldu.", "İptal Edildi", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
-                await LoadDataAsync();
+                    summary.WasCancelled ? System.Windows.MessageBoxImage.Warning : System.Windows.MessageBoxImage.Information);
             }
             catch (Exception ex)
             {
@@ -414,7 +392,6 @@ namespace StreamMesh.UI.ViewModels
             }
             finally
             {
-                validator.Dispose();
                 IsValidatingChannels = false;
                 ValidationProgressPercent = 0;
                 ValidationStatusText = "";
@@ -762,7 +739,8 @@ namespace StreamMesh.UI.ViewModels
             _selectedGroup = "All";
             _currentPage = 1;
             _isGroupSidebarOpen = !(string.Equals(tag, "Movies", StringComparison.OrdinalIgnoreCase) ||
-                                    string.Equals(tag, "Series", StringComparison.OrdinalIgnoreCase));
+                                    string.Equals(tag, "Series", StringComparison.OrdinalIgnoreCase))
+                                    && AppSettingsService.GetGroupSidebarOpen();
             System.Threading.Interlocked.Exchange(ref _resetScrollFlag, 1);
 
             OnPropertyChanged(nameof(ActiveCategory));
@@ -790,7 +768,8 @@ namespace StreamMesh.UI.ViewModels
             _selectedGroup = string.IsNullOrWhiteSpace(group) ? "All" : group;
             _currentPage = Math.Max(1, page);
             _isGroupSidebarOpen = !(string.Equals(_activeCategory, "Movies", StringComparison.OrdinalIgnoreCase) ||
-                                    string.Equals(_activeCategory, "Series", StringComparison.OrdinalIgnoreCase));
+                                    string.Equals(_activeCategory, "Series", StringComparison.OrdinalIgnoreCase))
+                                    && AppSettingsService.GetGroupSidebarOpen();
             System.Threading.Interlocked.Exchange(ref _resetScrollFlag, 0);
 
             OnPropertyChanged(nameof(ActiveCategory));

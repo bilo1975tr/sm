@@ -52,50 +52,54 @@ namespace StreamMesh.Core.Utils
 
             // Default Turkish
             _currentDictionary["NavLibrary"] = "Kütüphane";
+            _currentDictionary["NavLiveTv"] = "Canlı TV";
+            _currentDictionary["NavEpg"] = "EPG Rehberi";
             _currentDictionary["NavPlayer"] = "Oynatıcı";
-            _currentDictionary["NavStats"] = "İstatistikler";
             _currentDictionary["NavSettings"] = "Ayarlar";
             _currentDictionary["GlobalSearch"] = "Global Arama";
 
             _currentDictionary["Home_MyLibrary"] = "Kütüphanem";
             _currentDictionary["Home_All"] = "Tümü";
             _currentDictionary["Home_Favorites"] = "Favoriler";
-            _currentDictionary["Home_TV"] = "TV Kanalları";
+            _currentDictionary["Home_TV"] = "Canlı TV";
             _currentDictionary["Home_Movies"] = "Filmler";
             _currentDictionary["Home_Series"] = "Diziler";
             _currentDictionary["Home_Radio"] = "Radyo";
             _currentDictionary["Home_Total"] = "Toplam: {0} İçerik";
 
             _currentDictionary["Set_Title"] = "Ayarlar";
-            _currentDictionary["Set_TabResource"] = "Yayın Kaynakları";
-            _currentDictionary["Set_TabEpg"] = "EPG Rehber";
-            _currentDictionary["Set_TabApp"] = "Uygulama";
-            _currentDictionary["Set_TabNetwork"] = "Ağ / P2P";
-            _currentDictionary["Set_TabAuto"] = "Oto Güncelle";
+            _currentDictionary["Set_CatGeneral"] = "Genel & Güvenlik";
+            _currentDictionary["Set_CatSources"] = "Kaynaklar & IPTV";
+            _currentDictionary["Set_CatEpg"] = "EPG & Rehber";
+            _currentDictionary["Set_CatPlayer"] = "Oynatıcı & Kayıt";
+            _currentDictionary["Set_CatNetwork"] = "Ağ & Paylaşım";
+            _currentDictionary["Set_CatModules"] = "Bakım & Modüller";
 
             if (lang == "en")
             {
                 _currentDictionary["NavLibrary"] = "Library";
+                _currentDictionary["NavLiveTv"] = "Live TV";
+                _currentDictionary["NavEpg"] = "EPG Guide";
                 _currentDictionary["NavPlayer"] = "Player";
-                _currentDictionary["NavStats"] = "Stats";
                 _currentDictionary["NavSettings"] = "Settings";
                 _currentDictionary["GlobalSearch"] = "Global Search";
 
                 _currentDictionary["Home_MyLibrary"] = "My Library";
                 _currentDictionary["Home_All"] = "All";
                 _currentDictionary["Home_Favorites"] = "Favorites";
-                _currentDictionary["Home_TV"] = "TV Channels";
+                _currentDictionary["Home_TV"] = "Live TV";
                 _currentDictionary["Home_Movies"] = "Movies";
                 _currentDictionary["Home_Series"] = "Series";
                 _currentDictionary["Home_Radio"] = "Radio";
                 _currentDictionary["Home_Total"] = "Total: {0} Items";
 
                 _currentDictionary["Set_Title"] = "Settings";
-                _currentDictionary["Set_TabResource"] = "Stream Sources";
-                _currentDictionary["Set_TabEpg"] = "EPG Guide";
-                _currentDictionary["Set_TabApp"] = "App";
-                _currentDictionary["Set_TabNetwork"] = "Network / P2P";
-                _currentDictionary["Set_TabAuto"] = "Auto Update";
+                _currentDictionary["Set_CatGeneral"] = "General & Security";
+                _currentDictionary["Set_CatSources"] = "Sources & IPTV";
+                _currentDictionary["Set_CatEpg"] = "EPG & Guide";
+                _currentDictionary["Set_CatPlayer"] = "Player & Recording";
+                _currentDictionary["Set_CatNetwork"] = "Network & Sharing";
+                _currentDictionary["Set_CatModules"] = "Maintenance & Modules";
             }
         }
 
