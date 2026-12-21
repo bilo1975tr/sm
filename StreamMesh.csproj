@@ -22,6 +22,15 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Remove="yedek\**" />
+    <Compile Remove="eski player\**" />
+    <Compile Remove="Core\Utils\FlyleafHelper.cs" />
+    <Compile Remove="UI\Windows\MediaDetailsWindow.xaml.cs" />
+    <Compile Remove="UI\Windows\SeriesDetailsWindow.xaml.cs" />
+    <Page Remove="yedek\**" />
+    <Page Remove="eski player\**" />
+    <Page Remove="UI\Windows\MediaDetailsWindow.xaml" />
+    <Page Remove="UI\Windows\SeriesDetailsWindow.xaml" />
     <None Remove="yedek\**;eski player\**;server.js;src\**;tests\**;run.bat;data\**;public\**;package.json;package-lock.json;metadata.json;README.md;.gitignore;.env*" />
     <Content Remove="yedek\**;eski player\**;server.js;src\**;tests\**;run.bat;data\**;public\**;package.json;package-lock.json;metadata.json;README.md;.gitignore;.env*" />
   </ItemGroup>
