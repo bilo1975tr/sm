@@ -53,9 +53,19 @@ namespace StreamMesh.Core.Media
                 CookieContainer = _cookieContainer,
                 UseCookies = true
             };
-            _httpClient = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+            _httpClient = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
             _httpClient.DefaultRequestHeaders.Add("User-Agent", DefaultUserAgent);
             _httpClient.DefaultRequestHeaders.Add("Accept", "*/*");
+        }
+
+        public bool IsSessionFresh(HlsSessionInfo? session, int maxStaleSeconds = 45)
+        {
+            if (session == null) return false;
+            lock (session.SyncLock)
+            {
+                return session.Segments.Count > 0 &&
+                       (DateTime.UtcNow - session.LastRefreshedUtc).TotalSeconds < maxStaleSeconds;
+            }
         }
 
         private static string EncodeSessionId(string url) =>
@@ -396,7 +406,12 @@ namespace StreamMesh.Core.Media
                     foreach (var kv in customHeaders) mergedHeaders[kv.Key] = kv.Value;
                 foreach (var kv in pipeHeaders) mergedHeaders[kv.Key] = kv.Value;
 
-                string sessionId = EncodeSessionId(streamUrl);
+                string aceHash = ExtractAceHash(targetUrl);
+                bool isAceManifest = !string.IsNullOrEmpty(aceHash) ||
+                                     targetUrl.Contains("/ace/manifest.m3u8", StringComparison.OrdinalIgnoreCase);
+                string sessionId = !string.IsNullOrEmpty(aceHash)
+                    ? $"ace_{aceHash.ToLowerInvariant()}"
+                    : EncodeSessionId(streamUrl);
                 if (_sessions.TryGetValue(sessionId, out var existingSession))
                     existingSession.PollerCts?.Cancel();
 
@@ -417,7 +432,9 @@ namespace StreamMesh.Core.Media
                 bool fetched = false;
                 for (int attempt = 1; attempt <= 2; attempt++)
                 {
-                    int timeoutSec = attempt == 1 ? 8 : 12;
+                    int timeoutSec = isAceManifest
+                        ? (attempt == 1 ? 18 : 24)
+                        : (attempt == 1 ? 8 : 12);
                     try
                     {
                         using var ctsCheck = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSec));
@@ -938,7 +955,8 @@ namespace StreamMesh.Core.Media
                     string encodedUrl = query["url"] ?? "";
                     if (!string.IsNullOrEmpty(encodedUrl))
                     {
-                        string segUrl = Encoding.UTF8.GetString(Convert.FromBase64String(encodedUrl));
+                        string normalizedB64 = encodedUrl.Replace(' ', '+');
+                        string segUrl = Encoding.UTF8.GetString(Convert.FromBase64String(normalizedB64));
                         _sessions.TryGetValue(sessionId, out var session);
 
                         if (session != null)

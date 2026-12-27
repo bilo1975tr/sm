@@ -182,13 +182,14 @@ namespace StreamMesh.Core.Media
                     EpgProgram? bestMatch = null;
                     var chEpgIds = ch.GetEpgIdList();
                     var chEpgUrls = (ch.EpgUrl ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(u => u.Trim()).ToList();
+                    string expectedCountry = GetExpectedCountryCode(ch);
 
-                    // 1. Try Matching by EpgId (Multiple IDs supported)
+                    // 1. Try Matching by explicit EpgId (Multiple IDs supported)
                     foreach (var epgId in chEpgIds)
                     {
                         if (lookupByChannel.TryGetValue(epgId, out var candidates))
                         {
-                            bestMatch = FindBestProgram(candidates, chEpgUrls, now);
+                            bestMatch = FindBestProgram(candidates, chEpgUrls, now, expectedCountry);
                             if (bestMatch != null) break;
                         }
                     }
@@ -196,10 +197,10 @@ namespace StreamMesh.Core.Media
                     // 2. Try Exact Name Match
                     if (bestMatch == null && lookupByChannel.TryGetValue(ch.Name, out var exactCandidates))
                     {
-                        bestMatch = FindBestProgram(exactCandidates, chEpgUrls, now);
+                        bestMatch = FindBestProgram(exactCandidates, chEpgUrls, now, expectedCountry);
                     }
 
-                    // 3. Try Comprehensive Candidate Names Match (country tag stripped, etc.)
+                    // 3. Try Comprehensive Candidate Names Match (region-specific BEFORE stripped!)
                     if (bestMatch == null)
                     {
                         var searchCandidates = ChannelUtils.GetEpgSearchCandidateNames(ch.Name, ch.EpgId);
@@ -207,35 +208,35 @@ namespace StreamMesh.Core.Media
                         {
                             if (lookupByChannel.TryGetValue(cand, out var candidates))
                             {
-                                bestMatch = FindBestProgram(candidates, chEpgUrls, now);
+                                bestMatch = FindBestProgram(candidates, chEpgUrls, now, expectedCountry);
                                 if (bestMatch != null) break;
                             }
                             string norm = ChannelUtils.ToNormalizedKey(cand);
                             if (!string.IsNullOrEmpty(norm) && lookupByNormKey.TryGetValue(norm, out var normCandidates))
                             {
-                                bestMatch = FindBestProgram(normCandidates, chEpgUrls, now);
+                                bestMatch = FindBestProgram(normCandidates, chEpgUrls, now, expectedCountry);
                                 if (bestMatch != null) break;
                             }
                         }
                     }
 
-                    // 4. Try Normalized Key Match
+                    // 4. Try Normalized Key Match (strictly respecting expectedCountry)
                     if (bestMatch == null)
                     {
                         string chNormKey = ChannelUtils.ToNormalizedKey(ch.Name);
                         if (!string.IsNullOrEmpty(chNormKey) && lookupByNormKey.TryGetValue(chNormKey, out var candidates))
                         {
-                            bestMatch = FindBestProgram(candidates, chEpgUrls, now);
+                            bestMatch = FindBestProgram(candidates, chEpgUrls, now, expectedCountry);
                         }
                     }
 
-                    // 5. Try Clean Name Match
+                    // 5. Try Clean Name Match (strictly respecting expectedCountry)
                     if (bestMatch == null)
                     {
                         string cleanName = ChannelUtils.GetCleanName(ch.Name);
                         if (!string.IsNullOrEmpty(cleanName) && lookupByChannel.TryGetValue(cleanName, out var candidates))
                         {
-                            bestMatch = FindBestProgram(candidates, chEpgUrls, now);
+                            bestMatch = FindBestProgram(candidates, chEpgUrls, now, expectedCountry);
                         }
                     }
 
@@ -279,6 +280,7 @@ namespace StreamMesh.Core.Media
                 foreach (var ch in channels)
                 {
                     EpgProgram? bestMatch = null;
+                    string expectedCountry = GetExpectedCountryCode(ch);
                     var chKeys = ChannelUtils.GetEpgSearchCandidateNames(ch.Name, ch.EpgId);
                     if (!string.IsNullOrWhiteSpace(ch.PrimaryName) && !string.Equals(ch.PrimaryName, ch.Name, StringComparison.OrdinalIgnoreCase))
                     {
@@ -289,14 +291,14 @@ namespace StreamMesh.Core.Media
                     {
                         if (lookup.TryGetValue(key, out var candidates))
                         {
-                            bestMatch = FindBestProgram(candidates, Array.Empty<string>(), now);
+                            bestMatch = FindBestProgram(candidates, Array.Empty<string>(), now, expectedCountry);
                             if (bestMatch != null) break;
                         }
 
                         string norm = ChannelUtils.ToNormalizedKey(key);
                         if (!string.IsNullOrEmpty(norm) && normLookup.TryGetValue(norm, out var normCandidates))
                         {
-                            bestMatch = FindBestProgram(normCandidates, Array.Empty<string>(), now);
+                            bestMatch = FindBestProgram(normCandidates, Array.Empty<string>(), now, expectedCountry);
                             if (bestMatch != null) break;
                         }
                     }
@@ -321,27 +323,86 @@ namespace StreamMesh.Core.Media
             }
         }
 
-        private EpgProgram? FindBestProgram(List<EpgProgram> candidates, IReadOnlyList<string> preferredUrls, DateTime now)
+        private static string GetExpectedCountryCode(Channel ch)
         {
-            EpgProgram? firstActive = null;
+            if (ch == null) return "";
+            if (!string.IsNullOrWhiteSpace(ch.Language) && !string.Equals(ch.Language, "und", StringComparison.OrdinalIgnoreCase))
+            {
+                string lang = ch.Language.Trim().ToLowerInvariant();
+                if (lang == "uk" || lang == "gb") return "gb";
+                if (lang.Length == 2) return lang;
+                string fromLang = ChannelUtils.DetectCountryCode(lang);
+                if (!string.IsNullOrEmpty(fromLang)) return fromLang;
+            }
+            string fromName = ChannelUtils.DetectCountryCode(ch.Name);
+            if (!string.IsNullOrEmpty(fromName)) return fromName;
+            string fromPrimary = ChannelUtils.DetectCountryCode(ch.PrimaryName);
+            if (!string.IsNullOrEmpty(fromPrimary)) return fromPrimary;
+            return ChannelUtils.DetectCountryCode(ch.GroupTitle);
+        }
+
+        private static bool IsProgramRegionCompatible(string? programChannelName, string expectedCountry)
+        {
+            if (string.IsNullOrEmpty(expectedCountry)) return true;
+            string progCountry = ChannelUtils.DetectCountryCode(programChannelName);
+            if (string.IsNullOrEmpty(progCountry)) return true;
+            return string.Equals(progCountry, expectedCountry, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsProgramRegionExactMatch(string? programChannelName, string expectedCountry)
+        {
+            if (string.IsNullOrEmpty(expectedCountry)) return false;
+            string progCountry = ChannelUtils.DetectCountryCode(programChannelName);
+            return !string.IsNullOrEmpty(progCountry) && string.Equals(progCountry, expectedCountry, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private EpgProgram? FindBestProgram(List<EpgProgram> candidates, IReadOnlyList<string> preferredUrls, DateTime now, string expectedCountry = "")
+        {
+            EpgProgram? firstCompatible = null;
+            EpgProgram? firstExactRegion = null;
+            EpgProgram? firstUrlMatched = null;
+
             for (int i = 0; i < candidates.Count; i++)
             {
                 var p = candidates[i];
-                if (now >= p.StartTime && now <= p.EndTime)
-                {
-                    firstActive ??= p;
-                    if (preferredUrls.Count == 0)
-                        return p;
+                if (now < p.StartTime || now > p.EndTime) continue;
+                if (!IsProgramRegionCompatible(p.ChannelName, expectedCountry)) continue;
 
+                bool regionMatch = IsProgramRegionExactMatch(p.ChannelName, expectedCountry);
+                bool urlMatch = false;
+                if (preferredUrls.Count > 0)
+                {
                     string src = p.SourceUrl ?? "";
                     for (int u = 0; u < preferredUrls.Count; u++)
                     {
                         if (src.Contains(preferredUrls[u], StringComparison.OrdinalIgnoreCase))
-                            return p;
+                        {
+                            urlMatch = true;
+                            break;
+                        }
                     }
                 }
+
+                if (urlMatch && regionMatch) return p;
+                if (regionMatch && firstExactRegion == null) firstExactRegion = p;
+                if (urlMatch && firstUrlMatched == null) firstUrlMatched = p;
+                firstCompatible ??= p;
             }
-            return firstActive;
+
+            if (firstExactRegion != null) return firstExactRegion;
+            if (firstUrlMatched != null) return firstUrlMatched;
+            return firstCompatible;
+        }
+
+        private static List<EpgProgram> FilterProgramsByRegion(List<EpgProgram> programs, string expectedCountry)
+        {
+            if (programs.Count == 0 || string.IsNullOrEmpty(expectedCountry)) return programs;
+
+            var exactRegion = programs.Where(p => IsProgramRegionExactMatch(p.ChannelName, expectedCountry)).ToList();
+            if (exactRegion.Count > 0) return exactRegion;
+
+            var compatible = programs.Where(p => IsProgramRegionCompatible(p.ChannelName, expectedCountry)).ToList();
+            return compatible;
         }
 
         public async Task<List<EpgProgram>> GetChannelEpgHistoryAsync(Channel channel)
@@ -351,19 +412,52 @@ namespace StreamMesh.Core.Media
 
             try
             {
+                string expectedCountry = GetExpectedCountryCode(channel);
+
+                // 1. Explicit EpgId first (do NOT mix with stripped names!)
+                var explicitIds = channel.GetEpgIdList();
+                if (explicitIds.Count > 0)
+                {
+                    var explicitProgs = await _db.GetEpgForChannelsAsync(explicitIds);
+                    var filteredExplicit = FilterProgramsByRegion(explicitProgs ?? new List<EpgProgram>(), expectedCountry);
+                    if (filteredExplicit.Count > 0)
+                    {
+                        return filteredExplicit.OrderBy(p => p.StartTime).ToList();
+                    }
+                }
+
+                // 2. Build region-ordered candidate names
                 var namesToTry = ChannelUtils.GetEpgSearchCandidateNames(channel.Name, channel.EpgId);
                 if (!string.IsNullOrWhiteSpace(channel.PrimaryName))
                 {
                     namesToTry.AddRange(ChannelUtils.GetEpgSearchCandidateNames(channel.PrimaryName));
                 }
+                namesToTry = namesToTry.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
-                var programs = await _db.GetEpgForChannelsAsync(namesToTry.Distinct(StringComparer.OrdinalIgnoreCase).ToList());
-                if (programs != null && programs.Count > 0)
+                // Check region-specific candidates BEFORE generic stripped names
+                if (!string.IsNullOrEmpty(expectedCountry))
                 {
-                    return programs.OrderBy(p => p.StartTime).ToList();
+                    var regionalCandidates = namesToTry
+                        .Where(n => string.Equals(ChannelUtils.DetectCountryCode(n), expectedCountry, StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    if (regionalCandidates.Count > 0)
+                    {
+                        var regionalProgs = await _db.GetEpgForChannelsAsync(regionalCandidates);
+                        if (regionalProgs != null && regionalProgs.Count > 0)
+                        {
+                            return regionalProgs.OrderBy(p => p.StartTime).ToList();
+                        }
+                    }
                 }
 
-                // Fast in-memory Smart EPG Fallback first, then targeted DB query only if needed
+                var programs = await _db.GetEpgForChannelsAsync(namesToTry);
+                var filteredProgs = FilterProgramsByRegion(programs ?? new List<EpgProgram>(), expectedCountry);
+                if (filteredProgs.Count > 0)
+                {
+                    return filteredProgs.OrderBy(p => p.StartTime).ToList();
+                }
+
+                // Fast in-memory Smart EPG Fallback honoring expectedCountry
                 var index = await GetChannelIndexSnapshotAsync().ConfigureAwait(false);
                 var matchedId = FindBestChannelIndexMatch(index, channel, namesToTry);
                 if (!string.IsNullOrEmpty(matchedId))
@@ -392,10 +486,15 @@ namespace StreamMesh.Core.Media
                                              ChannelUtils.ToNormalizedKey(r.ChannelName) == ChannelUtils.ToNormalizedKey(searchKey);
 
                             if (!nameMatch) return false;
-                            if (!string.IsNullOrEmpty(channel.Language) && channel.Language != "und")
-                                return ChannelUtils.MatchesLanguageFilter(r.ChannelName, channel.Language);
+                            if (!string.IsNullOrEmpty(expectedCountry))
+                                return ChannelUtils.MatchesLanguageFilter(r.EpgId, expectedCountry) ||
+                                       ChannelUtils.MatchesLanguageFilter(r.ChannelName, expectedCountry);
                             return true;
-                        }) ?? searchResults.FirstOrDefault();
+                        });
+
+                        // Only allow blind fallback if channel has NO detected country tag
+                        if (best == null && string.IsNullOrEmpty(expectedCountry))
+                            best = searchResults.FirstOrDefault();
 
                         if (best != null && !string.IsNullOrEmpty(best.EpgId))
                         {
@@ -421,13 +520,16 @@ namespace StreamMesh.Core.Media
 
         private static string? FindBestChannelIndexMatch(EpgChannelIndexSnapshot index, Channel ch, List<string> candidateKeys)
         {
-            bool hasLangFilter = !string.IsNullOrEmpty(ch.Language) && ch.Language != "und";
+            string expectedCountry = GetExpectedCountryCode(ch);
+            bool hasLangFilter = !string.IsNullOrEmpty(expectedCountry);
 
             string? PickMatching(List<(string EpgId, string Name)> candidates)
             {
                 foreach (var entry in candidates)
                 {
-                    if (!hasLangFilter || ChannelUtils.MatchesLanguageFilter(entry.Name, ch.Language))
+                    if (!hasLangFilter ||
+                        ChannelUtils.MatchesLanguageFilter(entry.EpgId, expectedCountry) ||
+                        ChannelUtils.MatchesLanguageFilter(entry.Name, expectedCountry))
                         return entry.EpgId;
                 }
                 return null;

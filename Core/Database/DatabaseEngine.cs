@@ -582,6 +582,7 @@ namespace StreamMesh.Core.Database
         public async Task SyncIncomingChannelsAsync(List<Channel> incoming, Action<string, double>? progressCallback = null) => await _channels.SyncIncomingChannelsAsync(incoming, progressCallback);
         public async Task<int> AutoAggregateDatabaseAsync() => await _channels.AutoAggregateDatabaseAsync();
         public async Task<int> GetTotalChannelCountAsync() => await _channels.GetTotalChannelCountAsync();
+        public async Task<(int Count, long MaxAddedDate, string Signature)> GetChannelsSignatureAsync() => await _channels.GetChannelsSignatureAsync();
         public int GetChannelCountBySource(string url) => _channels.GetChannelCountBySource(url);
         public Dictionary<string, int> GetAllChannelCountsByPlaylist() => _channels.GetAllChannelCountsByPlaylist();
         public List<Channel> GetChannelsBySource(string url) => _channels.GetChannelsBySource(url);
@@ -589,6 +590,8 @@ namespace StreamMesh.Core.Database
         public async Task DeleteChannelByIdAsync(string channelId) { await _channels.DeleteChannelByIdAsync(channelId).ConfigureAwait(false); NotifyDatabaseUpdated(); }
         public async Task DeleteChannelsAsync(List<string> ids) { await _channels.DeleteChannelsAsync(ids); NotifyDatabaseUpdated(); }
         public async Task SaveChannelLogoAndPosAsync(Channel ch, bool notifyUpdated = false) => await _channels.SaveChannelLogoAndPosAsync(ch, notifyUpdated);
+        public async Task<bool> UpdateChannelFavoriteAsync(string id, bool isFavorite) => await _channels.UpdateChannelFavoriteAsync(id, isFavorite);
+        public async Task<bool> UpdateChannelPositionAsync(string id, long lastPositionMs) => await _channels.UpdateChannelPositionAsync(id, lastPositionMs);
         public async Task CleanupDuplicatesAsync() => await _channels.CleanupDuplicatesAsync();
         public async Task<int> CountChannelsByAccountAsync(string hostWithPort, string username) => await _channels.CountChannelsByAccountAsync(hostWithPort, username);
         public async Task<List<Channel>> GetChannelsByAccountAsync(string hostWithPort, string username) => await _channels.GetChannelsByAccountAsync(hostWithPort, username);

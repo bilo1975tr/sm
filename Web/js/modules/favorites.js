@@ -1,60 +1,51 @@
-import { appState } from './state.js';
+// StreamMesh Favorites Management (Synced with Server when Permitted + localStorage fallback)
+
+import { state, persistFavorites } from './state.js';
 import { showToast } from './ui.js';
 
-/**
- * Initializes favorites list from localStorage.
- */
-export function initFavorites() {
+export function isChannelFavorite(channelId) {
+    return state.favorites.has(channelId);
+}
+
+export function updateFavoriteButtonUI(channel) {
+    const btn = document.getElementById('btnToggleFav');
+    if (!btn) return;
+    const fav = channel ? isChannelFavorite(channel.id) : false;
+    btn.classList.toggle('fav-active', fav);
+    btn.setAttribute('aria-pressed', fav ? 'true' : 'false');
+    btn.title = fav ? 'Favorilerden çıkar' : 'Favorilere ekle';
+}
+
+export async function toggleFavoriteById(channelId, onUpdated) {
+    const ch = state.allChannels.find((c) => c.id === channelId);
+    if (!ch) return;
+
+    const nextFav = !state.favorites.has(channelId);
+    if (nextFav) state.favorites.add(channelId);
+    else state.favorites.delete(channelId);
+    ch.isFavorite = nextFav;
+    persistFavorites();
+    updateFavoriteButtonUI(state.activeChannel);
+
+    showToast(nextFav ? `${ch.name} favorilere eklendi.` : `${ch.name} favorilerden çıkarıldı.`);
+
     try {
-        const stored = JSON.parse(localStorage.getItem('streammesh_favorites') || '[]');
-        appState.favoritesSet = new Set(Array.isArray(stored) ? stored : []);
-    } catch (e) {
-        appState.favoritesSet = new Set();
+        await fetch('/api/favorites/toggle', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: channelId, isFavorite: nextFav })
+        });
+    } catch {
+        // Offline / read-only LAN fallback remains saved in localStorage
     }
+
+    if (typeof onUpdated === 'function') onUpdated();
 }
 
-/**
- * Persists favorites set to localStorage.
- */
-export function saveFavorites() {
-    try {
-        localStorage.setItem('streammesh_favorites', JSON.stringify([...appState.favoritesSet]));
-    } catch (e) {}
-}
-
-/**
- * Toggles favorite state of a channel by ID.
- */
-export function toggleFavorite(id, e) {
-    if (e && e.stopPropagation) e.stopPropagation();
-    if (appState.favoritesSet.has(id)) {
-        appState.favoritesSet.delete(id);
-        showToast('Favorilerden çıkarıldı');
-    } else {
-        appState.favoritesSet.add(id);
-        showToast('Favorilere eklendi ⭐');
+export function toggleFavoriteActive(onUpdated) {
+    if (!state.activeChannel) {
+        showToast('Önce bir yayın seçin.');
+        return;
     }
-    saveFavorites();
-    if (window.renderChannelList) window.renderChannelList();
-    updateActiveFavButton();
-}
-
-/**
- * Toggles favorite status for currently playing channel.
- */
-export function toggleFavoriteActive() {
-    if (appState.activeChannel) {
-        toggleFavorite(appState.activeChannel.id);
-    }
-}
-
-/**
- * Updates favorite button label and color for the currently active channel.
- */
-export function updateActiveFavButton() {
-    const btn = document.getElementById('favActiveBtn');
-    if (!btn || !appState.activeChannel) return;
-    const isFav = appState.favoritesSet.has(appState.activeChannel.id);
-    btn.innerText = isFav ? '★ Favoride' : '☆ Favori Ekle';
-    btn.style.color = isFav ? 'var(--fav-gold)' : '';
+    toggleFavoriteById(state.activeChannel.id, onUpdated);
 }

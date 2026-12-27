@@ -483,6 +483,10 @@ namespace StreamMesh.Core.Network
                 {
                     await ServeChannelsJson(res);
                 }
+                else if (path == "/api/channels/signature" && req.HttpMethod == "GET")
+                {
+                    await ServeChannelsSignatureJson(res);
+                }
                 else if (path == "/proxy" || path == "/api/proxy")
                 {
                     int maxStreams = Math.Max(1, serverPlugin?.GetInt("MaxConcurrentStreams", 20) ?? 20);
@@ -551,6 +555,10 @@ namespace StreamMesh.Core.Network
                 {
                     await ServeApiLogosFind(req, res);
                 }
+                else if (path == "/api/logo")
+                {
+                    await ServeApiChannelLogoAsync(req, res);
+                }
                 else if (path == "/api/channels/search")
                 {
                     await ServeApiChannelsSearch(req, res);
@@ -599,6 +607,41 @@ namespace StreamMesh.Core.Network
                     }
                     await HandlePluginAction(req, res);
                 }
+                else if (path == "/api/pin/verify" && req.HttpMethod == "POST")
+                {
+                    await HandlePinVerify(req, res);
+                }
+                else if (path == "/api/favorites/toggle" && req.HttpMethod == "POST")
+                {
+                    if (!IsLoopbackRequest(req))
+                    {
+                        await WriteTextAsync(res, "Bu uç noktaya yalnızca yerel bağlantıdan erişilebilir.", statusCode: 403);
+                        return;
+                    }
+                    await HandleFavoriteToggle(req, res);
+                }
+                else if (path == "/api/watch/progress" && req.HttpMethod == "POST")
+                {
+                    if (!IsLoopbackRequest(req))
+                    {
+                        await WriteTextAsync(res, "Bu uç noktaya yalnızca yerel bağlantıdan erişilebilir.", statusCode: 403);
+                        return;
+                    }
+                    await HandleWatchProgress(req, res);
+                }
+                else if (path == "/api/dvr/status" && req.HttpMethod == "GET")
+                {
+                    await ServeApiDvrStatusAsync(req, res);
+                }
+                else if (path == "/api/dvr/pause" && req.HttpMethod == "POST")
+                {
+                    if (!IsLoopbackRequest(req))
+                    {
+                        await WriteTextAsync(res, "Bu uç noktaya yalnızca yerel bağlantıdan erişilebilir.", statusCode: 403);
+                        return;
+                    }
+                    await HandleApiDvrPauseAsync(req, res);
+                }
                 else if (await TryServeStaticAsset(rawPath, res))
                 {
                     return;
@@ -619,6 +662,142 @@ namespace StreamMesh.Core.Network
             }
         }
 
+        private static bool IsHlsProxyUrl(string? url)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return false;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+            int localPort = HlsProxyEngine.Instance.LocalPort;
+            bool isHlsPort = (localPort > 0 && uri.Port == localPort) || (uri.Port >= 48931 && uri.Port <= 48949);
+            return uri.IsLoopback && isHlsPort && uri.AbsolutePath.StartsWith("/playlist.m3u8", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static int ParseStartOffsetSeconds(HttpListenerRequest req)
+        {
+            return int.TryParse(req.QueryString["start"], out int parsedStart) && parsedStart >= 0
+                ? parsedStart
+                : -1;
+        }
+
+        private async Task<string?> ResolveAceStreamDvrProxyUrlAsync(string rawHash, string pid, int acePort, int startSec)
+        {
+            if (string.IsNullOrWhiteSpace(rawHash) || !System.Text.RegularExpressions.Regex.IsMatch(rawHash, "^[a-fA-F0-9]{40}$"))
+                return null;
+
+            string hash = rawHash.ToLowerInvariant();
+            if (acePort < 1 || acePort > 65535) acePort = 6878;
+            AceStreamService.Instance.RegisterSession(hash);
+
+            var existing = HlsProxyEngine.Instance.GetSession($"ace_{hash}");
+            if (HlsProxyEngine.Instance.IsSessionFresh(existing, 45))
+            {
+                HlsProxyEngine.Instance.Start();
+                string reusedUrl = HlsProxyEngine.Instance.GetAceStreamProxyUrl(hash, startSec);
+                if (IsHlsProxyUrl(reusedUrl))
+                {
+                    LogService.LogInfo($"SmartRouter: Reusing active AceStream DVR proxy session ace_{hash} -> {reusedUrl}");
+                    return reusedUrl;
+                }
+            }
+
+            string pidParam = !string.IsNullOrWhiteSpace(pid) ? $"&pid={Uri.EscapeDataString(pid)}" : "";
+            string aceManifestUrl = $"http://127.0.0.1:{acePort}/ace/manifest.m3u8?infohash={hash}{pidParam}";
+            LogService.LogInfo($"SmartRouter: Initializing AceStream DVR HLS proxy -> {aceManifestUrl}");
+
+            try
+            {
+                var session = await HlsProxyEngine.Instance.InspectAndPrepareHlsAsync(aceManifestUrl);
+                if (session != null && session.Segments.Count > 0)
+                {
+                    HlsProxyEngine.Instance.Start();
+                    string proxyUrl = HlsProxyEngine.Instance.GetProxyPlaybackUrl(aceManifestUrl, startSec);
+                    if (IsHlsProxyUrl(proxyUrl))
+                    {
+                        LogService.LogInfo($"SmartRouter: AceStream DVR HLS proxy ready -> {proxyUrl}");
+                        return proxyUrl;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                LogService.LogWarning($"SmartRouter: AceStream DVR HLS proxy unavailable ({ex.Message}), falling back to getstream.");
+            }
+
+            return null;
+        }
+
+        private async Task<string?> TryPrepareLiveHlsDvrProxyUrlAsync(string targetUrl, Channel? ch, int startSec)
+        {
+            if (string.IsNullOrWhiteSpace(targetUrl)) return null;
+            string lower = targetUrl.ToLowerInvariant();
+            bool looksHls = lower.Contains(".m3u8") || lower.Contains("extension=m3u8") || lower.Contains("/hls/") || lower.Contains("format=m3u8") || lower.Contains("type=m3u8");
+            if (!looksHls) return null;
+
+            var existing = HlsProxyEngine.Instance.GetSession(targetUrl);
+            if (HlsProxyEngine.Instance.IsSessionFresh(existing, 45))
+            {
+                HlsProxyEngine.Instance.Start();
+                string reused = HlsProxyEngine.Instance.GetProxyPlaybackUrl(targetUrl, startSec);
+                if (IsHlsProxyUrl(reused)) return reused;
+            }
+
+            if (startSec >= 0 && existing != null && existing.Segments.Count > 0)
+            {
+                HlsProxyEngine.Instance.Start();
+                string seekUrl = HlsProxyEngine.Instance.GetProxyPlaybackUrl(targetUrl, startSec);
+                if (IsHlsProxyUrl(seekUrl)) return seekUrl;
+            }
+
+            try
+            {
+                var session = await HlsProxyEngine.Instance.InspectAndPrepareHlsAsync(
+                    targetUrl,
+                    ch?.HttpUserAgent,
+                    ch?.HttpReferer,
+                    ch?.HttpCookie,
+                    ch?.HttpOrigin,
+                    ch?.CustomHeaders);
+
+                if (session != null && session.IsLive && session.Segments.Count > 0)
+                {
+                    HlsProxyEngine.Instance.Start();
+                    string proxyUrl = HlsProxyEngine.Instance.GetProxyPlaybackUrl(targetUrl, startSec);
+                    if (IsHlsProxyUrl(proxyUrl))
+                    {
+                        LogService.LogInfo($"SmartRouter: Live HLS DVR proxy ready -> {proxyUrl}");
+                        return proxyUrl;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                LogService.LogWarning($"SmartRouter: Live HLS DVR inspect skipped ({ex.Message})");
+            }
+
+            return null;
+        }
+
+        private async Task ServeHlsProxyMasterAsync(string proxyPlaylistUrl, string? channelId, HttpListenerRequest req, HttpListenerResponse res, CancellationToken ct)
+        {
+            string scheme = GetRequestScheme(req);
+            string host = req.Headers["Host"] ?? $"127.0.0.1:{_port}";
+            string cidSuffix = !string.IsNullOrWhiteSpace(channelId) ? $"&cid={Uri.EscapeDataString(channelId)}" : "";
+            string variantUrl = $"{scheme}://{host}/proxy?url={Uri.EscapeDataString(proxyPlaylistUrl)}{cidSuffix}";
+
+            var sb = new StringBuilder();
+            sb.AppendLine("#EXTM3U");
+            sb.AppendLine("#EXT-X-VERSION:3");
+            sb.AppendLine("#EXT-X-STREAM-INF:BANDWIDTH=4000000");
+            sb.AppendLine(variantUrl);
+
+            byte[] manifestBytes = Encoding.UTF8.GetBytes(sb.ToString());
+            res.ContentType = "application/vnd.apple.mpegurl; charset=utf-8";
+            res.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+            res.Headers["Pragma"] = "no-cache";
+            res.StatusCode = 200;
+            res.ContentLength64 = manifestBytes.Length;
+            await res.OutputStream.WriteAsync(manifestBytes, 0, manifestBytes.Length, ct);
+        }
+
         private async Task HandleDirectAceStreamAsync(HttpListenerRequest req, HttpListenerResponse res)
         {
             string rawHash = (req.QueryString["infohash"] ?? "").Replace("acestream://", "", StringComparison.OrdinalIgnoreCase).Trim();
@@ -628,20 +807,39 @@ namespace StreamMesh.Core.Network
                 return;
             }
 
+            string pid = (req.QueryString["pid"] ?? "").Trim();
+            int startSec = ParseStartOffsetSeconds(req);
+            bool forceDirect = req.QueryString["direct"] == "1";
+
             await AceEngine.Instance.StartEngineIfNotRunningAsync();
             var p2p = PluginManager.Instance.GetPluginById("p2p_stats") as P2PStatsPlugin;
             int acePort = p2p?.GetInt("AcePort", 6878) ?? 6878;
             if (acePort < 1 || acePort > 65535) acePort = 6878;
 
-            string aceUrl = $"http://127.0.0.1:{acePort}/ace/getstream?infohash={rawHash.ToLowerInvariant()}";
-            AceStreamService.Instance.RegisterSession(rawHash.ToLowerInvariant());
+            string hash = rawHash.ToLowerInvariant();
+            AceStreamService.Instance.RegisterSession(hash);
+
+            if (!forceDirect)
+            {
+                using var cts = new CancellationTokenSource();
+                string? dvrUrl = await ResolveAceStreamDvrProxyUrlAsync(hash, pid, acePort, startSec);
+                if (!string.IsNullOrEmpty(dvrUrl))
+                {
+                    await ServeHlsProxyMasterAsync(dvrUrl, null, req, res, cts.Token);
+                    return;
+                }
+            }
+
+            string pidParam = !string.IsNullOrWhiteSpace(pid) ? $"&pid={Uri.EscapeDataString(pid)}" : "";
+            string aceUrl = $"http://127.0.0.1:{acePort}/ace/getstream?infohash={hash}{pidParam}";
             await ProxyDirectUrlAsync(aceUrl, req, res);
         }
 
         /// <summary>
         /// Smart Stream Router: Dispatches stream playback requests based on SourceType:
-        /// - YOUTUBE: Resolved stream URL via YoutubeEngine + HLS/MPEG-TS forwarding
-        /// - MULTI-SOURCE / PROTECTED / M3U: Last Known Good failover + Custom Header injection
+        /// - ACESTREAM: AceStream manifest -> HlsProxyEngine DVR/Timeshift HLS (fallback to getstream)
+        /// - YOUTUBE / STALKER / GEILTO / WEBSTREAM: Resolved stream URL + DVR HLS proxy when live HLS
+        /// - MULTI-SOURCE / PROTECTED / M3U: Last Known Good failover + Custom Header injection + DVR HLS proxy
         /// </summary>
         private async Task HandleSmartRouterStreamAsync(string channelId, HttpListenerRequest req, HttpListenerResponse res)
         {
@@ -663,21 +861,75 @@ namespace StreamMesh.Core.Network
             LogService.LogInfo($"SmartRouter: Routing channel '{ch.PrimaryName}' (Type: {ch.SourceType}, Sources: {ch.SourcesCount})");
 
             using var cts = new CancellationTokenSource();
+            int startSec = ParseStartOffsetSeconds(req);
+            bool forceDirect = req.QueryString["direct"] == "1";
 
-            // Resolve special sources (AceStream, YouTube, Stalker, or already-proxied loopback URLs)
-            // Never redirect a LAN client to 127.0.0.1/localhost; relay it through MediaServer instead.
-            bool isSpecialSource =
+            // Route AceStream channels through HlsProxyEngine DVR/Timeshift HLS proxy so browsers get
+            // standard HLS playback with pause/rewind/forward/seek support.
+            bool isAceSource =
                 string.Equals(ch.SourceType, "ACESTREAM", StringComparison.OrdinalIgnoreCase) ||
+                AceEngine.Instance.IsAceStreamUrl(ch.Url);
+
+            if (isAceSource && !forceDirect)
+            {
+                try
+                {
+                    await AceEngine.Instance.StartEngineIfNotRunningAsync();
+                    var p2p = PluginManager.Instance.GetPluginById("p2p_stats") as P2PStatsPlugin;
+                    int acePort = p2p?.GetInt("AcePort", 6878) ?? 6878;
+                    if (acePort < 1 || acePort > 65535) acePort = 6878;
+
+                    string aceHash = AceEngine.Instance.ExtractAceId(ch.Url);
+                    string acePid = AceEngine.Instance.ExtractPid(ch.Url);
+
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(aceHash, "^[a-fA-F0-9]{40}$"))
+                    {
+                        string preResolved = await StreamResolverRegistry.Instance.ResolveStreamAsync(ch.Url, ch, cts.Token);
+                        if (!string.IsNullOrEmpty(preResolved))
+                        {
+                            string extractedFromResolved = AceEngine.Instance.ExtractAceId(preResolved);
+                            if (System.Text.RegularExpressions.Regex.IsMatch(extractedFromResolved, "^[a-fA-F0-9]{40}$"))
+                            {
+                                aceHash = extractedFromResolved;
+                                if (string.IsNullOrWhiteSpace(acePid)) acePid = AceEngine.Instance.ExtractPid(preResolved);
+                            }
+                        }
+                    }
+
+                    if (System.Text.RegularExpressions.Regex.IsMatch(aceHash, "^[a-fA-F0-9]{40}$"))
+                    {
+                        string? dvrUrl = await ResolveAceStreamDvrProxyUrlAsync(aceHash, acePid, acePort, startSec);
+                        if (!string.IsNullOrEmpty(dvrUrl))
+                        {
+                            await ServeHlsProxyMasterAsync(dvrUrl, ch.Id, req, res, cts.Token);
+                            return;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogService.LogWarning($"SmartRouter: AceStream DVR setup failed for '{ch.PrimaryName}' ({ex.Message}), trying fallback.");
+                }
+            }
+
+            // Resolve special sources (AceStream fallback, YouTube, Stalker, GeilTo, WebStream, or already-proxied loopback URLs)
+            // Never redirect a LAN client to 127.0.0.1/localhost; relay it through MediaServer instead.
+            int localHlsPort = HlsProxyEngine.Instance.LocalPort;
+            bool isSpecialSource =
+                isAceSource ||
                 string.Equals(ch.SourceType, "YOUTUBE", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(ch.SourceType, "STALKER", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(ch.SourceType, "GEILTO", StringComparison.OrdinalIgnoreCase) ||
-                AceEngine.Instance.IsAceStreamUrl(ch.Url) ||
+                string.Equals(ch.SourceType, "WEBSTREAM", StringComparison.OrdinalIgnoreCase) ||
                 ch.Url.Contains("youtube.com", StringComparison.OrdinalIgnoreCase) ||
                 ch.Url.Contains("youtu.be", StringComparison.OrdinalIgnoreCase) ||
                 ch.Url.StartsWith("stalker://", StringComparison.OrdinalIgnoreCase) ||
                 ch.Url.StartsWith("geil://", StringComparison.OrdinalIgnoreCase) ||
+                ch.Url.StartsWith("webstream://", StringComparison.OrdinalIgnoreCase) ||
+                (localHlsPort > 0 && ch.Url.Contains($"127.0.0.1:{localHlsPort}", StringComparison.OrdinalIgnoreCase)) ||
                 ch.Url.Contains("127.0.0.1:48931", StringComparison.OrdinalIgnoreCase) ||
-                ch.Url.Contains("127.0.0.1:6878", StringComparison.OrdinalIgnoreCase);
+                ch.Url.Contains("/ace/getstream", StringComparison.OrdinalIgnoreCase) ||
+                ch.Url.Contains("/ace/manifest.m3u8", StringComparison.OrdinalIgnoreCase);
 
             if (isSpecialSource)
             {
@@ -686,12 +938,21 @@ namespace StreamMesh.Core.Network
                     string resolvedUrl = await StreamResolverRegistry.Instance.ResolveStreamAsync(ch.Url, ch, cts.Token);
                     if (!string.IsNullOrEmpty(resolvedUrl))
                     {
-                        if (resolvedUrl.Contains(":6878/ace/"))
+                        if (resolvedUrl.Contains("/ace/", StringComparison.OrdinalIgnoreCase))
                         {
                             AceStreamService.Instance.RegisterSession(AceEngine.Instance.ExtractAceId(ch.Url));
                         }
 
-                        await ProxyDirectUrlAsync(resolvedUrl, req, res, ch);
+                        if (!forceDirect && IsHlsProxyUrl(resolvedUrl))
+                        {
+                            string finalDvrUrl = startSec >= 0
+                                ? HlsProxyEngine.Instance.GetProxyPlaybackUrl(resolvedUrl, startSec)
+                                : resolvedUrl;
+                            await ServeHlsProxyMasterAsync(finalDvrUrl, ch.Id, req, res, cts.Token);
+                            return;
+                        }
+
+                        await ProxyDirectUrlAsync(resolvedUrl, req, res, ch, cts);
                         return;
                     }
                 }
@@ -711,9 +972,13 @@ namespace StreamMesh.Core.Network
                 return;
             }
 
-            // Determine start index using "Last Known Good"
+            // Determine start index using explicit query parameter or "Last Known Good"
             int startIndex = 0;
-            if (_lastKnownGoodIndex.TryGetValue(ch.Id, out int lkg) && lkg >= 0 && lkg < urls.Count)
+            if (int.TryParse(req.QueryString["sourceIndex"], out int requestedIdx) && requestedIdx >= 0 && requestedIdx < urls.Count)
+            {
+                startIndex = requestedIdx;
+            }
+            else if (_lastKnownGoodIndex.TryGetValue(ch.Id, out int lkg) && lkg >= 0 && lkg < urls.Count)
             {
                 startIndex = lkg;
             }
@@ -738,6 +1003,23 @@ namespace StreamMesh.Core.Network
                     }
 
                     LogService.LogInfo($"SmartRouter: Trying source [{currentIndex + 1}/{urls.Count}]: {targetUrl}");
+
+                    // For live HLS IPTV channels, prefer HlsProxyEngine DVR/Timeshift proxy when available
+                    bool isLiveCat = string.Equals(ch.Category, "TV", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(ch.Category, "Canlı TV", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(ch.Category, "Canli TV", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(ch.Category, "Kamera", StringComparison.OrdinalIgnoreCase);
+                    if (!forceDirect && (isLiveCat || startSec >= 0))
+                    {
+                        string? liveDvrUrl = await TryPrepareLiveHlsDvrProxyUrlAsync(targetUrl, ch, startSec);
+                        if (!string.IsNullOrEmpty(liveDvrUrl))
+                        {
+                            _lastKnownGoodIndex[ch.Id] = currentIndex;
+                            await ServeHlsProxyMasterAsync(liveDvrUrl, ch.Id, req, res, cts.Token);
+                            streamEstablished = true;
+                            break;
+                        }
+                    }
 
                     using var request = new HttpRequestMessage(HttpMethod.Get, cleanUrl);
                     ApplyHeadersToRequest(request, ch, pipeHeaders);
@@ -842,7 +1124,7 @@ namespace StreamMesh.Core.Network
                         try
                         {
                             var (rawUri, _) = HlsProxyEngine.ExtractHeadersFromUrl(match.Groups[1].Value);
-                            var abs = new Uri(new Uri(cleanBaseUrl), rawUri).ToString();
+                            var abs = new Uri(new Uri(cleanBaseUrl), rawUri).AbsoluteUri;
                             return $"URI=\"{scheme}://{host}/proxy?url={Uri.EscapeDataString(abs)}{cidSuffix}\"";
                         }
                         catch
@@ -863,7 +1145,7 @@ namespace StreamMesh.Core.Network
                 try
                 {
                     var (cleanSeg, _) = HlsProxyEngine.ExtractHeadersFromUrl(trimmed);
-                    var absUrl = new Uri(new Uri(cleanBaseUrl), cleanSeg).ToString();
+                    var absUrl = new Uri(new Uri(cleanBaseUrl), cleanSeg).AbsoluteUri;
                     rewritten.Add($"{scheme}://{host}/proxy?url={Uri.EscapeDataString(absUrl)}{cidSuffix}");
                 }
                 catch
@@ -897,6 +1179,8 @@ namespace StreamMesh.Core.Network
                 string rewritten = RewriteHlsManifest(rawManifest, targetUrl, scheme, host, channelId);
                 byte[] manifestBytes = Encoding.UTF8.GetBytes(rewritten);
                 res.ContentType = "application/vnd.apple.mpegurl; charset=utf-8";
+                res.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+                res.Headers["Pragma"] = "no-cache";
                 res.StatusCode = (int)response.StatusCode;
                 res.ContentLength64 = manifestBytes.Length;
                 await res.OutputStream.WriteAsync(manifestBytes, 0, manifestBytes.Length, ct);
@@ -951,7 +1235,7 @@ namespace StreamMesh.Core.Network
             return false;
         }
 
-        private async Task ProxyDirectUrlAsync(string targetUrl, HttpListenerRequest req, HttpListenerResponse res, Channel? ch = null)
+        private async Task ProxyDirectUrlAsync(string targetUrl, HttpListenerRequest req, HttpListenerResponse res, Channel? ch = null, CancellationTokenSource? streamCts = null)
         {
             var (cleanTargetUrl, pipeHeaders) = HlsProxyEngine.ExtractHeadersFromUrl(targetUrl);
             bool allowChannelHost = ch != null && (IsTrustedLocalStreamUrl(cleanTargetUrl) || IsTargetAllowedForChannel(cleanTargetUrl, ch));
@@ -963,7 +1247,11 @@ namespace StreamMesh.Core.Network
                 return;
             }
 
-            using var headerCts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var ownedCts = streamCts == null ? new CancellationTokenSource() : null;
+            var activeCts = streamCts ?? ownedCts!;
+            using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(activeCts.Token);
+            headerCts.CancelAfter(TimeSpan.FromSeconds(20));
+
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, cleanTargetUrl);
@@ -987,17 +1275,22 @@ namespace StreamMesh.Core.Network
                     request.Headers.TryAddWithoutValidation("Range", req.Headers["Range"]);
                 }
 
-                // Timeout only bounds connection/headers; ongoing live/VOD stream copy runs until client closes or upstream ends.
+                // Timeout only bounds connection/headers; ongoing live/VOD stream copy stops when client disconnects or upstream ends.
                 using var response = await _proxyClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headerCts.Token);
                 if (!response.IsSuccessStatusCode)
                 {
                     res.StatusCode = (int)response.StatusCode;
                     return;
                 }
-                await RelayHttpResponseAsync(response, cleanTargetUrl, req, res, CancellationToken.None, ch?.Id);
+                await RelayHttpResponseAsync(response, cleanTargetUrl, req, res, activeCts.Token, ch?.Id);
+            }
+            catch (OperationCanceledException)
+            {
+                try { activeCts.Cancel(); } catch { }
             }
             catch (Exception ex)
             {
+                try { activeCts.Cancel(); } catch { }
                 LogService.LogError($"ProxyDirectUrlAsync failed for {cleanTargetUrl}", ex);
                 try { res.StatusCode = 502; } catch { }
             }
@@ -1019,8 +1312,18 @@ namespace StreamMesh.Core.Network
                               string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
                               string.Equals(uri.Host, "127.0.0.1", StringComparison.Ordinal);
             if (!isLoopHost) return false;
-            return (uri.Port >= 6878 && uri.Port <= 6898 && uri.AbsolutePath.StartsWith("/ace/", StringComparison.OrdinalIgnoreCase)) ||
-                   (uri.Port == 48931 && uri.AbsolutePath.StartsWith("/hls/", StringComparison.OrdinalIgnoreCase));
+
+            int acePort = (PluginManager.Instance.GetPluginById("p2p_stats") as P2PStatsPlugin)?.GetInt("AcePort", 6878) ?? 6878;
+            bool isAce = ((uri.Port >= 6878 && uri.Port <= 6898) || uri.Port == acePort) &&
+                         uri.AbsolutePath.StartsWith("/ace/", StringComparison.OrdinalIgnoreCase);
+
+            int hlsPort = HlsProxyEngine.Instance.LocalPort;
+            bool isHlsProxyPort = (hlsPort > 0 && uri.Port == hlsPort) || (uri.Port >= 48931 && uri.Port <= 48949);
+            bool isHlsProxyPath = uri.AbsolutePath.StartsWith("/playlist.m3u8", StringComparison.OrdinalIgnoreCase) ||
+                                  uri.AbsolutePath.StartsWith("/seg/", StringComparison.OrdinalIgnoreCase) ||
+                                  uri.AbsolutePath.StartsWith("/hls/", StringComparison.OrdinalIgnoreCase);
+
+            return isAce || (isHlsProxyPort && isHlsProxyPath);
         }
 
         private static bool IsRestrictedIpAddress(IPAddress ip)
@@ -1128,53 +1431,220 @@ namespace StreamMesh.Core.Network
             }
         }
 
+        private static string GetRequestScheme(HttpListenerRequest req)
+        {
+            string? forwardedProto = req.Headers["X-Forwarded-Proto"];
+            if (!string.IsNullOrWhiteSpace(forwardedProto) &&
+                string.Equals(forwardedProto.Split(',')[0].Trim(), "https", StringComparison.OrdinalIgnoreCase))
+            {
+                return "https";
+            }
+            return string.Equals(req.Url?.Scheme, "https", StringComparison.OrdinalIgnoreCase) ? "https" : "http";
+        }
+
+        private static bool IsAllowedLocalLogoFile(string? rawPath, out string resolvedFullPath)
+        {
+            resolvedFullPath = "";
+            if (string.IsNullOrWhiteSpace(rawPath)) return false;
+            string trimmed = rawPath.Trim().Trim('"');
+            if (trimmed.StartsWith("file://", StringComparison.OrdinalIgnoreCase) &&
+                Uri.TryCreate(trimmed, UriKind.Absolute, out var fileUri))
+            {
+                trimmed = fileUri.LocalPath;
+            }
+            if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            try
+            {
+                string full = Path.GetFullPath(trimmed);
+                string ext = Path.GetExtension(full).ToLowerInvariant();
+                if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".webp" && ext != ".svg" && ext != ".ico")
+                    return false;
+
+                string appRoot = ResolveAppRootForStatic();
+                string[] allowedRoots =
+                {
+                    Path.GetFullPath(Path.Combine(appRoot, "logos")) + Path.DirectorySeparatorChar,
+                    Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logos")) + Path.DirectorySeparatorChar,
+                    Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "logos")) + Path.DirectorySeparatorChar,
+                    Path.GetFullPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StreamMesh")) + Path.DirectorySeparatorChar
+                };
+
+                bool underAllowed = allowedRoots.Any(r => full.StartsWith(r, StringComparison.OrdinalIgnoreCase));
+                if (!underAllowed || !File.Exists(full)) return false;
+
+                resolvedFullPath = full;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string SanitizeHttpLogoUrl(string? logoUrl, string? channelId = null)
+        {
+            if (string.IsNullOrWhiteSpace(logoUrl)) return "";
+            string trimmed = logoUrl.Trim();
+            if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("/logos/", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("/Web/", StringComparison.OrdinalIgnoreCase))
+            {
+                return trimmed;
+            }
+            if (!string.IsNullOrWhiteSpace(channelId) && IsAllowedLocalLogoFile(trimmed, out _))
+            {
+                return $"/api/logo?id={Uri.EscapeDataString(channelId)}";
+            }
+            return "";
+        }
+
+        private static bool HasCustomHttpHeaders(Channel ch)
+        {
+            return !string.IsNullOrWhiteSpace(ch.HttpUserAgent) ||
+                   !string.IsNullOrWhiteSpace(ch.HttpReferer) ||
+                   !string.IsNullOrWhiteSpace(ch.HttpCookie) ||
+                   !string.IsNullOrWhiteSpace(ch.HttpOrigin) ||
+                   (ch.CustomHeaders != null && ch.CustomHeaders.Count > 0) ||
+                   (!string.IsNullOrWhiteSpace(ch.Url) && ch.Url.Contains('|'));
+        }
+
+        private static (bool required, string streamType) ClassifyStreamRouterRequirement(Channel ch)
+        {
+            string src = (ch.SourceType ?? "").ToUpperInvariant();
+            string rawUrl = ch.PrimaryUrl ?? ch.Url ?? "";
+
+            if (src == "YOUTUBE" || rawUrl.Contains("youtube.com", StringComparison.OrdinalIgnoreCase) || rawUrl.Contains("youtu.be", StringComparison.OrdinalIgnoreCase))
+                return (true, "YOUTUBE");
+            if (src == "ACESTREAM" || AceEngine.Instance.IsAceStreamUrl(rawUrl))
+                return (true, "ACESTREAM");
+            if (src == "STALKER" || rawUrl.StartsWith("stalker://", StringComparison.OrdinalIgnoreCase))
+                return (true, "STALKER");
+            if (src == "GEILTO" || rawUrl.StartsWith("geil://", StringComparison.OrdinalIgnoreCase))
+                return (true, "GEILTO");
+            if (src == "WEBSTREAM" || rawUrl.StartsWith("webstream://", StringComparison.OrdinalIgnoreCase))
+                return (true, "WEBSTREAM");
+            if (HasCustomHttpHeaders(ch))
+                return (true, "PROTECTED_HEADERS");
+            if (ch.SourcesCount > 1)
+                return (true, "MULTI_SOURCE");
+
+            return (false, "DIRECT");
+        }
+
+        private static string GetPrimaryEpgId(Channel ch)
+        {
+            var ids = ch.GetEpgIdList();
+            if (ids.Count == 0) return "";
+            if (ch.PreferredEpgIndex >= 0 && ch.PreferredEpgIndex < ids.Count) return ids[ch.PreferredEpgIndex];
+            return ids[0];
+        }
+
         private async Task ServeM3u(HttpListenerRequest req, HttpListenerResponse res, bool isDirect = false)
         {
             var channels = await _db.GetLightweightChannelsAsync();
+            string? categoryFilter = req.QueryString["category"]?.Trim();
+            bool excludeLocked = req.QueryString["excludeLocked"] == "1" ||
+                                 string.Equals(req.QueryString["excludeLocked"], "true", StringComparison.OrdinalIgnoreCase);
+
+            IEnumerable<Channel> filtered = channels;
+            if (excludeLocked)
+            {
+                filtered = filtered.Where(c => !c.IsLocked);
+            }
+            if (!string.IsNullOrWhiteSpace(categoryFilter) && !string.Equals(categoryFilter, "ALL", StringComparison.OrdinalIgnoreCase))
+            {
+                filtered = filtered.Where(c => string.Equals(c.Category, categoryFilter, StringComparison.OrdinalIgnoreCase));
+            }
+
+            string scheme = GetRequestScheme(req);
             string? reqHost = req.Headers["Host"];
             string lanIp = GetPrimaryLocalIPv4Address();
             string host = !string.IsNullOrWhiteSpace(reqHost) ? reqHost : $"{lanIp}:{_port}";
 
             var sb = new StringBuilder();
             string playlistName = isDirect ? "StreamMesh Direct Playlist" : "StreamMesh Smart Router Playlist";
-            sb.AppendLine($"#EXTM3U name=\"{playlistName}\"");
-
-            foreach (var ch in channels)
+            string epgSourcesHeader = "";
+            try
             {
-                bool isYt = string.Equals(ch.SourceType, "YOUTUBE", StringComparison.OrdinalIgnoreCase) || ch.Url.Contains("youtube.com") || ch.Url.Contains("youtu.be");
-                bool isMulti = ch.SourcesCount > 1;
+                var epgUrls = _db.GetEpgSources().Where(u => !string.IsNullOrWhiteSpace(u) && (u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || u.StartsWith("https://", StringComparison.OrdinalIgnoreCase))).ToList();
+                if (epgUrls.Count > 0)
+                {
+                    epgSourcesHeader = $" url-tvg=\"{string.Join(",", epgUrls.Select(u => u.Replace("\"", "'").Replace("\r", "").Replace("\n", "").Trim()))}\"";
+                }
+            }
+            catch { }
 
+            sb.AppendLine($"#EXTM3U name=\"{playlistName}\"{epgSourcesHeader}");
+
+            static string SanitizeAttr(string? s) => (s ?? "").Replace("\"", "'").Replace("\r", "").Replace("\n", "").Trim();
+            static string SanitizeTitle(string? s) => (s ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+
+            foreach (var ch in filtered)
+            {
+                var (requiresRouter, streamType) = ClassifyStreamRouterRequirement(ch);
                 string groupTitle = ch.GroupTitle ?? "Genel";
                 if (!isDirect)
                 {
-                    string groupSuffix = isYt ? " [StreamMesh YouTube]" :
-                                         isMulti ? " [StreamMesh Smart Router]" :
-                                         " [Doğrudan IPTV]";
+                    string groupSuffix = streamType switch
+                    {
+                        "YOUTUBE" => " [StreamMesh YouTube]",
+                        "ACESTREAM" => " [StreamMesh P2P]",
+                        "STALKER" => " [StreamMesh Stalker]",
+                        "GEILTO" => " [StreamMesh GeilTo]",
+                        "WEBSTREAM" => " [StreamMesh Web]",
+                        "PROTECTED_HEADERS" => " [StreamMesh Proxy]",
+                        "MULTI_SOURCE" => " [StreamMesh Smart Router]",
+                        _ => ""
+                    };
                     groupTitle = $"{groupTitle}{groupSuffix}";
                 }
 
-                string streammeshRequired = (isYt || isMulti) ? "true" : "false";
-                string streamType = isYt ? "YOUTUBE" : (isMulti ? "MULTI_SOURCE" : "DIRECT");
+                string routerUrl = $"{scheme}://{host}/stream/{Uri.EscapeDataString(ch.Id)}";
+                string playbackUrl = routerUrl;
+                var vlcOpts = new List<string>();
 
-                // Playback URL: Direct internet URL or Universal Smart Router Endpoint
-                string playbackUrl;
                 if (isDirect)
                 {
-                    playbackUrl = ch.GetOrderedUrlList().FirstOrDefault() ?? ch.GetUrlList().FirstOrDefault() ?? ch.Url;
-                    if (string.IsNullOrWhiteSpace(playbackUrl))
+                    string rawCandidate = ch.GetOrderedUrlList().FirstOrDefault() ?? ch.GetUrlList().FirstOrDefault() ?? ch.Url;
+                    var (cleanUrl, pipeHeaders) = HlsProxyEngine.ExtractHeadersFromUrl(rawCandidate);
+                    bool isDirectHttp = Uri.TryCreate(cleanUrl, UriKind.Absolute, out var parsedDirect) &&
+                                        (string.Equals(parsedDirect.Scheme, "http", StringComparison.OrdinalIgnoreCase) ||
+                                         string.Equals(parsedDirect.Scheme, "https", StringComparison.OrdinalIgnoreCase));
+
+                    if (isDirectHttp && !requiresRouter)
                     {
-                        playbackUrl = $"http://{host}/stream/{ch.Id}";
+                        playbackUrl = cleanUrl;
+                    }
+                    else if (isDirectHttp && (streamType == "PROTECTED_HEADERS" || streamType == "MULTI_SOURCE"))
+                    {
+                        playbackUrl = cleanUrl;
+                        string? ua = !string.IsNullOrWhiteSpace(ch.HttpUserAgent) ? ch.HttpUserAgent : (pipeHeaders.TryGetValue("User-Agent", out var pUa) ? pUa : null);
+                        string? refH = !string.IsNullOrWhiteSpace(ch.HttpReferer) ? ch.HttpReferer : (pipeHeaders.TryGetValue("Referer", out var pRef) ? pRef : null);
+                        if (!string.IsNullOrWhiteSpace(ua)) vlcOpts.Add($"#EXTVLCOPT:http-user-agent={SanitizeTitle(ua)}");
+                        if (!string.IsNullOrWhiteSpace(refH)) vlcOpts.Add($"#EXTVLCOPT:http-referrer={SanitizeTitle(refH)}");
+                    }
+                    else
+                    {
+                        // Non-HTTP special sources (acestream://, stalker://, geil://, webstream://, youtube) cannot play directly on VLC/TV without router
+                        playbackUrl = routerUrl;
                     }
                 }
-                else
+
+                string safeLogo = SanitizeHttpLogoUrl(ch.PrimaryLogoUrl);
+                string primaryEpgId = GetPrimaryEpgId(ch);
+                string reqFlag = requiresRouter ? "true" : "false";
+
+                sb.AppendLine($"#EXTINF:-1 tvg-id=\"{SanitizeAttr(primaryEpgId)}\" tvg-name=\"{SanitizeAttr(ch.PrimaryName)}\" tvg-logo=\"{SanitizeAttr(safeLogo)}\" group-title=\"{SanitizeAttr(groupTitle)}\" streammesh-required=\"{reqFlag}\" streammesh-type=\"{SanitizeAttr(streamType)}\",{SanitizeTitle(ch.PrimaryName)}");
+                foreach (var opt in vlcOpts)
                 {
-                    playbackUrl = $"http://{host}/stream/{ch.Id}";
+                    sb.AppendLine(opt);
                 }
-
-                static string SanitizeAttr(string? s) => (s ?? "").Replace("\"", "'").Replace("\r", "").Replace("\n", "").Trim();
-                static string SanitizeTitle(string? s) => (s ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
-
-                sb.AppendLine($"#EXTINF:-1 tvg-id=\"{SanitizeAttr(ch.EpgId)}\" tvg-name=\"{SanitizeAttr(ch.PrimaryName)}\" tvg-logo=\"{SanitizeAttr(ch.PrimaryLogoUrl)}\" group-title=\"{SanitizeAttr(groupTitle)}\" streammesh-required=\"{streammeshRequired}\" streammesh-type=\"{SanitizeAttr(streamType)}\",{SanitizeTitle(ch.PrimaryName)}");
                 sb.AppendLine(playbackUrl);
             }
 
@@ -1188,23 +1658,61 @@ namespace StreamMesh.Core.Network
         private async Task ServeChannelsJson(HttpListenerResponse res)
         {
             var channels = await _db.GetLightweightChannelsAsync();
-            var payload = channels.Select(c => new
+            var payload = channels.Select(c =>
             {
-                c.Id,
-                Name = c.PrimaryName,
-                c.GroupTitle,
-                c.Category,
-                c.Language,
-                c.SourceType,
-                SourcesCount = c.SourcesCount,
-                LogoUrl = c.PrimaryLogoUrl,
-                Url = c.PrimaryUrl ?? c.Url,
-                StreamUrl = $"/stream/{c.Id}",
-                IsStreamMeshRequired = string.Equals(c.SourceType, "YOUTUBE", StringComparison.OrdinalIgnoreCase) ||
-                                       c.SourcesCount > 1
+                var (requiresRouter, routerType) = ClassifyStreamRouterRequirement(c);
+                var safeLogo = SanitizeHttpLogoUrl(c.PrimaryLogoUrl, c.Id);
+                var safeBackdrop = SanitizeHttpLogoUrl(c.BackdropUrl);
+                var orderedUrls = c.GetOrderedUrlList();
+                var cleanRawUrl = HlsProxyEngine.ExtractHeadersFromUrl(c.PrimaryUrl ?? c.Url).Item1;
+
+                return new
+                {
+                    c.Id,
+                    Name = c.PrimaryName,
+                    c.GroupTitle,
+                    c.Category,
+                    c.Language,
+                    c.SourceType,
+                    SourcesCount = c.SourcesCount,
+                    LogoUrl = safeLogo,
+                    BackdropUrl = safeBackdrop,
+                    Url = cleanRawUrl,
+                    StreamUrl = $"/stream/{Uri.EscapeDataString(c.Id)}",
+                    IsStreamMeshRequired = requiresRouter,
+                    RouterType = routerType,
+                    HasCustomHeaders = HasCustomHttpHeaders(c),
+                    EpgId = GetPrimaryEpgId(c),
+                    CurrentEpgTitle = c.CurrentEpgTitle == "Yükleniyor..." ? "" : c.CurrentEpgTitle,
+                    CurrentEpgTime = c.CurrentEpgTime == "--:--" ? "" : c.CurrentEpgTime,
+                    c.Overview,
+                    ImdbRating = c.ImdbRating,
+                    c.ReleaseYear,
+                    c.Cast,
+                    c.LastPositionMs,
+                    c.PersonalWatchCount,
+                    c.IsFavorite,
+                    c.IsLocked,
+                    c.IsVerified,
+                    c.SeasonNumber,
+                    c.EpisodeNumber,
+                    c.SeriesBaseName,
+                    SourceLabels = orderedUrls.Select((_, idx) => $"Kaynak {idx + 1}").ToList()
+                };
             });
 
             await WriteJsonAsync(res, payload);
+        }
+
+        private async Task ServeChannelsSignatureJson(HttpListenerResponse res)
+        {
+            var (count, maxAddedDate, signature) = await _db.GetChannelsSignatureAsync();
+            await WriteJsonAsync(res, new
+            {
+                count,
+                maxAddedDate,
+                signature
+            });
         }
 
         private static string? _cachedHtmlPath = null;
@@ -1252,6 +1760,8 @@ namespace StreamMesh.Core.Network
                 {
                     byte[] buffer = await File.ReadAllBytesAsync(filePath);
                     res.ContentType = "text/html; charset=utf-8";
+                    res.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+                    res.Headers["Pragma"] = "no-cache";
                     res.StatusCode = 200;
                     res.ContentLength64 = buffer.Length;
                     await res.OutputStream.WriteAsync(buffer, 0, buffer.Length);
@@ -1552,8 +2062,12 @@ namespace StreamMesh.Core.Network
             }
 
             var channels = (await _db.GetLightweightChannelsAsync())
-                .Where(c => string.Equals(c.Category, "TV", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(c.Category))
-                .Take(200)
+                .Where(c => string.Equals(c.Category, "TV", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(c.Category, "Canlı TV", StringComparison.OrdinalIgnoreCase) ||
+                            string.IsNullOrWhiteSpace(c.Category))
+                .OrderByDescending(c => c.IsFavorite)
+                .ThenByDescending(c => c.PersonalWatchCount)
+                .Take(350)
                 .ToList();
 
             var programs = await _db.GetEpgProgramsInRangeAsync(now.AddHours(-3), now.AddHours(9));
@@ -1623,6 +2137,39 @@ namespace StreamMesh.Core.Network
             string q = req.QueryString["q"] ?? "";
             var results = await LogoSearchEngine.SearchLogosAsync(q);
             await WriteJsonAsync(res, results);
+        }
+
+        private async Task ServeApiChannelLogoAsync(HttpListenerRequest req, HttpListenerResponse res)
+        {
+            string id = req.QueryString["id"] ?? "";
+            if (string.IsNullOrWhiteSpace(id))
+            {
+                res.StatusCode = 400;
+                return;
+            }
+
+            var ch = await _db.GetChannelByIdAsync(id);
+            if (ch == null || !IsAllowedLocalLogoFile(ch.PrimaryLogoUrl, out string fullPath))
+            {
+                res.StatusCode = 404;
+                return;
+            }
+
+            string ext = Path.GetExtension(fullPath).ToLowerInvariant();
+            res.ContentType = ext switch
+            {
+                ".png" => "image/png",
+                ".jpg" or ".jpeg" => "image/jpeg",
+                ".webp" => "image/webp",
+                ".svg" => "image/svg+xml",
+                ".ico" => "image/x-icon",
+                _ => "application/octet-stream"
+            };
+            res.Headers.Add("Cache-Control", "public, max-age=3600");
+            byte[] bytes = await File.ReadAllBytesAsync(fullPath);
+            res.StatusCode = 200;
+            res.ContentLength64 = bytes.Length;
+            await res.OutputStream.WriteAsync(bytes, 0, bytes.Length);
         }
 
         private async Task ServeApiChannelsSearch(HttpListenerRequest req, HttpListenerResponse res)
@@ -1748,6 +2295,41 @@ namespace StreamMesh.Core.Network
             await WriteJsonAsync(res, new { success = true, plugin = SerializePlugin(plugin) });
         }
 
+        private static (bool ok, string value, string error) ValidatePluginSetting(PluginSettingItem target, string rawVal)
+        {
+            string val = (rawVal ?? "").Trim();
+            if (target.Type == PluginSettingType.Boolean)
+            {
+                string low = val.ToLowerInvariant();
+                if (low != "true" && low != "false")
+                    return (false, "", $"'{target.Label}' için geçerli bir mantıksal değer (true/false) gerekli.");
+                return (true, low, "");
+            }
+            if (target.Type == PluginSettingType.Number)
+            {
+                if (!int.TryParse(val, out int num))
+                    return (false, "", $"'{target.Label}' geçerli bir tam sayı olmalıdır.");
+                if (target.Key.EndsWith("Port", StringComparison.OrdinalIgnoreCase) && (num < 1 || num > 65535))
+                    return (false, "", $"'{target.Label}' 1 ile 65535 arasında olmalıdır.");
+                if (!target.Key.EndsWith("Port", StringComparison.OrdinalIgnoreCase) && num < 0)
+                    return (false, "", $"'{target.Label}' negatif olamaz.");
+                return (true, num.ToString(), "");
+            }
+            if (target.Type == PluginSettingType.Select && target.Options != null && target.Options.Count > 0)
+            {
+                if (!target.Options.Contains(val))
+                    return (false, "", $"'{target.Label}' için geçersiz seçenek.");
+                return (true, val, "");
+            }
+            if (string.Equals(target.Key, "ParentalPin", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrEmpty(val) &&
+                !System.Text.RegularExpressions.Regex.IsMatch(val, @"^\d{4}$"))
+            {
+                return (false, "", "Güvenlik PIN kodu 4 haneli rakamlardan oluşmalıdır.");
+            }
+            return (true, val.Length > 512 ? val.Substring(0, 512) : val, "");
+        }
+
         private async Task HandlePluginSettings(HttpListenerRequest req, HttpListenerResponse res)
         {
             Newtonsoft.Json.Linq.JObject? body;
@@ -1771,22 +2353,207 @@ namespace StreamMesh.Core.Network
 
             if (body?["settings"] is Newtonsoft.Json.Linq.JArray settingsArr)
             {
+                var pending = new List<(PluginSettingItem Target, string Value)>();
                 foreach (var item in settingsArr)
                 {
                     string key = item["key"]?.ToString() ?? "";
                     string val = item["value"]?.ToString() ?? "";
                     var target = plugin.Settings.FirstOrDefault(s => string.Equals(s.Key, key, StringComparison.OrdinalIgnoreCase));
-                    if (target != null)
+                    if (target == null) continue;
+                    if (target.Type == PluginSettingType.Password && val == "****")
+                        continue;
+
+                    var check = ValidatePluginSetting(target, val);
+                    if (!check.ok)
                     {
-                        if (target.Type == PluginSettingType.Password && val == "****")
-                            continue;
-                        target.Value = val;
+                        await WriteJsonAsync(res, new { error = check.error }, statusCode: 400);
+                        return;
                     }
+                    pending.Add((target, check.value));
+                }
+
+                foreach (var (target, value) in pending)
+                {
+                    target.Value = value;
                 }
                 PluginManager.Instance.SavePluginSettings(plugin);
             }
 
             await WriteJsonAsync(res, new { success = true, message = "Ayarlar kaydedildi", plugin = SerializePlugin(plugin) });
+        }
+
+        private async Task HandlePinVerify(HttpListenerRequest req, HttpListenerResponse res)
+        {
+            Newtonsoft.Json.Linq.JObject? body;
+            try
+            {
+                body = await ReadJsonRequestAsync(req);
+            }
+            catch (Newtonsoft.Json.JsonException)
+            {
+                await WriteJsonAsync(res, new { error = "Geçersiz JSON verisi" }, statusCode: 400);
+                return;
+            }
+
+            string enteredPin = body?["pin"]?.ToString() ?? "";
+            var auth = PluginManager.Instance.GetPluginById("user_auth") as UserAuthPlugin;
+            bool pinEnabled = auth != null && auth.IsEnabled && auth.GetBool("EnableParentalPin");
+            bool ok = !pinEnabled || auth!.VerifyPin(enteredPin);
+            await WriteJsonAsync(res, new { valid = ok, pinRequired = pinEnabled }, statusCode: ok ? 200 : 403);
+        }
+
+        private async Task HandleFavoriteToggle(HttpListenerRequest req, HttpListenerResponse res)
+        {
+            Newtonsoft.Json.Linq.JObject? body;
+            try
+            {
+                body = await ReadJsonRequestAsync(req);
+            }
+            catch (Newtonsoft.Json.JsonException)
+            {
+                await WriteJsonAsync(res, new { error = "Geçersiz JSON verisi" }, statusCode: 400);
+                return;
+            }
+
+            string id = body?["id"]?.ToString() ?? "";
+            var ch = await _db.GetChannelByIdAsync(id);
+            if (ch == null)
+            {
+                await WriteJsonAsync(res, new { error = "Kanal bulunamadı" }, statusCode: 404);
+                return;
+            }
+
+            bool nextState = body?["isFavorite"] != null && bool.TryParse(body["isFavorite"]!.ToString(), out bool parsedFav)
+                ? parsedFav
+                : !ch.IsFavorite;
+
+            bool updated = await _db.UpdateChannelFavoriteAsync(id, nextState);
+            await WriteJsonAsync(res, new { success = updated, id, isFavorite = nextState });
+        }
+
+        private async Task HandleWatchProgress(HttpListenerRequest req, HttpListenerResponse res)
+        {
+            Newtonsoft.Json.Linq.JObject? body;
+            try
+            {
+                body = await ReadJsonRequestAsync(req);
+            }
+            catch (Newtonsoft.Json.JsonException)
+            {
+                await WriteJsonAsync(res, new { error = "Geçersiz JSON verisi" }, statusCode: 400);
+                return;
+            }
+
+            string id = body?["id"]?.ToString() ?? "";
+            long posMs = 0;
+            if (body?["positionMs"] != null && long.TryParse(body["positionMs"]!.ToString(), out long parsedPos))
+            {
+                posMs = Math.Max(0, parsedPos);
+            }
+
+            bool updated = await _db.UpdateChannelPositionAsync(id, posMs);
+            await WriteJsonAsync(res, new { success = updated, id, lastPositionMs = posMs }, statusCode: updated ? 200 : 404);
+        }
+
+        private async Task<HlsSessionInfo?> FindDvrSessionAsync(string? channelId, string? infohash)
+        {
+            if (!string.IsNullOrWhiteSpace(infohash))
+            {
+                string hash = infohash.Replace("acestream://", "", StringComparison.OrdinalIgnoreCase).Trim().ToLowerInvariant();
+                if (System.Text.RegularExpressions.Regex.IsMatch(hash, "^[a-f0-9]{40}$"))
+                {
+                    var aceSession = HlsProxyEngine.Instance.GetSession($"ace_{hash}");
+                    if (aceSession != null) return aceSession;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(channelId))
+            {
+                var ch = await _db.GetChannelByIdAsync(channelId.Trim());
+                if (ch != null)
+                {
+                    string aceHash = AceEngine.Instance.ExtractAceId(ch.Url);
+                    if (!string.IsNullOrEmpty(aceHash))
+                    {
+                        var aceSession = HlsProxyEngine.Instance.GetSession($"ace_{aceHash.ToLowerInvariant()}");
+                        if (aceSession != null) return aceSession;
+                    }
+
+                    foreach (var rawUrl in ch.GetUrlList())
+                    {
+                        var s = HlsProxyEngine.Instance.GetSession(rawUrl);
+                        if (s != null) return s;
+                    }
+
+                    var byUrl = HlsProxyEngine.Instance.GetSession(ch.Url);
+                    if (byUrl != null) return byUrl;
+                }
+            }
+
+            return null;
+        }
+
+        private async Task ServeApiDvrStatusAsync(HttpListenerRequest req, HttpListenerResponse res)
+        {
+            string? id = req.QueryString["id"];
+            string? infohash = req.QueryString["infohash"];
+            var session = await FindDvrSessionAsync(id, infohash);
+            if (session == null)
+            {
+                await WriteJsonAsync(res, new
+                {
+                    active = false,
+                    hasDvrWindow = false,
+                    isLive = true,
+                    isPaused = false,
+                    earliestSec = 0,
+                    latestSec = 0,
+                    windowSec = 0
+                });
+                return;
+            }
+
+            var (earliestSec, latestSec) = HlsProxyEngine.Instance.GetSeekableWindowSeconds(session);
+            await WriteJsonAsync(res, new
+            {
+                active = true,
+                sessionId = session.SessionId,
+                isLive = session.IsLive,
+                isPaused = session.IsPaused,
+                hasDvrWindow = session.HasDvrWindow || (latestSec - earliestSec >= 20),
+                earliestSec = Math.Round(earliestSec, 1),
+                latestSec = Math.Round(latestSec, 1),
+                windowSec = Math.Round(Math.Max(0, latestSec - earliestSec), 1),
+                totalDurationSec = Math.Round(session.TotalDurationSeconds, 1)
+            });
+        }
+
+        private async Task HandleApiDvrPauseAsync(HttpListenerRequest req, HttpListenerResponse res)
+        {
+            Newtonsoft.Json.Linq.JObject? body;
+            try
+            {
+                body = await ReadJsonRequestAsync(req);
+            }
+            catch (Newtonsoft.Json.JsonException)
+            {
+                await WriteJsonAsync(res, new { error = "Geçersiz JSON verisi" }, statusCode: 400);
+                return;
+            }
+
+            string? id = body?["id"]?.ToString();
+            string? infohash = body?["infohash"]?.ToString();
+            bool paused = body?["paused"]?.ToObject<bool>() ?? false;
+
+            var session = await FindDvrSessionAsync(id, infohash);
+            if (session == null)
+            {
+                await WriteJsonAsync(res, new { success = false, active = false });
+                return;
+            }
+
+            HlsProxyEngine.Instance.SetSessionPaused(session, paused);
+            await WriteJsonAsync(res, new { success = true, active = true, isPaused = session.IsPaused });
         }
 
         private static string MapWebPluginAction(string pluginId, string requestedAction)
@@ -1891,6 +2658,12 @@ namespace StreamMesh.Core.Network
                 ".ico" => "image/x-icon",
                 _ => "application/octet-stream"
             };
+
+            if (ext == ".html" || ext == ".js" || ext == ".css")
+            {
+                res.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+                res.Headers["Pragma"] = "no-cache";
+            }
 
             byte[] bytes = await File.ReadAllBytesAsync(fullPath);
             res.StatusCode = 200;

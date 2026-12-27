@@ -1,158 +1,224 @@
-import { PAGE_SIZE, FALLBACK_B64 } from './constants.js';
-import { appState } from './state.js';
-import { getFilteredItems } from './categoryFilter.js';
-import { escapeHtml } from './ui.js';
-import { toggleFavorite } from './favorites.js';
+// StreamMesh Paginated Channel Grid & Series Grouping Renderer
 
-/**
- * Renders the channel cards for the current page and active filters.
- */
+import { PAGE_SIZE } from './constants.js';
+import { state } from './state.js';
+import { createLogoElement, formatDurationMs } from './ui.js';
+import { playMedia } from './player.js';
+import { openSeriesGroup } from './categoryFilter.js';
+
+function buildSeriesCards(channels) {
+    const groups = new Map();
+    for (const ch of channels) {
+        const key = ch.seriesBaseName || ch.name;
+        if (!groups.has(key)) {
+            groups.set(key, {
+                title: key,
+                logo: ch.logo,
+                group: ch.group,
+                seasons: new Set(),
+                episodes: [],
+                isLocked: false
+            });
+        }
+        const entry = groups.get(key);
+        if (!entry.logo && ch.logo) entry.logo = ch.logo;
+        if (ch.seasonNumber > 0) entry.seasons.add(ch.seasonNumber);
+        if (ch.isLocked) entry.isLocked = true;
+        entry.episodes.push(ch);
+    }
+    return Array.from(groups.values());
+}
+
 export function renderChannelList() {
-    const container = document.getElementById('mediaList');
-    if (!container) return;
+    const grid = document.getElementById('channelGrid');
+    const pagination = document.getElementById('paginationBar');
+    const indicator = document.getElementById('pageIndicator');
+    const prevBtn = document.getElementById('btnPrevPage');
+    const nextBtn = document.getElementById('btnNextPage');
+    const viewCountLabel = document.getElementById('viewCountLabel');
+    const metaText = document.getElementById('catalogMetaText');
 
-    const filtered = getFilteredItems();
-    const totalCount = filtered.length;
-    const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
+    if (!grid) return;
+    grid.innerHTML = '';
 
-    if (appState.currentPage > totalPages) appState.currentPage = totalPages;
-    if (appState.currentPage < 1) appState.currentPage = 1;
+    const isSeriesOverview = state.currentTab === 'Diziler' && !state.selectedSeries && !state.searchQuery.trim();
+    const items = isSeriesOverview ? buildSeriesCards(state.filteredChannels) : state.filteredChannels;
 
-    const startIndex = (appState.currentPage - 1) * PAGE_SIZE;
-    const pageItems = filtered.slice(startIndex, startIndex + PAGE_SIZE);
+    const totalItems = items.length;
+    const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
+    if (state.currentPage > totalPages) state.currentPage = totalPages;
+    if (state.currentPage < 1) state.currentPage = 1;
 
-    if (appState.focusedDpadIndex >= pageItems.length) {
-        appState.focusedDpadIndex = 0;
+    if (viewCountLabel) {
+        viewCountLabel.textContent = isSeriesOverview ? `${totalItems} dizi` : `${totalItems} içerik`;
+    }
+    if (metaText) {
+        metaText.textContent = totalItems > 0 ? `Sayfa ${state.currentPage} / ${totalPages}` : '';
     }
 
-    const rangeStart = totalCount > 0 ? startIndex + 1 : 0;
-    const rangeEnd = Math.min(startIndex + PAGE_SIZE, totalCount);
-
-    const itemLbl = document.getElementById('itemCountLabel');
-    const pageCountLbl = document.getElementById('pageCountLabel');
-    const pageInd = document.getElementById('pageIndicator');
-    const prevBtn = document.getElementById('prevBtn');
-    const nextBtn = document.getElementById('nextBtn');
-
-    if (itemLbl) itemLbl.innerText = `${totalCount} İçerik (${rangeStart}–${rangeEnd})`;
-    if (pageCountLbl) pageCountLbl.innerText = `Sayfa ${appState.currentPage} / ${totalPages}`;
-    if (pageInd) pageInd.innerText = `${appState.currentPage} / ${totalPages}`;
-
-    if (prevBtn) prevBtn.disabled = (appState.currentPage <= 1);
-    if (nextBtn) nextBtn.disabled = (appState.currentPage >= totalPages);
-
-    container.innerHTML = '';
-
-    if (pageItems.length === 0) {
+    if (totalItems === 0) {
         const empty = document.createElement('div');
-        empty.style.padding = '36px 16px';
-        empty.style.textAlign = 'center';
-        empty.style.color = 'var(--text-muted)';
-        empty.style.fontSize = '13px';
-        if (appState.currentTab === 'FAVORİLER') {
-            empty.innerHTML = 'Henüz favori içerik eklenmedi.<br>Kartlardaki yıldız ikonuna (☆) dokunarak ekleyebilirsiniz.';
-        } else if (appState.currentTab === 'DEVAM_ET') {
-            empty.innerHTML = 'Henüz izleme geçmişiniz bulunmuyor.<br>Bir kanal, film veya dizi açtığınızda burada görünecektir.';
+        empty.className = 'empty-state';
+        const title = document.createElement('strong');
+        const desc = document.createElement('span');
+
+        if (state.searchQuery.trim()) {
+            title.textContent = 'Aramanızla eşleşen içerik bulunamadı';
+            desc.textContent = 'Farklı bir anahtar kelime deneyin veya arama kutusunu temizleyin.';
+        } else if (state.currentTab === 'FAVORİLER') {
+            title.textContent = 'Henüz favori eklenmedi';
+            desc.textContent = 'Oynatıcıdaki yıldız simgesine tıklayarak kanalları buraya kaydedebilirsiniz.';
+        } else if (state.currentTab === 'DEVAM_ET') {
+            title.textContent = 'Kayıtlı izleme geçmişi yok';
+            desc.textContent = 'İzlediğiniz film veya dizi bölümleri burada otomatik görünür.';
+        } else if (state.currentTab === 'Radyo') {
+            title.textContent = 'Radyo kanalı bulunamadı';
+            desc.textContent = 'Masaüstü StreamMesh uygulamasında Radyo kategorisindeki akışlar burada listelenir.';
+        } else if (state.currentTab === 'Kamera') {
+            title.textContent = 'Kamera yayını bulunamadı';
+            desc.textContent = 'Masaüstü StreamMesh uygulamasında Kamera kategorisindeki canlı akışlar burada listelenir.';
         } else {
-            empty.innerHTML = 'Arama kriterlerine uygun içerik bulunamadı.';
+            title.textContent = 'Bu kategoride içerik yok';
+            desc.textContent = 'Başka bir kategori seçebilir veya M3U listenizi güncelleyebilirsiniz.';
         }
-        container.appendChild(empty);
+
+        empty.appendChild(title);
+        empty.appendChild(desc);
+        grid.appendChild(empty);
+        pagination?.classList.add('hidden');
         return;
     }
 
-    const fragment = document.createDocumentFragment();
-    pageItems.forEach((ch) => {
-        const isActive = appState.activeChannel && appState.activeChannel.id === ch.id;
-        const isFav = appState.favoritesSet.has(ch.id);
-        const watchInfo = appState.continueWatchingMap.get(ch.id);
-        const resumeSec = watchInfo && !ch.isLive && watchInfo.lastTimeSec > 5 ? Math.floor(watchInfo.lastTimeSec) : 0;
-        const logoSrc = ch.logo && ch.logo.trim() !== '' ? ch.logo : FALLBACK_B64;
+    const start = (state.currentPage - 1) * PAGE_SIZE;
+    const pageItems = items.slice(start, start + PAGE_SIZE);
 
-        const card = document.createElement('div');
-        card.className = 'media-card' + (isActive ? ' active' : '');
-        card.tabIndex = 0; // Accessible for TV Box D-Pad focus
-        card.setAttribute('data-nav', 'card');
-        card.addEventListener('click', () => {
-            if (window.playMedia) window.playMedia(ch);
+    if (isSeriesOverview) {
+        pageItems.forEach((series) => {
+            const card = document.createElement('button');
+            card.type = 'button';
+            card.className = 'channel-card';
+            card.addEventListener('click', () => openSeriesGroup(series.title));
+
+            const logoWrap = document.createElement('div');
+            logoWrap.className = 'card-logo';
+            logoWrap.appendChild(createLogoElement(series.title, series.logo));
+
+            const body = document.createElement('div');
+            body.className = 'card-body';
+
+            const titleRow = document.createElement('div');
+            titleRow.className = 'card-title-row';
+            const titleEl = document.createElement('span');
+            titleEl.className = 'card-title';
+            titleEl.textContent = series.title;
+            titleRow.appendChild(titleEl);
+            if (series.isLocked) {
+                const lockEl = document.createElement('span');
+                lockEl.className = 'card-lock';
+                lockEl.textContent = 'Kilitli';
+                titleRow.appendChild(lockEl);
+            }
+
+            const epCountText = `${series.episodes.length} bölüm`;
+            const seasonText = series.seasons.size > 0 ? `${series.seasons.size} sezon · ` : '';
+            const epgEl = document.createElement('span');
+            epgEl.className = 'card-epg';
+            epgEl.textContent = `${seasonText}${epCountText}`;
+
+            const metaEl = document.createElement('span');
+            metaEl.className = 'card-meta';
+            metaEl.textContent = series.group || 'Dizi';
+
+            body.append(titleRow, epgEl, metaEl);
+            card.append(logoWrap, body);
+            grid.appendChild(card);
         });
+    } else {
+        pageItems.forEach((ch) => {
+            const card = document.createElement('button');
+            card.type = 'button';
+            const isActive = state.activeChannel?.id === ch.id;
+            card.className = `channel-card${isActive ? ' active' : ''}`;
+            card.setAttribute('data-channel-id', ch.id);
+            card.addEventListener('click', () => playMedia(ch));
 
-        let badgeTypeClass = 'type-direct';
-        let badgeText = ch.sourceType;
-        if (ch.sourceType === 'ACESTREAM') {
-            badgeTypeClass = 'type-ace';
-            badgeText = 'AceStream P2P';
-        } else if (ch.category === 'Filmler' || ch.category === 'Diziler') {
-            badgeTypeClass = 'type-vod';
-            badgeText = 'VOD';
-        }
+            const logoWrap = document.createElement('div');
+            logoWrap.className = 'card-logo';
+            logoWrap.appendChild(createLogoElement(ch.name, ch.logo));
 
-        const safeName = escapeHtml(ch.name);
-        const safeGroup = escapeHtml(ch.group || ch.category);
-        const safeQuality = escapeHtml(ch.quality);
-        const safeBadgeText = escapeHtml(badgeText);
-        const safeEpg = ch.epg
-            ? `🔴 ${escapeHtml(ch.epg)}${ch.epgTime ? ' (' + escapeHtml(ch.epgTime) + ')' : ''}`
-            : 'Canlı Yayın Akışı';
-        const resumeBadgeHtml = resumeSec > 0
-            ? `<span class="resume-badge">⏯ ${Math.floor(resumeSec / 60)}dk</span>`
-            : '';
+            const body = document.createElement('div');
+            body.className = 'card-body';
 
-        card.innerHTML = `
-            <div class="card-thumb-wrap">
-                <img src="${escapeHtml(logoSrc)}" alt="${safeName}" loading="lazy" referrerpolicy="no-referrer">
-            </div>
-            <div class="card-body">
-                <div class="card-top">
-                    <span class="card-name">${safeName}</span>
-                    ${resumeBadgeHtml}
-                    <button type="button" class="card-fav-btn ${isFav ? 'is-fav' : ''}" title="Favori">
-                        ${isFav ? '★' : '☆'}
-                    </button>
-                </div>
-                <div class="card-sub">
-                    <span class="type-tag ${badgeTypeClass}">${safeBadgeText}</span>
-                    <span>•</span>
-                    <span>${safeGroup}</span>
-                    <span>•</span>
-                    <span>${safeQuality}</span>
-                </div>
-                <div class="card-epg">${safeEpg}</div>
-            </div>
-        `;
+            const titleRow = document.createElement('div');
+            titleRow.className = 'card-title-row';
 
-        const imgEl = card.querySelector('img');
-        if (imgEl) {
-            imgEl.addEventListener('error', () => {
-                if (imgEl.src !== FALLBACK_B64) {
-                    imgEl.src = FALLBACK_B64;
-                }
-            });
-        }
+            const titleEl = document.createElement('span');
+            titleEl.className = 'card-title';
+            titleEl.textContent = ch.name;
+            titleRow.appendChild(titleEl);
 
-        const favBtn = card.querySelector('.card-fav-btn');
-        if (favBtn) {
-            favBtn.addEventListener('click', (event) => {
-                toggleFavorite(ch.id, event);
-            });
-        }
+            if (ch.isLocked && !state.unlockedAllLocked) {
+                const lockEl = document.createElement('span');
+                lockEl.className = 'card-lock';
+                lockEl.textContent = 'PIN';
+                titleRow.appendChild(lockEl);
+            }
+            if (state.favorites.has(ch.id)) {
+                const favEl = document.createElement('span');
+                favEl.className = 'card-fav';
+                favEl.textContent = '★';
+                favEl.setAttribute('aria-label', 'Favori');
+                titleRow.appendChild(favEl);
+            }
 
-        fragment.appendChild(card);
-    });
-    container.appendChild(fragment);
+            const batchEpg = state.epgBatch[ch.id];
+            const epgTitle = batchEpg?.title || ch.epg || (ch.isLive ? 'Canlı Yayın' : ch.group);
+            const epgEl = document.createElement('span');
+            epgEl.className = 'card-epg';
+            epgEl.textContent = epgTitle;
+
+            const metaParts = [ch.group || ch.category];
+            if (ch.quality) metaParts.push(ch.quality);
+            if (ch.sourcesCount > 1) metaParts.push(`${ch.sourcesCount} kaynak`);
+            if (ch.routerType === 'ACESTREAM') metaParts.push('P2P');
+            if (ch.imdbRating) metaParts.push(`IMDb ${ch.imdbRating}`);
+            if (ch.releaseYear) metaParts.push(ch.releaseYear);
+            const savedPos = state.watchPositions[ch.id];
+            if (savedPos?.posMs > 0) metaParts.push(`Kaldığın yer: ${formatDurationMs(savedPos.posMs)}`);
+
+            const metaEl = document.createElement('span');
+            metaEl.className = 'card-meta';
+            metaEl.textContent = metaParts.join(' · ');
+
+            body.append(titleRow, epgEl, metaEl);
+
+            if (savedPos?.durationMs > 0 && savedPos?.posMs > 0) {
+                const pct = Math.min(100, Math.round((savedPos.posMs / savedPos.durationMs) * 100));
+                const prog = document.createElement('div');
+                prog.className = 'card-progress-line';
+                const fill = document.createElement('span');
+                fill.style.width = `${pct}%`;
+                prog.appendChild(fill);
+                body.appendChild(prog);
+            }
+
+            card.append(logoWrap, body);
+            grid.appendChild(card);
+        });
+    }
+
+    if (pagination) {
+        pagination.classList.toggle('hidden', totalPages <= 1);
+    }
+    if (indicator) {
+        indicator.textContent = `${state.currentPage} / ${totalPages}`;
+    }
+    if (prevBtn) prevBtn.disabled = state.currentPage <= 1;
+    if (nextBtn) nextBtn.disabled = state.currentPage >= totalPages;
 }
 
-/**
- * Changes channel page by delta (-1 or +1).
- */
 export function changePage(delta) {
-    const filtered = getFilteredItems();
-    const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-    const newPage = appState.currentPage + delta;
-    if (newPage >= 1 && newPage <= totalPages) {
-        appState.currentPage = newPage;
-        appState.focusedDpadIndex = 0;
-        renderChannelList();
-        const mediaList = document.getElementById('mediaList');
-        if (mediaList) mediaList.scrollTop = 0;
-    }
+    state.currentPage += delta;
+    renderChannelList();
+    document.getElementById('catalogSection')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }

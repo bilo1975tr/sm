@@ -1,131 +1,105 @@
-import { FALLBACK_B64 } from './constants.js';
-import { appState } from './state.js';
-import { escapeHtml, showToast } from './ui.js';
+// StreamMesh Live EPG Timeline Guide Modal
+
+import { state } from './state.js';
+import { openModal, closeModal, createLogoElement } from './ui.js';
 import { playMedia } from './player.js';
 
-let cachedGuideItems = [];
-let cachedGuideAt = 0;
-const EPG_CACHE_TTL_MS = 60000;
-
-export async function openEpgGuideModal(forceRefresh = false) {
-    const modal = document.getElementById('epgGuideModal');
+export async function openEpgGuideModal() {
+    openModal('epgModal');
     const body = document.getElementById('epgGuideBody');
-    const subtitle = document.getElementById('epgGuideSubtitle');
-    if (!modal || !body) return;
-
-    modal.style.display = 'flex';
-
-    if (!forceRefresh && cachedGuideItems.length > 0 && (Date.now() - cachedGuideAt) < EPG_CACHE_TTL_MS) {
-        if (subtitle) {
-            subtitle.innerText = `${cachedGuideItems.length} kanal için güncel ve sıradaki program akışı`;
-        }
-        filterEpgGuide();
-        return;
+    if (body) {
+        body.innerHTML = '<div class="empty-state"><strong>Yayın akışı yükleniyor…</strong></div>';
     }
 
-    body.innerHTML = '<div style="color:var(--text-muted); text-align:center; padding:40px 20px;">Yayın rehberi yükleniyor...</div>';
-
     try {
-        const res = await fetch('/api/epg/guide');
-        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const res = await fetch('/api/epg/guide', { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
-
-        if (data.disabled) {
-            cachedGuideItems = [];
-            cachedGuideAt = 0;
-            body.innerHTML = '<div style="color:var(--warning); text-align:center; padding:40px 20px;">EPG Rehberi eklentisi (epg_guide) şu anda devre dışı. Eklentiler menüsünden etkinleştirebilirsiniz.</div>';
+        if (data?.disabled) {
+            state.epgGuideItems = [];
+            if (body) {
+                body.innerHTML = '<div class="empty-state"><strong>EPG rehberi devre dışı</strong><span>Eklentiler menüsünden etkinleştirebilirsiniz.</span></div>';
+            }
             return;
         }
-
-        cachedGuideItems = Array.isArray(data.items) ? data.items : [];
-        cachedGuideAt = Date.now();
-        if (subtitle) {
-            subtitle.innerText = `${cachedGuideItems.length} kanal için güncel ve sıradaki program akışı`;
+        state.epgGuideItems = Array.isArray(data?.items) ? data.items : [];
+        renderEpgGuideItems(document.getElementById('epgSearchInput')?.value || '');
+    } catch {
+        if (body) {
+            body.innerHTML = '<div class="empty-state"><strong>EPG verisi alınamadı</strong><span>Sunucu bağlantısını kontrol edin.</span></div>';
         }
-        filterEpgGuide();
-    } catch (err) {
-        console.warn('EPG guide load error:', err);
-        body.innerHTML = '<div style="color:var(--live-red); text-align:center; padding:40px 20px;">EPG rehberi yüklenemedi.</div>';
     }
 }
 
 export function closeEpgGuideModal() {
-    const modal = document.getElementById('epgGuideModal');
-    const searchInput = document.getElementById('epgGuideSearchInput');
-    if (searchInput) searchInput.value = '';
-    if (modal) modal.style.display = 'none';
+    closeModal('epgModal');
 }
 
-export function filterEpgGuide() {
-    const q = (document.getElementById('epgGuideSearchInput')?.value || '').trim().toLowerCase();
-    if (!q) {
-        renderGuideItems(cachedGuideItems);
-        return;
-    }
-    const filtered = cachedGuideItems.filter((item) =>
-        (item.name || '').toLowerCase().includes(q) ||
-        (item.group || '').toLowerCase().includes(q) ||
-        (item.currentTitle || '').toLowerCase().includes(q) ||
-        (item.nextTitle || '').toLowerCase().includes(q)
-    );
-    renderGuideItems(filtered);
-}
-
-function renderGuideItems(items) {
+export function renderEpgGuideItems(query = '') {
     const body = document.getElementById('epgGuideBody');
     if (!body) return;
     body.innerHTML = '';
 
-    if (!items || items.length === 0) {
-        body.innerHTML = '<div style="color:var(--text-muted); text-align:center; padding:40px 20px;">Eşleşen program akışı bulunamadı.</div>';
+    const q = String(query).trim().toLowerCase();
+    const list = q
+        ? state.epgGuideItems.filter((item) =>
+            `${item.name} ${item.group} ${item.currentTitle} ${item.nextTitle}`.toLowerCase().includes(q)
+        )
+        : state.epgGuideItems;
+
+    if (list.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-state';
+        empty.innerHTML = '<strong>Eşleşen program bulunamadı</strong><span>Farklı bir kanal veya program adı deneyin.</span>';
+        body.appendChild(empty);
         return;
     }
 
-    const fragment = document.createDocumentFragment();
-    items.forEach((item) => {
+    list.forEach((item) => {
         const row = document.createElement('div');
-        row.className = 'epg-guide-row';
+        row.className = 'epg-guide-item';
 
-        const logoSrc = item.logo && item.logo.trim() !== '' ? item.logo : FALLBACK_B64;
-        const safeName = escapeHtml(item.name || 'Kanal');
-        const safeGroup = escapeHtml(item.group || 'TV');
-        const safeCurrent = escapeHtml(item.currentTitle || 'Canlı Yayın');
-        const safeNext = escapeHtml(item.nextTitle || '--:--');
-        const safeTime = escapeHtml(item.currentTime || '--:--');
+        const left = document.createElement('div');
+        left.className = 'epg-guide-left';
 
-        row.innerHTML = `
-            <div class="epg-guide-channel">
-                <img src="${escapeHtml(logoSrc)}" alt="${safeName}" loading="lazy" referrerpolicy="no-referrer">
-                <div style="min-width:0;">
-                    <div style="color:#fff; font-weight:700; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${safeName}</div>
-                    <div style="color:var(--text-muted); font-size:11px;">${safeGroup}</div>
-                </div>
-            </div>
-            <div class="epg-guide-programs">
-                <div class="epg-guide-current">🔴 ${safeCurrent}</div>
-                <div class="epg-guide-next">Sonraki: ${safeNext}</div>
-            </div>
-            <div class="epg-guide-time">${safeTime}</div>
-        `;
+        const logoWrap = document.createElement('div');
+        logoWrap.className = 'card-logo';
+        logoWrap.appendChild(createLogoElement(item.name, item.logo));
 
-        const img = row.querySelector('img');
-        if (img) {
-            img.addEventListener('error', () => {
-                if (img.src !== FALLBACK_B64) img.src = FALLBACK_B64;
-            });
-        }
+        const info = document.createElement('div');
+        info.className = 'epg-guide-info';
 
-        row.addEventListener('click', () => {
-            const match = appState.allChannels.find((c) => c.id === item.id || c.name === item.name);
-            if (match) {
-                closeEpgGuideModal();
-                playMedia(match);
-            } else {
-                showToast(`${item.name} oynatma listesinde bulunamadı.`);
-            }
+        const nameEl = document.createElement('div');
+        nameEl.className = 'epg-guide-name';
+        nameEl.textContent = `${item.name} · ${item.group || 'Genel'}`;
+
+        const nowEl = document.createElement('div');
+        nowEl.className = 'epg-guide-now';
+        nowEl.textContent = `${item.currentTime && item.currentTime !== '--:--' ? item.currentTime + ' — ' : ''}${item.currentTitle || 'Canlı Yayın'}`;
+
+        const nextEl = document.createElement('div');
+        nextEl.className = 'epg-guide-next';
+        nextEl.textContent = item.nextTitle && item.nextTitle !== '--:--' ? `Sonra: ${item.nextTitle}` : '';
+
+        info.append(nameEl, nowEl);
+        if (nextEl.textContent) info.appendChild(nextEl);
+        left.append(logoWrap, info);
+
+        const playBtn = document.createElement('button');
+        playBtn.type = 'button';
+        playBtn.className = 'btn btn-primary small';
+        playBtn.textContent = 'İzle';
+        playBtn.addEventListener('click', () => {
+            const matched = state.allChannels.find((c) => c.id === item.id);
+            closeEpgGuideModal();
+            if (matched) playMedia(matched);
         });
 
-        fragment.appendChild(row);
+        row.append(left, playBtn);
+        body.appendChild(row);
     });
-    body.appendChild(fragment);
+}
+
+export function filterEpgGuide(query) {
+    renderEpgGuideItems(query);
 }

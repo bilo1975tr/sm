@@ -65,7 +65,7 @@ export const SYSTEM_PLUGINS = [
     status: 'Aktif',
     statusMessage: 'EPG rehber servisi çalışıyor.',
     stats: {
-      'Eşleşen Kanal': '11'
+      'Eşleşen Kanal': '—'
     },
     settings: [
       {

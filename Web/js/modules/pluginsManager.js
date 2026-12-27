@@ -1,371 +1,313 @@
-import { appState } from './state.js';
-import { showToast, escapeHtml } from './ui.js';
+// StreamMesh Plugins & Settings Manager
+
+import { state } from './state.js';
+import { openModal, closeModal, showToast } from './ui.js';
+
+const ACTION_LABELS = {
+    epg_guide: { action: 'CleanOldData', label: 'EPG Kontrol Et' },
+    local_network_server: { action: 'TestPortAvailability', label: 'Portu Test Et' },
+    p2p_stats: { action: 'TestEngine', label: 'Motoru Test Et' },
+    metadata_enricher: { action: 'TestMetadataConnection', label: 'Bağlantıyı Test Et' },
+    auto_updater: { action: 'CheckForUpdates', label: 'Güncelleme Denetle' },
+    system_maintenance: { action: 'RunMaintenance', label: 'Durumu Doğrula' },
+    user_auth: { action: 'TestPin', label: 'PIN Doğrula' },
+    xtream_client: { action: 'TestAllAccounts', label: 'Hesapları Test Et' },
+    github_sync: { action: 'StartSync', label: 'Şimdi Senkronize Et' },
+    stream_resolution: { action: 'ResetBuffer', label: 'Tamponu Sıfırla' }
+};
+
+function updatePluginBadge() {
+    const badge = document.getElementById('pluginBadgeCount');
+    const summary = document.getElementById('pluginsSummaryText');
+    const total = state.allPlugins.length;
+    const active = state.allPlugins.filter((p) => p.isEnabled).length;
+    if (badge) badge.textContent = total > 0 ? `${active}/${total}` : '—';
+    if (summary) summary.textContent = total > 0 ? `${active} / ${total} eklenti aktif` : 'Eklenti bulunamadı';
+}
+
+function renderPluginCategories() {
+    const bar = document.getElementById('pluginCategoryTabs');
+    if (!bar) return;
+    bar.innerHTML = '';
+
+    const cats = ['Tümü', ...Array.from(new Set(state.allPlugins.map((p) => p.category || 'Genel')))];
+    cats.forEach((cat) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `filter-tab${state.activePluginCategory === cat ? ' active' : ''}`;
+        btn.textContent = cat;
+        btn.addEventListener('click', () => {
+            state.activePluginCategory = cat;
+            renderPluginCategories();
+            renderPluginsList(document.getElementById('pluginSearchInput')?.value || '');
+        });
+        bar.appendChild(btn);
+    });
+}
+
+function setReadOnlyNotice(message) {
+    const banner = document.getElementById('pluginNoticeBanner');
+    if (!banner) return;
+    if (!message) {
+        banner.classList.add('hidden');
+        banner.textContent = '';
+        return;
+    }
+    banner.textContent = message;
+    banner.classList.remove('hidden');
+}
 
 export async function loadWebPlugins() {
     try {
-        const res = await fetch('/api/plugins');
-        if (res.ok) {
-            const data = await res.json();
-            appState.webPlugins = data.plugins || [];
-            renderPluginCategoryPills();
-            updatePluginsBadge();
-            renderWebPluginsList();
-            if (!appState.selectedPluginId && appState.webPlugins.length > 0) {
-                selectWebPlugin(appState.webPlugins[0].id);
-            } else if (appState.selectedPluginId) {
-                selectWebPlugin(appState.selectedPluginId);
-            }
-        }
-    } catch (e) {
-        console.error("Eklentiler yüklenirken hata:", e);
-    }
-}
-
-function renderPluginCategoryPills() {
-    const container = document.getElementById('pluginCategoryPills');
-    if (!container) return;
-
-    const categories = ['Tümü'];
-    appState.webPlugins.forEach((p) => {
-        if (p.category && !categories.includes(p.category)) {
-            categories.push(p.category);
-        }
-    });
-
-    if (!categories.includes(appState.activePluginFilterCategory)) {
-        appState.activePluginFilterCategory = 'Tümü';
-    }
-
-    container.innerHTML = '';
-    categories.forEach((cat) => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'sub-pill' + (cat === appState.activePluginFilterCategory ? ' active' : '');
-        btn.textContent = cat;
-        btn.addEventListener('click', () => setPluginCategoryFilter(cat, btn));
-        container.appendChild(btn);
-    });
-}
-
-export function updatePluginsBadge() {
-    const activeCount = appState.webPlugins.filter(p => p.isEnabled).length;
-    const badge = document.getElementById('pluginsActiveCountBadge');
-    if (badge) {
-        badge.innerText = `${activeCount} / ${appState.webPlugins.length} Aktif`;
+        const res = await fetch('/api/plugins', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        state.allPlugins = Array.isArray(data?.plugins) ? data.plugins : [];
+        updatePluginBadge();
+        renderPluginCategories();
+        renderPluginsList(document.getElementById('pluginSearchInput')?.value || '');
+    } catch {
+        // Leave badge as dash if offline
     }
 }
 
 export function openPluginsModal() {
-    const modal = document.getElementById('pluginsModal');
-    if (modal) {
-        modal.style.display = 'flex';
-        loadWebPlugins();
-    }
+    openModal('pluginsModal');
+    loadWebPlugins();
 }
 
 export function closePluginsModal() {
-    const modal = document.getElementById('pluginsModal');
-    if (modal) modal.style.display = 'none';
+    closeModal('pluginsModal');
 }
 
-export function setPluginCategoryFilter(category, buttonEl) {
-    appState.activePluginFilterCategory = category;
-    const pills = document.querySelectorAll('#pluginCategoryPills .sub-pill');
-    pills.forEach(p => p.classList.remove('active'));
-    if (buttonEl) buttonEl.classList.add('active');
-    renderWebPluginsList();
-}
-
-export function filterWebPlugins() {
-    renderWebPluginsList();
-}
-
-export function renderWebPluginsList() {
-    const container = document.getElementById('pluginsList');
-    if (!container) return;
-
-    const search = (document.getElementById('pluginSearchInput')?.value || '').trim().toLowerCase();
-    const filtered = appState.webPlugins.filter(p => {
-        const matchesCategory = appState.activePluginFilterCategory === 'Tümü' || p.category === appState.activePluginFilterCategory;
-        const matchesSearch = !search ||
-            p.name.toLowerCase().includes(search) ||
-            p.description.toLowerCase().includes(search) ||
-            p.id.toLowerCase().includes(search) ||
-            (p.category || '').toLowerCase().includes(search);
-        return matchesCategory && matchesSearch;
-    });
-
-    if (filtered.length === 0) {
-        container.innerHTML = '<div style="color:var(--text-muted); text-align:center; padding:30px 10px; font-size:12px;">Eşleşen eklenti bulunamadı.</div>';
-        return;
-    }
-
-    container.innerHTML = '';
-    const fragment = document.createDocumentFragment();
-    filtered.forEach(p => {
-        const isSelected = p.id === appState.selectedPluginId;
-        const statusColor = p.isEnabled ? '#10b981' : '#64748b';
-        const card = document.createElement('div');
-        card.className = `plugin-item-card ${isSelected ? 'active' : ''}`;
-        card.dataset.pluginId = p.id;
-        card.innerHTML = `
-            <div style="font-size:22px; width:34px; height:34px; border-radius:6px; background:#090d16; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
-                ${escapeHtml(p.icon || '🧩')}
-            </div>
-            <div style="flex:1; min-width:0;">
-                <div style="font-size:13px; font-weight:700; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.name)}</div>
-                <div style="display:flex; align-items:center; gap:6px; margin-top:3px; font-size:10px;">
-                    <span style="background:#0284c7; color:#fff; padding:1px 5px; border-radius:4px; font-weight:bold;">${escapeHtml(p.category)}</span>
-                    <span style="color:${statusColor}; font-weight:bold;">${p.isEnabled ? '🟢 Aktif' : '⚪ Kapalı'}</span>
-                    <span style="color:var(--text-muted);">v${escapeHtml(p.version)}</span>
-                </div>
-            </div>
-            <label class="plugin-toggle-switch">
-                <input type="checkbox" ${p.isEnabled ? 'checked' : ''}>
-                <span class="plugin-toggle-slider"></span>
-            </label>
-        `;
-
-        card.addEventListener('click', () => selectWebPlugin(p.id));
-        const toggleLabel = card.querySelector('.plugin-toggle-switch');
-        const toggleInput = card.querySelector('input[type="checkbox"]');
-        if (toggleLabel) {
-            toggleLabel.addEventListener('click', (e) => e.stopPropagation());
-        }
-        if (toggleInput) {
-            toggleInput.addEventListener('change', (e) => toggleWebPlugin(p.id, e.target.checked));
-        }
-        fragment.appendChild(card);
-    });
-    container.appendChild(fragment);
-}
-
-export function selectWebPlugin(pluginId) {
-    appState.selectedPluginId = pluginId;
-    document.querySelectorAll('#pluginsList .plugin-item-card').forEach((card) => {
-        card.classList.toggle('active', card.dataset.pluginId === pluginId);
-    });
-
-    const p = appState.webPlugins.find(x => x.id === pluginId);
-    const container = document.getElementById('pluginDetails');
-    if (!container || !p) return;
-
-    const statusBg = p.isEnabled ? 'rgba(16, 185, 129, 0.2)' : 'rgba(100, 116, 139, 0.2)';
-    const statusColor = p.isEnabled ? '#34d399' : '#94a3b8';
-
-    let statsHtml = '';
-    if (p.stats) {
-        Object.entries(p.stats).forEach(([k, v]) => {
-            statsHtml += `
-                <div class="stats-metric-badge">
-                    <span style="font-size:10px; color:var(--text-muted);">${escapeHtml(k)}</span>
-                    <span style="font-size:13px; font-weight:bold; color:#fff;">${escapeHtml(v)}</span>
-                </div>
-            `;
-        });
-    }
-
-    let settingsHtml = '';
-    if (p.settings && p.settings.length > 0) {
-        p.settings.forEach(s => {
-            const safeKey = escapeHtml(s.key);
-            let inputControl = '';
-            if (s.type === 'boolean') {
-                const isChecked = s.value === 'true' || s.value === true;
-                inputControl = `
-                    <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; color:#fff; font-size:13px;">
-                        <input type="checkbox" id="setting_${safeKey}" ${isChecked ? 'checked' : ''} style="width:16px; height:16px; accent-color:var(--primary);">
-                        <span>Etkinleştir</span>
-                    </label>
-                `;
-            } else if (s.type === 'select') {
-                const options = (s.options || []).map(opt => {
-                    const safeOpt = escapeHtml(opt);
-                    return `<option value="${safeOpt}" ${opt === s.value ? 'selected' : ''}>${safeOpt}</option>`;
-                }).join('');
-                inputControl = `
-                    <select id="setting_${safeKey}" style="background:#090d16; border:1px solid var(--border); border-radius:6px; color:#fff; padding:8px 10px; font-size:13px; width:100%; outline:none;">
-                        ${options}
-                    </select>
-                `;
-            } else {
-                const inputType = s.type === 'number' ? 'number' : (s.type === 'password' ? 'password' : 'text');
-                inputControl = `
-                    <input type="${inputType}" id="setting_${safeKey}" value="${escapeHtml(s.value || '')}" style="background:#090d16; border:1px solid var(--border); border-radius:6px; color:#fff; padding:8px 10px; font-size:13px; width:100%; outline:none;">
-                `;
-            }
-
-            settingsHtml += `
-                <div class="setting-field-card">
-                    <label style="font-size:13px; font-weight:700; color:#fff;">${escapeHtml(s.label)}</label>
-                    <span style="font-size:11px; color:var(--text-muted);">${escapeHtml(s.description || '')}</span>
-                    <div style="margin-top:4px;">${inputControl}</div>
-                </div>
-            `;
-        });
-    } else {
-        settingsHtml = '<div style="color:var(--text-muted); font-size:12px;">Bu eklenti için özel yapılandırma parametresi bulunmuyor.</div>';
-    }
-
-    container.innerHTML = `
-        <div class="plugin-header-card">
-            <div style="font-size:36px; width:52px; height:52px; border-radius:10px; background:#090d16; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
-                ${escapeHtml(p.icon || '🧩')}
-            </div>
-            <div style="flex:1;">
-                <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
-                    <h3 style="font-size:16px; font-weight:800; color:#fff;">${escapeHtml(p.name)}</h3>
-                    <span style="font-size:11px; font-weight:bold; padding:3px 10px; border-radius:12px; background:${statusBg}; color:${statusColor};">
-                        ${p.isEnabled ? '🟢 Aktif' : '⚪ Devre Dışı'}
-                    </span>
-                </div>
-                <div style="display:flex; align-items:center; gap:8px; margin:4px 0 8px 0; font-size:11px;">
-                    <span style="background:#0284c7; color:#fff; padding:2px 6px; border-radius:4px; font-weight:bold;">${escapeHtml(p.category)}</span>
-                    <span style="color:var(--primary-glow); font-weight:600;">v${escapeHtml(p.version)}</span>
-                    <span style="color:var(--text-muted);">Geliştirici: ${escapeHtml(p.author || 'StreamMesh')}</span>
-                </div>
-                <p style="font-size:12px; color:#cbd5e1; line-height:1.5;">${escapeHtml(p.description)}</p>
-                ${p.statusMessage ? `<p style="font-size:11px; color:var(--primary-glow); margin-top:6px;">${escapeHtml(p.statusMessage)}</p>` : ''}
-            </div>
-        </div>
-
-        <div>
-            <h4 style="font-size:13px; font-weight:700; color:var(--primary-glow); margin-bottom:10px;">📊 Canlı Metrikler &amp; Durum</h4>
-            <div style="display:flex; flex-wrap:wrap; gap:10px;">
-                ${statsHtml}
-            </div>
-        </div>
-
-        <div>
-            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
-                <h4 style="font-size:13px; font-weight:700; color:var(--primary-glow);">⚙️ Eklenti Parametreleri</h4>
-                <button type="button" id="pluginTestActionBtn" class="action-link" style="padding:4px 10px; font-size:11px; background:#0284c7;">⚡ Test Et / Çalıştır</button>
-            </div>
-            <div style="display:flex; flex-direction:column; gap:10px;">
-                ${settingsHtml}
-            </div>
-        </div>
-
-        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:10px; padding-top:14px; border-top:1px solid var(--border);">
-            <button type="button" id="pluginResetBtn" class="page-action-btn">↩️ Sıfırla</button>
-            <button type="button" id="pluginSaveBtn" class="page-action-btn" style="background:#059669; border-color:#10b981; color:#fff;">💾 Değişiklikleri Kaydet</button>
-        </div>
-    `;
-
-    container.querySelector('#pluginTestActionBtn')?.addEventListener('click', () => executeWebPluginAction(p.id));
-    container.querySelector('#pluginResetBtn')?.addEventListener('click', () => resetWebPluginSettings(p.id));
-    container.querySelector('#pluginSaveBtn')?.addEventListener('click', () => saveWebPluginSettings(p.id));
-}
-
-export async function toggleWebPlugin(pluginId, isChecked) {
+async function togglePlugin(pluginId, enabled) {
     try {
         const res = await fetch('/api/plugins/toggle', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: pluginId, enabled: isChecked })
+            body: JSON.stringify({ id: pluginId, enabled })
         });
-        if (res.ok) {
-            const data = await res.json();
-            const target = appState.webPlugins.find(p => p.id === pluginId);
-            if (target && data.plugin) {
-                Object.assign(target, data.plugin);
-            } else if (target) {
-                target.isEnabled = isChecked;
-                target.status = isChecked ? 'Aktif' : 'Devre Dışı';
-            }
-            updatePluginsBadge();
-            if (appState.selectedPluginId === pluginId) {
-                selectWebPlugin(pluginId);
-            } else {
-                renderWebPluginsList();
-            }
-            showToast(isChecked ? '✅ Eklenti etkinleştirildi' : '⚪ Eklenti devre dışı bırakıldı');
+        const data = await res.json();
+        if (res.status === 403) {
+            state.pluginsReadOnly = true;
+            setReadOnlyNotice(data?.error || 'Eklenti değişiklikleri yalnızca yerel ana cihazdan yapılabilir.');
+            loadWebPlugins();
+            return;
         }
-    } catch (e) {
-        showToast('Hata: Durum değiştirilemedi');
+        if (!res.ok) {
+            showToast(data?.error || 'Eklenti durumu değiştirilemedi.');
+            loadWebPlugins();
+            return;
+        }
+        setReadOnlyNotice('');
+        const idx = state.allPlugins.findIndex((p) => p.id === pluginId);
+        if (idx >= 0 && data.plugin) state.allPlugins[idx] = data.plugin;
+        updatePluginBadge();
+        renderPluginsList(document.getElementById('pluginSearchInput')?.value || '');
+        showToast(`${data.plugin?.name || pluginId} ${enabled ? 'etkinleştirildi' : 'devre dışı bırakıldı'}.`);
+    } catch {
+        showToast('Sunucu ile bağlantı kurulamadı.');
+        loadWebPlugins();
     }
 }
 
-export async function saveWebPluginSettings(pluginId, settingsOverride = null, customSuccessMessage = null) {
-    const p = appState.webPlugins.find(x => x.id === pluginId);
-    if (!p || !p.settings) return false;
-
-    const updatedSettings = settingsOverride || p.settings.map(s => {
-        const el = document.getElementById(`setting_${s.key}`);
-        let val = s.value;
-        if (el) {
-            if (s.type === 'boolean') {
-                val = el.checked ? 'true' : 'false';
-            } else {
-                val = el.value;
-            }
-        }
-        return { key: s.key, value: val };
+async function savePluginSettings(pluginId, cardEl) {
+    const inputs = cardEl.querySelectorAll('[data-setting-key]');
+    const settings = [];
+    inputs.forEach((input) => {
+        const key = input.getAttribute('data-setting-key');
+        const value = input.type === 'checkbox' ? (input.checked ? 'true' : 'false') : input.value;
+        settings.push({ key, value });
     });
 
     try {
         const res = await fetch('/api/plugins/settings', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: pluginId, settings: updatedSettings })
+            body: JSON.stringify({ id: pluginId, settings })
         });
-        const data = await res.json().catch(() => ({}));
-        if (res.ok) {
-            if (data.plugin) {
-                Object.assign(p, data.plugin);
-            } else {
-                updatedSettings.forEach(us => {
-                    const target = p.settings.find(s => s.key === us.key);
-                    if (target) target.value = us.value;
-                });
-            }
-            showToast(customSuccessMessage || `💾 '${p.name}' ayarları başarıyla kaydedildi!`);
-            selectWebPlugin(pluginId);
-            return true;
+        const data = await res.json();
+        if (res.status === 403) {
+            setReadOnlyNotice(data?.error || 'Ayar değişiklikleri yalnızca yerel ana cihazdan yapılabilir.');
+            return;
         }
-        showToast(data.error || `Hata: Ayarlar kaydedilemedi (HTTP ${res.status})`);
-        return false;
-    } catch (e) {
-        showToast('Hata: Sunucuya bağlanılamadı');
-        return false;
+        if (!res.ok) {
+            showToast(data?.error || 'Ayarlar kaydedilemedi.');
+            return;
+        }
+        setReadOnlyNotice('');
+        const idx = state.allPlugins.findIndex((p) => p.id === pluginId);
+        if (idx >= 0 && data.plugin) state.allPlugins[idx] = data.plugin;
+        showToast(data.message || 'Ayarlar kaydedildi.');
+        renderPluginsList(document.getElementById('pluginSearchInput')?.value || '');
+    } catch {
+        showToast('Ayarlar kaydedilirken bağlantı hatası oluştu.');
     }
 }
 
-export async function resetWebPluginSettings(pluginId) {
-    const p = appState.webPlugins.find(x => x.id === pluginId);
-    if (!p || !p.settings) return;
-
-    const defaults = p.settings.map(s => ({
-        key: s.key,
-        value: s.defaultValue
-    }));
-    await saveWebPluginSettings(
-        pluginId,
-        defaults,
-        `↩️ '${p.name}' varsayılan değerlere döndürüldü.`
-    );
-}
-
-export async function executeWebPluginAction(pluginId) {
-    showToast('⚡ Eklenti işlemi yürütülüyor...');
+async function runPluginAction(pluginId, actionName) {
     try {
         const res = await fetch('/api/plugins/action', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: pluginId, action: 'test' })
+            body: JSON.stringify({ id: pluginId, action: actionName })
         });
-        if (res.ok) {
-            const data = await res.json();
-            if (data.plugin) {
-                const target = appState.webPlugins.find(p => p.id === pluginId);
-                if (target) Object.assign(target, data.plugin);
-                if (appState.selectedPluginId === pluginId) {
-                    selectWebPlugin(pluginId);
-                }
-            }
-            showToast(data.result || 'İşlem tamamlandı.');
+        const data = await res.json();
+        if (res.status === 403) {
+            setReadOnlyNotice(data?.error || 'İşlem yalnızca yerel ana cihazdan çalıştırılabilir.');
+            return;
         }
-    } catch (e) {
-        showToast('İşlem çalıştırılırken hata oluştu.');
+        if (!res.ok) {
+            showToast(data?.error || 'İşlem çalıştırılamadı.');
+            return;
+        }
+        setReadOnlyNotice('');
+        const idx = state.allPlugins.findIndex((p) => p.id === pluginId);
+        if (idx >= 0 && data.plugin) state.allPlugins[idx] = data.plugin;
+        showToast(data.result || 'İşlem tamamlandı.', 4000);
+        renderPluginsList(document.getElementById('pluginSearchInput')?.value || '');
+    } catch {
+        showToast('İşlem sırasında bağlantı hatası oluştu.');
     }
+}
+
+export function renderPluginsList(query = '') {
+    const body = document.getElementById('pluginsGridBody');
+    if (!body) return;
+    body.innerHTML = '';
+
+    const q = String(query).trim().toLowerCase();
+    const list = state.allPlugins.filter((p) => {
+        if (state.activePluginCategory !== 'Tümü' && p.category !== state.activePluginCategory) return false;
+        if (!q) return true;
+        return `${p.name} ${p.description} ${p.category}`.toLowerCase().includes(q);
+    });
+
+    if (list.length === 0) {
+        body.innerHTML = '<div class="empty-state"><strong>Eklenti bulunamadı</strong><span>Filtreyi veya arama terimini değiştirin.</span></div>';
+        return;
+    }
+
+    list.forEach((p) => {
+        const card = document.createElement('div');
+        card.className = 'plugin-card';
+
+        const head = document.createElement('div');
+        head.className = 'plugin-head';
+
+        const titleWrap = document.createElement('div');
+        const title = document.createElement('div');
+        title.className = 'plugin-title';
+        title.textContent = p.name;
+
+        const meta = document.createElement('div');
+        meta.className = 'plugin-meta';
+        meta.textContent = `${p.category || 'Genel'} · v${p.version || '1.0'} · ${p.isEnabled ? 'Aktif' : 'Devre Dışı'}`;
+        titleWrap.append(title, meta);
+
+        const switchLabel = document.createElement('label');
+        switchLabel.className = 'toggle-switch';
+        const toggle = document.createElement('input');
+        toggle.type = 'checkbox';
+        toggle.checked = Boolean(p.isEnabled);
+        toggle.setAttribute('aria-label', `${p.name} durumunu değiştir`);
+        toggle.addEventListener('change', () => togglePlugin(p.id, toggle.checked));
+        const slider = document.createElement('span');
+        slider.className = 'toggle-slider';
+        switchLabel.append(toggle, slider);
+
+        head.append(titleWrap, switchLabel);
+
+        const desc = document.createElement('p');
+        desc.className = 'plugin-desc';
+        desc.textContent = p.description || '';
+
+        card.append(head, desc);
+
+        if (p.stats && typeof p.stats === 'object') {
+            const entries = Object.entries(p.stats).filter(([, v]) => v !== undefined && v !== null && String(v) !== '');
+            if (entries.length > 0) {
+                const statsEl = document.createElement('div');
+                statsEl.className = 'plugin-stats';
+                statsEl.textContent = entries.map(([k, v]) => `${k}: ${v}`).join(' · ');
+                card.appendChild(statsEl);
+            }
+        }
+
+        if (Array.isArray(p.settings) && p.settings.length > 0) {
+            const settingsGrid = document.createElement('div');
+            settingsGrid.className = 'plugin-settings';
+
+            p.settings.forEach((s) => {
+                const row = document.createElement('div');
+                row.className = 'setting-row';
+
+                if (s.type === 'boolean') {
+                    const cbLabel = document.createElement('label');
+                    cbLabel.className = 'checkbox-row';
+                    const cb = document.createElement('input');
+                    cb.type = 'checkbox';
+                    cb.checked = String(s.value).toLowerCase() === 'true';
+                    cb.setAttribute('data-setting-key', s.key);
+                    const span = document.createElement('span');
+                    span.textContent = s.label;
+                    cbLabel.append(cb, span);
+                    row.appendChild(cbLabel);
+                } else if (s.type === 'select' && Array.isArray(s.options)) {
+                    const lbl = document.createElement('label');
+                    lbl.textContent = s.label;
+                    const sel = document.createElement('select');
+                    sel.setAttribute('data-setting-key', s.key);
+                    s.options.forEach((optVal) => {
+                        const opt = document.createElement('option');
+                        opt.value = optVal;
+                        opt.textContent = optVal;
+                        opt.selected = optVal === s.value;
+                        sel.appendChild(opt);
+                    });
+                    row.append(lbl, sel);
+                } else {
+                    const lbl = document.createElement('label');
+                    lbl.textContent = s.label;
+                    const inp = document.createElement('input');
+                    inp.type = s.type === 'password' ? 'password' : (s.type === 'number' ? 'number' : 'text');
+                    inp.value = s.value ?? '';
+                    inp.setAttribute('data-setting-key', s.key);
+                    if (s.type === 'password') inp.placeholder = 'Değiştirmek için yeni değer';
+                    row.append(lbl, inp);
+                }
+
+                settingsGrid.appendChild(row);
+            });
+
+            card.appendChild(settingsGrid);
+        }
+
+        const actions = document.createElement('div');
+        actions.className = 'plugin-actions';
+
+        const actionMeta = ACTION_LABELS[p.id] || { action: 'test', label: 'Doğrula' };
+        const actBtn = document.createElement('button');
+        actBtn.type = 'button';
+        actBtn.className = 'btn btn-ghost small';
+        actBtn.textContent = actionMeta.label;
+        actBtn.addEventListener('click', () => runPluginAction(p.id, actionMeta.action));
+        actions.appendChild(actBtn);
+
+        if (Array.isArray(p.settings) && p.settings.length > 0) {
+            const saveBtn = document.createElement('button');
+            saveBtn.type = 'button';
+            saveBtn.className = 'btn btn-primary small';
+            saveBtn.textContent = 'Kaydet';
+            saveBtn.addEventListener('click', () => savePluginSettings(p.id, card));
+            actions.appendChild(saveBtn);
+        }
+
+        card.appendChild(actions);
+        body.appendChild(card);
+    });
+}
+
+export function filterWebPlugins(query) {
+    renderPluginsList(query);
 }

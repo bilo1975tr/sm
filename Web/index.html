@@ -2,258 +2,411 @@
 <html lang="tr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>StreamMesh - Yerel Ağ Medya &amp; Web TV Portalı</title>
-    <meta name="description" content="StreamMesh yerel ağ canlı TV, EPG, VOD ve AceStream medya oynatıcı arayüzü">
-    <meta property="og:title" content="StreamMesh - Yerel Ağ Medya &amp; Web TV Portalı">
-    <meta property="og:description" content="StreamMesh yerel ağ canlı TV, EPG, VOD ve AceStream medya oynatıcı arayüzü">
-    <meta name="referrer" content="no-referrer">
-    <script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.5/dist/hls.min.js"></script>
-    <link rel="stylesheet" href="/Web/css/styles.css">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>StreamMesh — Web TV Portalı</title>
+    <link rel="icon" href="/favicon.ico">
+    <link rel="stylesheet" href="/Web/css/styles.css?v=0.1.30.2">
+    <script src="/Web/js/vendor/hls.min.js" defer></script>
+    <script src="/Web/js/vendor/mpegts.min.js" defer></script>
 </head>
 <body>
-
-    <div id="toast" class="toast"></div>
-
-    <!-- Header Navigation -->
-    <header class="top-header">
-        <a href="/" class="brand-zone">
-            <div class="brand-icon">SM</div>
-            <div class="brand-title">Stream<span>Mesh</span></div>
-            <div class="lan-badge">
-                <span class="lan-dot"></span>
-                <span>Açık Ağ Yayını</span>
-            </div>
-        </a>
-
-        <!-- Main Category Tabs -->
-        <nav class="main-nav-tabs">
-            <button class="tab-btn active" id="tabLiveTv" onclick="switchMediaTab('TV')">📺 Canlı TV</button>
-            <button class="tab-btn" id="tabMovies" onclick="switchMediaTab('Filmler')">🎬 Filmler (VOD)</button>
-            <button class="tab-btn" id="tabSeries" onclick="switchMediaTab('Diziler')">🍿 Diziler</button>
-            <button class="tab-btn" id="tabContinue" onclick="switchMediaTab('DEVAM_ET')">🕒 Devam Et</button>
-            <button class="tab-btn" id="tabAce" onclick="switchMediaTab('ACE')">⚡ AceStream / URL</button>
-            <button class="tab-btn fav-tab" id="tabFavs" onclick="switchMediaTab('FAVORİLER')">⭐ Favoriler</button>
-        </nav>
-
-        <div class="header-actions">
-            <button class="action-link" onclick="openEpgGuideModal()">TV Rehberi</button>
-            <button class="action-link" style="background:rgba(37, 99, 235, 0.25); border-color:var(--primary-glow); color:#fff;" onclick="openPluginsModal()">Eklentiler &amp; Ayarlar</button>
-            <a class="action-link" href="/playlist.m3u" download="StreamMesh.m3u">M3U İndir</a>
-            <button class="action-link" onclick="toggleFullscreen()">Tam Ekran</button>
-        </div>
-    </header>
-
-    <!-- Plugins Management Modal Dialog -->
-    <div id="pluginsModal" class="plugins-modal-backdrop" style="display:none;" onclick="if(event.target===this)closePluginsModal()">
-        <div class="plugins-modal-content">
-            <div class="plugins-modal-header">
-                <div style="display:flex; align-items:center; gap:12px;">
-                    <span style="font-size:28px;">🧩</span>
-                    <div>
-                        <div style="display:flex; align-items:center; gap:8px;">
-                            <h2 style="font-size:18px; font-weight:800; color:#fff;">Eklenti &amp; Modül Yönetim Merkezi</h2>
-                            <span id="pluginsActiveCountBadge" style="font-size:11px; background:#064e3b; color:#a7f3d0; padding:2px 8px; border-radius:12px; font-weight:bold;">14 / 14 Aktif</span>
-                        </div>
-                        <p style="font-size:11px; color:var(--text-muted); margin-top:2px;">StreamMesh çekirdek modüllerini etkinleştirin, ayarlarını yapılandırın ve canlı test edin.</p>
-                    </div>
+    <div class="app-shell">
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar" id="sidebar" aria-label="Ana gezinme">
+            <div class="sidebar-brand">
+                <svg class="brand-mark" width="28" height="28" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+                    <rect width="32" height="32" rx="8" fill="#1D4ED8"/>
+                    <path d="M12 9.5L23 16L12 22.5V9.5Z" fill="#FFFFFF"/>
+                    <path d="M8 12.5V19.5" stroke="#93C5FD" stroke-width="2.2" stroke-linecap="round"/>
+                </svg>
+                <div class="brand-copy">
+                    <span class="brand-name">StreamMesh</span>
+                    <span class="brand-sub" id="appVersionBadge">v0.1.30</span>
                 </div>
-                <button class="modal-close-btn" onclick="closePluginsModal()" title="Kapat">✕</button>
+                <button type="button" class="icon-btn mobile-only" id="btnCloseSidebar" aria-label="Menüyü kapat">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                </button>
             </div>
 
-            <!-- Toolbar: Search & Category Filter Pills -->
-            <div class="plugins-modal-toolbar">
-                <div class="search-input-box" style="max-width:240px; margin:0;">
-                    <span>🔍</span>
-                    <input type="text" id="pluginSearchInput" placeholder="Eklenti ara..." oninput="filterWebPlugins()">
-                </div>
-                <div class="sub-category-pills" id="pluginCategoryPills" style="margin:0;">
-                    <button class="sub-pill active" onclick="setPluginCategoryFilter('Tümü', this)">Tümü</button>
-                    <button class="sub-pill" onclick="setPluginCategoryFilter('Yayın & Oynatıcı', this)">Yayın &amp; Oynatıcı</button>
-                    <button class="sub-pill" onclick="setPluginCategoryFilter('Medya & Çalma', this)">Medya &amp; Çalma</button>
-                    <button class="sub-pill" onclick="setPluginCategoryFilter('Ağ & Paylaşım', this)">Ağ &amp; Paylaşım</button>
-                    <button class="sub-pill" onclick="setPluginCategoryFilter('Veri & Rehber', this)">Veri &amp; Rehber</button>
-                    <button class="sub-pill" onclick="setPluginCategoryFilter('Veri & Senkron', this)">Veri &amp; Senkron</button>
-                    <button class="sub-pill" onclick="setPluginCategoryFilter('Meta Veri', this)">Meta Veri</button>
-                    <button class="sub-pill" onclick="setPluginCategoryFilter('Sistem & Bakım', this)">Sistem &amp; Bakım</button>
-                </div>
-            </div>
-
-            <!-- 2-Column Body -->
-            <div class="plugins-modal-body">
-                <!-- Left: Plugin List -->
-                <div class="plugins-list-column" id="pluginsList"></div>
-
-                <!-- Right: Selected Plugin Details & Settings -->
-                <div class="plugin-details-column" id="pluginDetails">
-                    <div style="color:var(--text-muted); text-align:center; padding:60px 20px;">
-                        <span style="font-size:36px; display:block; margin-bottom:10px;">👈</span>
-                        Yapılandırmak veya test etmek için sol taraftan bir eklenti seçin.
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- EPG TV Guide Modal Dialog -->
-    <div id="epgGuideModal" class="plugins-modal-backdrop" style="display:none;" onclick="if(event.target===this)closeEpgGuideModal()">
-        <div class="plugins-modal-content">
-            <div class="plugins-modal-header">
-                <div style="display:flex; align-items:center; gap:12px;">
-                    <span style="font-size:26px;">📅</span>
-                    <div>
-                        <h2 style="font-size:18px; font-weight:800; color:#fff;">TV Rehberi (Elektronik Program Akışı)</h2>
-                        <p id="epgGuideSubtitle" style="font-size:11px; color:var(--text-muted); margin-top:2px;">Kanalların güncel ve sıradaki programlarını görüntüleyin ve tek tıkla izleyin.</p>
-                    </div>
-                </div>
-                <button class="modal-close-btn" onclick="closeEpgGuideModal()" title="Kapat">✕</button>
-            </div>
-            <div class="plugins-modal-toolbar">
-                <div class="search-input-box" style="max-width:340px; width:100%; margin:0;">
-                    <span>🔍</span>
-                    <input type="text" id="epgGuideSearchInput" placeholder="Kanal veya program ara..." oninput="filterEpgGuide()">
-                </div>
-                <button class="action-link" onclick="openEpgGuideModal(true)">🔄 Rehberi Yenile</button>
-            </div>
-            <div class="epg-guide-list" id="epgGuideBody">
-                <div style="color:var(--text-muted); text-align:center; padding:40px 20px;">Yayın rehberi yükleniyor...</div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Main Application Grid -->
-    <main class="app-workspace">
-
-        <!-- Left: Video Player Workspace -->
-        <section class="player-wrapper">
-            <div class="video-box" id="videoBox">
-                <div class="video-top-ribbon">
-                    <div class="live-tag" id="liveTag">
-                        <span class="live-pulse-dot"></span>
-                        <span id="liveTagText">CANLI YAYIN</span>
-                    </div>
-                    <div class="video-badge-pill" id="resolutionBadge">1080p · HLS</div>
+            <nav class="sidebar-nav" id="primaryNav">
+                <div class="nav-group">
+                    <span class="nav-label">Kategoriler</span>
+                    <button type="button" class="nav-item active" data-tab="TV">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>
+                        <span>Canlı TV</span>
+                        <span class="nav-count" data-count="TV">0</span>
+                    </button>
+                    <button type="button" class="nav-item" data-tab="Filmler">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 10h18M3 14h18"/></svg>
+                        <span>Filmler</span>
+                        <span class="nav-count" data-count="Filmler">0</span>
+                    </button>
+                    <button type="button" class="nav-item" data-tab="Diziler">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16v12H4z"/><path d="M7 3h10M9 11l5 3-5 3v-6z"/></svg>
+                        <span>Diziler</span>
+                        <span class="nav-count" data-count="Diziler">0</span>
+                    </button>
+                    <button type="button" class="nav-item" data-tab="Radyo">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="14" r="3"/><path d="M4 10h16a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2v-6a2 2 0 012-2zM6 10l10-6"/></svg>
+                        <span>Radyo</span>
+                        <span class="nav-count" data-count="Radyo">0</span>
+                    </button>
+                    <button type="button" class="nav-item" data-tab="Kamera">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+                        <span>Kamera</span>
+                        <span class="nav-count" data-count="Kamera">0</span>
+                    </button>
                 </div>
 
-                <video id="playerVideo" controls playsinline></video>
-
-                <!-- Initial Prompt & Loading Overlay -->
-                <div class="video-state-overlay" id="playerOverlay">
-                    <div class="overlay-icon" id="overlayIcon">▶</div>
-                    <div class="spinner" id="overlaySpinner" style="display:none;"></div>
-                    <div class="overlay-title" id="overlayTitle">Yayın Başlatılmaya Hazır</div>
-                    <div class="overlay-desc" id="overlayDesc">Sağdaki listeden bir kanal, film veya AceStream yayını seçin ya da dokunarak başlatın.</div>
-                    <button class="overlay-btn" id="overlayBtn" onclick="resumeActivePlayback()">Oynat</button>
-                </div>
-            </div>
-
-            <!-- Custom OSD Information & Controls -->
-            <div class="player-osd-card">
-                <div class="osd-media-row">
-                    <div class="osd-meta-left">
-                        <img id="activeLogo" class="osd-logo" referrerpolicy="no-referrer" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0NCIgaGVpZ2h0PSI0NCIgdmlld0JveD0iMCAwIDQ0IDQ0Ij48cmVjdCB3aWR0aD0iNDQiIGhlaWdodD0iNDQiIGZpbGw9IiMxQTIwMkUiIHJ4PSI4Ii8+PHRleHQgeD0iMjIiIHk9IjI3IiBmb250LXNpemU9IjE0IiBmb250LXdlaWdodD0iODAwIiBmaWxsPSIjM0I4MkY2IiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5TTTwvdGV4dD48L3N2Zz4=" alt="Logo">
-                        <div class="osd-titles">
-                            <h2 id="activeTitle">Kanal Seçimi Bekleniyor</h2>
-                            <p id="activeSub">Kategori: <strong>Genel</strong> • Akıllı StreamMesh Yönlendirici Hazır</p>
-                        </div>
-                    </div>
-
-                    <div class="osd-controls">
-                        <button class="ctrl-btn" onclick="seekVideo(-10)" title="10 Saniye Geri">⏪ 10s</button>
-                        <button class="ctrl-btn primary" id="playPauseBtn" onclick="togglePlayPause()">⏸ Duraklat</button>
-                        <button class="ctrl-btn" onclick="seekVideo(10)" title="10 Saniye İleri">⏩ 10s</button>
-                        <button class="ctrl-btn" onclick="toggleMute()" id="muteBtn">🔊 Ses</button>
-                        <button class="ctrl-btn" onclick="cycleAspectRatio()" id="aspectBtn">📐 16:9</button>
-                        <button class="ctrl-btn" onclick="togglePiP()" id="pipBtn">🗗 PiP</button>
-                        <button class="ctrl-btn" onclick="toggleFavoriteActive()" id="favActiveBtn">⭐ Favori</button>
-                        <button class="ctrl-btn" onclick="copyCurrentStreamUrl()">📋 URL</button>
-                    </div>
+                <div class="nav-group">
+                    <span class="nav-label">Kütüphane</span>
+                    <button type="button" class="nav-item" data-tab="DEVAM_ET">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                        <span>Devam Et</span>
+                        <span class="nav-count" data-count="DEVAM_ET">0</span>
+                    </button>
+                    <button type="button" class="nav-item" data-tab="FAVORİLER">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 22 12 18.27 5.82 22 7 14.14l-5-4.87 6.91-1.01L12 2z"/></svg>
+                        <span>Favoriler</span>
+                        <span class="nav-count" data-count="FAVORİLER">0</span>
+                    </button>
+                    <button type="button" class="nav-item" data-tab="ACE">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></svg>
+                        <span>AceStream / URL</span>
+                    </button>
                 </div>
 
-                <!-- Live EPG Bar -->
-                <div class="epg-info-bar" id="epgInfoBar">
-                    <div class="now-playing">
-                        <span>🔴</span>
-                        <strong id="epgNowTitle">Canlı Yayın Akışı</strong>
-                        <span id="epgNowTime" style="color:var(--text-muted);">(14:00 - 16:00)</span>
-                    </div>
-                    <div class="next-up" id="epgNextTitle">Sonraki: Akşam Bülteni</div>
+                <div class="nav-group">
+                    <span class="nav-label">Araçlar</span>
+                    <button type="button" class="nav-item" id="navBtnEpg">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+                        <span>TV Rehberi</span>
+                    </button>
+                    <button type="button" class="nav-item" id="navBtnM3u">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+                        <span>M3U Listeleri</span>
+                    </button>
+                    <button type="button" class="nav-item" id="navBtnPlugins">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 15a3 3 0 100-6 3 3 0 000 6z"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+                        <span>Eklentiler</span>
+                        <span class="nav-count" id="pluginBadgeCount">—</span>
+                    </button>
                 </div>
-            </div>
-        </section>
+            </nav>
 
-        <!-- Right: Content Discovery Panel -->
-        <aside class="content-panel">
-            <div class="panel-top-bar">
-                <div class="search-input-box">
-                    <span>🔍</span>
-                    <input type="text" id="filterInput" placeholder="Kanal veya içerik ara... (/ tuşu)" oninput="handleSearch()">
-                </div>
-
-                <!-- Sub-category filter pills for TV / VOD -->
-                <div class="sub-category-pills" id="subCategoryPills">
-                    <button class="sub-pill active" onclick="setSubFilter('Tümü', this)">Tümü</button>
-                    <button class="sub-pill" onclick="setSubFilter('Ulusal', this)">Ulusal</button>
-                    <button class="sub-pill" onclick="setSubFilter('Haber', this)">Haber</button>
-                    <button class="sub-pill" onclick="setSubFilter('Spor', this)">Spor</button>
-                    <button class="sub-pill" onclick="setSubFilter('Belgesel', this)">Belgesel</button>
-                    <button class="sub-pill" onclick="setSubFilter('Müzik', this)">Müzik</button>
-                    <button class="sub-pill" onclick="setSubFilter('Çocuk', this)">Çocuk</button>
-                    <button class="sub-pill" onclick="setSubFilter('AceStream', this)">AceStream</button>
-                </div>
-
-                <div class="panel-meta-row">
-                    <span id="itemCountLabel">İçerikler yükleniyor...</span>
-                    <span id="pageCountLabel">Sayfa 1 / 1</span>
-                </div>
-            </div>
-
-            <!-- Scrollable List of Media Items -->
-            <div class="media-scroll-container" id="mediaList"></div>
-
-            <!-- Custom Quick-Play Form (Hidden by default, shown when AceStream tab is active) -->
-            <div class="quick-play-box" id="quickPlayArea" style="display:none;">
-                <div class="input-group">
-                    <label>AceStream Content ID / Hash (40 Haneli):</label>
-                    <input type="text" id="manualAceInput" placeholder="acestream://... veya d80e1a3f6b9c5d2e1a3f6b9c5d2e1a3f6b9c5d2e">
-                </div>
-                <div class="input-group">
-                    <label>Veya Doğrudan M3U8 / MP4 Akış Linki:</label>
-                    <input type="text" id="manualUrlInput" placeholder="https://domain.com/live/stream.m3u8">
-                </div>
-                <button class="btn-launch" onclick="playManualStream()">Hemen Oynat &amp; Proxy Başlat</button>
-                <div class="sample-chips">
-                    <span style="font-size:11px; color:var(--text-muted); align-self:center;">Hızlı Örnekler:</span>
-                    <button class="sample-btn" onclick="loadSampleUrl('https://tv-trt1.medya.trt.com.tr/master.m3u8')">📡 TRT 1 HLS</button>
-                    <button class="sample-btn" onclick="loadSampleUrl('https://download.blender.org/durian/trailer/sintel_trailer-1080p.mp4')">🎬 Sintel 1080p MP4</button>
-                </div>
-            </div>
-
-            <!-- Pagination Bar (Strict 20 items per view) -->
-            <div class="pagination-bar" id="paginationBar">
-                <button class="page-action-btn" id="prevBtn" onclick="changePage(-1)">‹ Önceki</button>
-                <span id="pageIndicator" style="font-size:12px; font-weight:700;">1 / 1</span>
-                <button class="page-action-btn" id="nextBtn" onclick="changePage(1)">Sonraki ›</button>
+            <div class="sidebar-footer">
+                <span class="footer-note" id="serverModeNote">Yerel Medya Sunucusu</span>
             </div>
         </aside>
 
-    </main>
+        <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 
-    <!-- TV Box / Keyboard Remote Legend -->
-    <footer class="tv-legend">
-        <div>
-            <strong>TV Kumandası &amp; Klavye Kısayolları:</strong>
-            <span style="margin-left:8px;"><kbd>▲ ▼</kbd> Kanal Gezin</span>
-            <span style="margin-left:8px;"><kbd>◄ ►</kbd> 10sn Sar</span>
-            <span style="margin-left:8px;"><kbd>Enter / OK</kbd> Kanal Aç</span>
-            <span style="margin-left:8px;"><kbd>Space</kbd> Duraklat</span>
-            <span style="margin-left:8px;"><kbd>F</kbd> Tam Ekran</span>
-            <span style="margin-left:8px;"><kbd>M</kbd> Sessiz</span>
-            <span style="margin-left:8px;"><kbd>Esc</kbd> Kapat / Geri</span>
+        <!-- Main Workspace -->
+        <div class="main-area">
+            <header class="topbar">
+                <div class="topbar-left">
+                    <button type="button" class="icon-btn mobile-only" id="btnOpenSidebar" aria-label="Menüyü aç">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
+                    </button>
+                    <div class="topbar-title-group">
+                        <h1 class="page-title" id="viewHeading">Canlı TV</h1>
+                        <span class="page-count" id="viewCountLabel">Yükleniyor</span>
+                    </div>
+                </div>
+
+                <div class="topbar-right">
+                    <label class="search-field" aria-label="Kanal veya içerik ara">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+                        <input type="search" id="searchInput" placeholder="Kanal, film veya dizi ara… (/)" autocomplete="off">
+                    </label>
+                    <button type="button" class="top-btn secondary" id="btnTopEpg">TV Rehberi</button>
+                    <button type="button" class="top-btn primary" id="btnTopM3u">M3U İndir</button>
+                </div>
+            </header>
+
+            <main class="workspace">
+                <!-- Player Theater Stage -->
+                <section class="player-stage" id="playerStage" aria-label="Yayın oynatıcı">
+                    <div class="video-container" id="videoContainer">
+                        <video id="videoPlayer" playsinline preload="metadata"></video>
+
+                        <!-- Idle / Ready State (No forced autoplay on load) -->
+                        <div class="player-idle" id="playerIdle">
+                            <div class="idle-backdrop" id="idleBackdrop"></div>
+                            <div class="idle-content">
+                                <span class="idle-kicker" id="idleKicker">StreamMesh Oynatıcı</span>
+                                <h2 class="idle-title" id="idleTitle">İzlemek için bir yayın seçin</h2>
+                                <p class="idle-desc" id="idleDesc">Listeden herhangi bir kanal, film, dizi bölümü veya radyo akışına tıklayarak başlatabilirsiniz.</p>
+                                <div class="idle-actions">
+                                    <button type="button" class="btn btn-primary" id="btnIdlePlay">Yayını Başlat</button>
+                                    <button type="button" class="btn btn-ghost" id="btnIdleGuide">TV Rehberini Aç</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Loading Overlay -->
+                        <div class="player-overlay hidden" id="loadingOverlay">
+                            <div class="spinner"></div>
+                            <span class="overlay-text" id="loadingText">Yayın bağlanıyor…</span>
+                        </div>
+
+                        <!-- Error Overlay -->
+                        <div class="player-overlay hidden" id="errorOverlay">
+                            <span class="overlay-error-title" id="errorTitle">Yayın açılamadı</span>
+                            <span class="overlay-text" id="errorMessage">Kaynak yanıt vermiyor olabilir.</span>
+                            <div class="overlay-actions">
+                                <button type="button" class="btn btn-primary" id="btnRetryPlay">Tekrar Dene</button>
+                                <button type="button" class="btn btn-ghost" id="btnTryDirect">Alternatif Yolla Dene</button>
+                            </div>
+                        </div>
+
+                        <!-- Resume Prompt (Click-to-play after autoplay block) -->
+                        <div class="player-overlay hidden" id="resumeOverlay">
+                            <span class="overlay-text">Tarayıcı otomatik başlatmayı durdurdu</span>
+                            <button type="button" class="btn btn-primary" id="btnResumeOverlay">Oynatmayı Başlat</button>
+                        </div>
+
+                        <!-- Audio/Radio Visualizer Panel -->
+                        <div class="radio-stage hidden" id="radioStage">
+                            <div class="radio-monogram" id="radioMonogram">RD</div>
+                            <span class="radio-label" id="radioTitle">Radyo Yayını</span>
+                            <span class="radio-sub" id="radioSub">Canlı ses akışı oynatılıyor</span>
+                        </div>
+
+                        <!-- Video Control Bar -->
+                        <div class="video-controls" id="videoControls">
+                            <div class="controls-left">
+                                <button type="button" class="ctrl-btn" id="btnPlayPause" title="Oynat / Duraklat (Boşluk)" aria-label="Oynat veya duraklat">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" id="iconPlayPause"><path d="M8 5v14l11-7z"/></svg>
+                                </button>
+                                <button type="button" class="ctrl-btn" id="btnSeekBack" title="15 sn geri" aria-label="15 saniye geri">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></svg>
+                                </button>
+                                <button type="button" class="ctrl-btn" id="btnSeekFwd" title="15 sn ileri" aria-label="15 saniye ileri">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 7l5 5-5 5M6 7l5 5-5 5"/></svg>
+                                </button>
+                                <button type="button" class="ctrl-btn" id="btnMute" title="Sesi kapat / aç (M)" aria-label="Sesi kapat veya aç">
+                                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" id="iconVolume"><path d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14"/></svg>
+                                </button>
+                                <span class="ctrl-meta" id="playbackTimeText">CANLI</span>
+                                <button type="button" class="ctrl-live-btn hidden" id="btnGoLive" title="Canlı yayına dön" aria-label="Canlı yayına dön">Canlıya Dön</button>
+                            </div>
+
+                            <div class="controls-right">
+                                <select class="source-select hidden" id="sourceSelect" aria-label="Yayın kaynağı seç"></select>
+                                <span class="ctrl-format" id="formatBadge">HLS</span>
+                                <button type="button" class="ctrl-btn text" id="btnAspect" title="En-boy oranını değiştir">16:9</button>
+                                <button type="button" class="ctrl-btn" id="btnPiP" title="Resim içinde resim" aria-label="Resim içinde resim">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="12" width="8" height="6" rx="1" fill="currentColor"/></svg>
+                                </button>
+                                <button type="button" class="ctrl-btn" id="btnFullscreen" title="Tam ekran (F)" aria-label="Tam ekran">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3m0 18h3a2 2 0 002-2v-3M3 16v3a2 2 0 002 2h3"/></svg>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Clean Metadata & EPG Strip (No pill clutter) -->
+                    <div class="info-strip" id="infoStrip">
+                        <div class="info-primary">
+                            <div class="info-logo" id="activeLogoSlot"></div>
+                            <div class="info-copy">
+                                <div class="info-title-row">
+                                    <h2 class="info-title" id="activeTitle">StreamMesh</h2>
+                                    <button type="button" class="icon-btn" id="btnToggleFav" title="Favorilere ekle / çıkar" aria-label="Favorilere ekle veya çıkar">
+                                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87L18.18 22 12 18.27 5.82 22 7 14.14l-5-4.87 6.91-1.01L12 2z"/></svg>
+                                    </button>
+                                    <button type="button" class="icon-btn" id="btnCopyUrl" title="Yayın adresini kopyala" aria-label="Yayın adresini kopyala">
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+                                    </button>
+                                </div>
+                                <div class="info-meta-line" id="activeMetaLine">Yayın bekleniyor</div>
+                                <p class="info-overview hidden" id="activeOverview"></p>
+                            </div>
+                        </div>
+
+                        <div class="info-epg" id="epgPanel">
+                            <div class="epg-row">
+                                <span class="epg-label">Şimdi</span>
+                                <span class="epg-title" id="epgCurrentTitle">—</span>
+                                <span class="epg-time" id="epgCurrentTime"></span>
+                            </div>
+                            <div class="epg-progress-track">
+                                <div class="epg-progress-fill" id="epgProgressFill"></div>
+                            </div>
+                            <div class="epg-row secondary">
+                                <span class="epg-label">Sonra</span>
+                                <span class="epg-title" id="epgNextTitle">—</span>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- AceStream / Manual Stream Panel (Visible only on ACE tab) -->
+                <section class="ace-panel hidden" id="acePanel">
+                    <div class="ace-card">
+                        <h3>Manuel Yayın veya AceStream Başlat</h3>
+                        <p>40 karakterlik AceStream infohash, <code>acestream://</code> bağlantısı veya doğrudan HLS (<code>.m3u8</code>) / MP4 URL adresi girebilirsiniz.</p>
+                        <div class="ace-input-row">
+                            <input type="text" id="manualStreamInput" placeholder="acestream://... veya https://ornek.com/yayin.m3u8">
+                            <button type="button" class="btn btn-primary" id="btnPlayManual">Oynat</button>
+                        </div>
+                        <div class="ace-samples">
+                            <span>Örnekler:</span>
+                            <button type="button" class="text-link" data-sample="https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8">Tears of Steel (HLS)</button>
+                            <button type="button" class="text-link" data-sample="https://tv-trt1.medya.trt.com.tr/master.m3u8">TRT 1 (HLS)</button>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Catalog Section -->
+                <section class="catalog-section" id="catalogSection">
+                    <div class="catalog-toolbar">
+                        <div class="subfilter-bar" id="subFilterBar"></div>
+                        <div class="catalog-actions">
+                            <button type="button" class="btn btn-ghost small hidden" id="btnSeriesBack">← Tüm Diziler</button>
+                            <div class="view-meta" id="catalogMetaText"></div>
+                        </div>
+                    </div>
+
+                    <div class="channel-grid" id="channelGrid"></div>
+
+                    <div class="pagination-bar hidden" id="paginationBar">
+                        <button type="button" class="btn btn-ghost small" id="btnPrevPage">Önceki</button>
+                        <span class="page-indicator" id="pageIndicator">1 / 1</span>
+                        <button type="button" class="btn btn-ghost small" id="btnNextPage">Sonraki</button>
+                    </div>
+                </section>
+            </main>
         </div>
-        <div>StreamMesh Yerel Ağ Medya Merkezi <span id="appVersionLabel">v0.1.28</span> • Açık Yayın</div>
-    </footer>
+    </div>
 
-    <script type="module" src="/Web/js/app.js"></script>
+    <!-- EPG Guide Modal -->
+    <div class="modal-backdrop hidden" id="epgModal" role="dialog" aria-modal="true" aria-labelledby="epgModalTitle">
+        <div class="modal-dialog modal-wide">
+            <div class="modal-header">
+                <div>
+                    <h2 id="epgModalTitle">Canlı Yayın Rehberi (EPG)</h2>
+                    <p class="modal-subtitle">Kanallardaki anlık ve sıradaki program akışı</p>
+                </div>
+                <button type="button" class="icon-btn" data-close="epgModal" aria-label="Kapat">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                </button>
+            </div>
+            <div class="modal-toolbar">
+                <input type="search" id="epgSearchInput" placeholder="Kanal veya program ara…">
+            </div>
+            <div class="modal-body" id="epgGuideBody"></div>
+        </div>
+    </div>
+
+    <!-- M3U & Sources Modal -->
+    <div class="modal-backdrop hidden" id="m3uModal" role="dialog" aria-modal="true" aria-labelledby="m3uModalTitle">
+        <div class="modal-dialog">
+            <div class="modal-header">
+                <div>
+                    <h2 id="m3uModalTitle">M3U Çalma Listeleri</h2>
+                    <p class="modal-subtitle">Smart TV, VLC, Kodi veya IPTV oynatıcılar için güncel bağlantılar</p>
+                </div>
+                <button type="button" class="icon-btn" data-close="m3uModal" aria-label="Kapat">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="m3u-filters">
+                    <label class="field-group">
+                        <span>Kategori Filtresi</span>
+                        <select id="m3uCategoryFilter">
+                            <option value="">Tüm Kategoriler</option>
+                            <option value="TV">Canlı TV</option>
+                            <option value="Filmler">Filmler</option>
+                            <option value="Diziler">Diziler</option>
+                            <option value="Radyo">Radyo</option>
+                            <option value="Kamera">Kamera</option>
+                        </select>
+                    </label>
+                    <label class="checkbox-row">
+                        <input type="checkbox" id="m3uExcludeLocked" checked>
+                        <span>Kilitli / yetişkin kanalları hariç tut</span>
+                    </label>
+                </div>
+
+                <div class="m3u-option">
+                    <div class="m3u-option-head">
+                        <strong>Smart Router M3U</strong>
+                        <span>Önerilen</span>
+                    </div>
+                    <p>YouTube, AceStream, Stalker, özel başlıklı ve çok kaynaklı yayınları sunucu üzerinden yedekli olarak yönlendirir.</p>
+                    <div class="m3u-url-row">
+                        <input type="text" id="m3uSmartUrl" readonly>
+                        <button type="button" class="btn btn-ghost small" data-copy-target="m3uSmartUrl">Kopyala</button>
+                        <a class="btn btn-primary small" id="m3uSmartDownload" download="StreamMesh.m3u">İndir</a>
+                    </div>
+                </div>
+
+                <div class="m3u-option">
+                    <div class="m3u-option-head">
+                        <strong>Doğrudan M3U (VLC / Smart TV)</strong>
+                        <span>Doğrudan URL</span>
+                    </div>
+                    <p>Standart HTTP/HLS yayınları doğrudan kaynak adresiyle verir; özel başlık gerektirenler için <code>#EXTVLCOPT</code> ekler.</p>
+                    <div class="m3u-url-row">
+                        <input type="text" id="m3uDirectUrl" readonly>
+                        <button type="button" class="btn btn-ghost small" data-copy-target="m3uDirectUrl">Kopyala</button>
+                        <a class="btn btn-primary small" id="m3uDirectDownload" download="StreamMesh-Direct.m3u">İndir</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Plugins & Settings Modal -->
+    <div class="modal-backdrop hidden" id="pluginsModal" role="dialog" aria-modal="true" aria-labelledby="pluginsModalTitle">
+        <div class="modal-dialog modal-wide">
+            <div class="modal-header">
+                <div>
+                    <h2 id="pluginsModalTitle">Eklentiler ve Sistem Ayarları</h2>
+                    <p class="modal-subtitle" id="pluginsSummaryText">Modüller yükleniyor…</p>
+                </div>
+                <button type="button" class="icon-btn" data-close="pluginsModal" aria-label="Kapat">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                </button>
+            </div>
+            <div class="modal-toolbar">
+                <div class="tab-row" id="pluginCategoryTabs"></div>
+                <input type="search" id="pluginSearchInput" placeholder="Eklenti ara…">
+            </div>
+            <div class="modal-notice hidden" id="pluginNoticeBanner"></div>
+            <div class="modal-body" id="pluginsGridBody"></div>
+        </div>
+    </div>
+
+    <!-- Parental PIN Modal -->
+    <div class="modal-backdrop hidden" id="pinModal" role="dialog" aria-modal="true" aria-labelledby="pinModalTitle">
+        <div class="modal-dialog modal-narrow">
+            <div class="modal-header">
+                <div>
+                    <h2 id="pinModalTitle">Kilitli İçerik</h2>
+                    <p class="modal-subtitle" id="pinChannelName">Devam etmek için 4 haneli PIN kodunu girin.</p>
+                </div>
+                <button type="button" class="icon-btn" data-close="pinModal" aria-label="Kapat">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                </button>
+            </div>
+            <form class="modal-body pin-form" id="pinForm">
+                <input type="password" id="pinInput" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="••••" autocomplete="off" required>
+                <span class="pin-error hidden" id="pinError">Geçersiz PIN kodu.</span>
+                <div class="pin-actions">
+                    <button type="button" class="btn btn-ghost" data-close="pinModal">Vazgeç</button>
+                    <button type="submit" class="btn btn-primary">Kilidi Aç</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+
+    <script type="module" src="/Web/js/app.js?v=0.1.30.2"></script>
 </body>
 </html>

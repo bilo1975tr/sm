@@ -778,6 +778,34 @@ namespace StreamMesh.Core.Database.Repositories
             }
         }
 
+        public async Task<(int Count, long MaxAddedDate, string Signature)> GetChannelsSignatureAsync()
+        {
+            using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync();
+            var cmd = connection.CreateCommand();
+            cmd.CommandText = @"
+                SELECT COUNT(*),
+                       IFNULL(MAX(AddedDate), 0),
+                       CAST(IFNULL(SUM(IsFavorite), 0) AS INTEGER),
+                       CAST(IFNULL(SUM(IsLocked), 0) AS INTEGER),
+                       CAST(IFNULL(SUM(LastPositionMs), 0) AS INTEGER)
+                FROM Channels";
+
+            using var reader = await cmd.ExecuteReaderAsync();
+            if (await reader.ReadAsync())
+            {
+                int count = reader.IsDBNull(0) ? 0 : reader.GetInt32(0);
+                long maxAdded = reader.IsDBNull(1) ? 0 : reader.GetInt64(1);
+                long favSum = reader.IsDBNull(2) ? 0 : reader.GetInt64(2);
+                long lockSum = reader.IsDBNull(3) ? 0 : reader.GetInt64(3);
+                long posSum = reader.IsDBNull(4) ? 0 : reader.GetInt64(4);
+                string sig = $"{count}:{maxAdded}:{favSum}:{lockSum}:{posSum}";
+                return (count, maxAdded, sig);
+            }
+
+            return (0, 0, "0:0:0:0:0");
+        }
+
         public int GetChannelCountBySource(string url)
         {
             if (string.IsNullOrWhiteSpace(url)) return 0;
@@ -948,6 +976,58 @@ namespace StreamMesh.Core.Database.Repositories
             {
                 DatabaseEngine.NotifyDatabaseUpdated();
             }
+        }
+
+        public async Task<bool> UpdateChannelFavoriteAsync(string id, bool isFavorite)
+        {
+            if (string.IsNullOrWhiteSpace(id)) return false;
+            await _dbLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                await connection.OpenAsync().ConfigureAwait(false);
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = "UPDATE Channels SET IsFavorite = @Fav WHERE Id = @Id";
+                cmd.Parameters.AddWithValue("@Fav", isFavorite ? 1 : 0);
+                cmd.Parameters.AddWithValue("@Id", id);
+                int affected = await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
+                if (affected > 0)
+                {
+                    DatabaseEngine.NotifyDatabaseUpdated();
+                    return true;
+                }
+                return false;
+            }
+            catch (Exception ex)
+            {
+                LogService.LogError($"ChannelRepository.UpdateChannelFavoriteAsync failed for Id: {id}", ex);
+                return false;
+            }
+            finally { _dbLock.Release(); }
+        }
+
+        public async Task<bool> UpdateChannelPositionAsync(string id, long lastPositionMs)
+        {
+            if (string.IsNullOrWhiteSpace(id)) return false;
+            long safePos = Math.Max(0, lastPositionMs);
+            await _dbLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                using var connection = new SqliteConnection(_connectionString);
+                await connection.OpenAsync().ConfigureAwait(false);
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = "UPDATE Channels SET LastPositionMs = @Lp, IsWatched = CASE WHEN @Lp > 0 THEN 1 ELSE IsWatched END WHERE Id = @Id";
+                cmd.Parameters.AddWithValue("@Lp", safePos);
+                cmd.Parameters.AddWithValue("@Id", id);
+                int affected = await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
+                return affected > 0;
+            }
+            catch (Exception ex)
+            {
+                LogService.LogError($"ChannelRepository.UpdateChannelPositionAsync failed for Id: {id}", ex);
+                return false;
+            }
+            finally { _dbLock.Release(); }
         }
 
         public async Task CleanupDuplicatesAsync()

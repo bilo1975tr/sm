@@ -37,18 +37,39 @@ namespace StreamMesh.Core.Media
         public static string DetectCountryCode(string? rawName)
         {
             if (string.IsNullOrWhiteSpace(rawName)) return "";
-            string s = rawName.ToLowerInvariant();
-            if (s.Contains("[de]") || s.Contains("(de)") || s.StartsWith("de•") || s.StartsWith("de:") || s.StartsWith("de -") || s.EndsWith(" de")) return "de";
-            if (s.Contains("[tr]") || s.Contains("(tr)") || s.StartsWith("tr•") || s.StartsWith("tr:") || s.StartsWith("tr -") || s.EndsWith(" tr")) return "tr";
-            if (s.Contains("[uk]") || s.Contains("(uk)") || s.Contains("[gb]") || s.Contains("(gb)") || s.StartsWith("uk•") || s.StartsWith("uk:")) return "gb";
-            if (s.Contains("[us]") || s.Contains("(us)") || s.StartsWith("us•") || s.StartsWith("us:")) return "us";
-            if (s.Contains("[fr]") || s.Contains("(fr)") || s.StartsWith("fr•") || s.StartsWith("fr:") || s.EndsWith(" fr")) return "fr";
-            if (s.Contains("[es]") || s.Contains("(es)") || s.StartsWith("es•") || s.StartsWith("es:") || s.EndsWith(" es")) return "es";
-            if (s.Contains("[it]") || s.Contains("(it)") || s.StartsWith("it•") || s.StartsWith("it:") || s.EndsWith(" it")) return "it";
-            if (s.Contains("[nl]") || s.Contains("(nl)") || s.StartsWith("nl•") || s.StartsWith("nl:") || s.EndsWith(" nl")) return "nl";
-            if (s.Contains("[ru]") || s.Contains("(ru)") || s.StartsWith("ru•") || s.StartsWith("ru:") || s.EndsWith(" ru")) return "ru";
-            if (s.Contains("[az]") || s.Contains("(az)") || s.StartsWith("az•") || s.StartsWith("az:") || s.EndsWith(" az")) return "az";
-            if (s.Contains("[ar]") || s.Contains("(ar)") || s.StartsWith("ar•") || s.StartsWith("ar:")) return "ar";
+            string s = rawName.ToLowerInvariant().Trim();
+
+            static bool HasCode(string text, params string[] codes)
+            {
+                foreach (var c in codes)
+                {
+                    if (text.Contains($"[{c}]") || text.Contains($"({c})") ||
+                        text.StartsWith($"{c}•") || text.StartsWith($"{c}:") ||
+                        text.StartsWith($"{c} -") || text.StartsWith($"{c} |") ||
+                        text.EndsWith($" {c}") || text.EndsWith($".{c}") ||
+                        text.EndsWith($"_{c}") || text.EndsWith($"-{c}") ||
+                        text.Contains($".{c}.") || text.Contains($".{c}@") ||
+                        text.Contains($"_{c}.") || text.Contains($" {c} "))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            if (HasCode(s, "de", "at", "ch") || s.Contains("germany") || s.Contains("deutsch") || s.Contains("german") || s.Contains("almanya") || s.Contains("almanca")) return "de";
+            if (HasCode(s, "tr") || s.Contains("turkey") || s.Contains("türkiye") || s.Contains("turkiye") || s.Contains("türkçe") || s.Contains("turkce")) return "tr";
+            if (HasCode(s, "uk", "gb") || s.Contains("united kingdom") || s.Contains("ingiltere")) return "gb";
+            if (HasCode(s, "us", "usa") || s.Contains("united states") || s.Contains("america")) return "us";
+            if (HasCode(s, "fr") || s.Contains("france") || s.Contains("french")) return "fr";
+            if (HasCode(s, "es") || s.Contains("spain") || s.Contains("spanish")) return "es";
+            if (HasCode(s, "it") || s.Contains("italy") || s.Contains("italian")) return "it";
+            if (HasCode(s, "nl") || s.Contains("netherlands") || s.Contains("dutch")) return "nl";
+            if (HasCode(s, "ru") || s.Contains("russia") || s.Contains("russian")) return "ru";
+            if (HasCode(s, "az") || s.Contains("azerbaijan")) return "az";
+            if (HasCode(s, "ar") || s.Contains("arabic")) return "ar";
+            if (HasCode(s, "pt", "br") || s.Contains("portugal") || s.Contains("brazil")) return "pt";
+            if (HasCode(s, "pl") || s.Contains("poland") || s.Contains("polish")) return "pl";
             return "";
         }
 
@@ -90,37 +111,48 @@ namespace StreamMesh.Core.Media
             }
             if (string.IsNullOrWhiteSpace(channelName)) return list;
 
+            // 1. Exact raw name first
             list.Add(channelName.Trim());
 
             string strippedLang = LangTagRegex.Replace(channelName, "").Trim();
-            if (!string.IsNullOrWhiteSpace(strippedLang) && !list.Contains(strippedLang, StringComparer.OrdinalIgnoreCase))
+            string clean = GetCleanName(channelName);
+            string fullyStripped = ResolutionUhdRegex.Replace(strippedLang, "").Trim();
+            fullyStripped = MultiSpaceRegex.Replace(fullyStripped, " ").Trim(' ', '-', '_', ':', '|', '.', '\'', '"');
+
+            // 2. Region-specific variants BEFORE any stripped generic names (prevents Syfy [DE] matching US Syfy!)
+            var langMatch = LangTagRegex.Match(channelName);
+            string detectedLang = langMatch.Success
+                ? (langMatch.Groups[1].Success ? langMatch.Groups[1].Value : langMatch.Groups[2].Value).ToLowerInvariant()
+                : DetectCountryCode(channelName);
+
+            if (!string.IsNullOrWhiteSpace(detectedLang) && !string.IsNullOrWhiteSpace(fullyStripped))
             {
-                list.Add(strippedLang);
+                list.Add($"{fullyStripped}.{detectedLang}");
+                list.Add($"{fullyStripped} {detectedLang.ToUpperInvariant()}");
+                list.Add($"{fullyStripped} [{detectedLang.ToUpperInvariant()}]");
+                list.Add($"{fullyStripped}_{detectedLang}");
+                list.Add($"{detectedLang.ToUpperInvariant()}: {fullyStripped}");
+                if (!string.IsNullOrWhiteSpace(strippedLang) && !strippedLang.Equals(fullyStripped, StringComparison.OrdinalIgnoreCase))
+                {
+                    list.Add($"{strippedLang}.{detectedLang}");
+                    list.Add($"{strippedLang} {detectedLang.ToUpperInvariant()}");
+                }
             }
 
-            string clean = GetCleanName(channelName);
+            // 3. Clean name (keeps significant [DE]/[TR] tags when present)
             if (!string.IsNullOrWhiteSpace(clean) && !list.Contains(clean, StringComparer.OrdinalIgnoreCase))
             {
                 list.Add(clean);
             }
 
-            string fullyStripped = ResolutionUhdRegex.Replace(strippedLang, "").Trim();
-            fullyStripped = MultiSpaceRegex.Replace(fullyStripped, " ").Trim(' ', '-', '_', ':', '|', '.', '\'', '"');
+            // 4. Generic stripped fallbacks strictly last
+            if (!string.IsNullOrWhiteSpace(strippedLang) && !list.Contains(strippedLang, StringComparer.OrdinalIgnoreCase))
+            {
+                list.Add(strippedLang);
+            }
             if (!string.IsNullOrWhiteSpace(fullyStripped) && !list.Contains(fullyStripped, StringComparer.OrdinalIgnoreCase))
             {
                 list.Add(fullyStripped);
-            }
-
-            var langMatch = LangTagRegex.Match(channelName);
-            if (langMatch.Success && !string.IsNullOrWhiteSpace(fullyStripped))
-            {
-                string lang = (langMatch.Groups[1].Success ? langMatch.Groups[1].Value : langMatch.Groups[2].Value).ToLowerInvariant();
-                list.Add($"{fullyStripped}.{lang}");
-                list.Add($"{fullyStripped} {lang.ToUpperInvariant()}");
-                if (!string.IsNullOrWhiteSpace(strippedLang) && !strippedLang.Equals(fullyStripped, StringComparison.OrdinalIgnoreCase))
-                {
-                    list.Add($"{strippedLang}.{lang}");
-                }
             }
 
             return list.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -132,19 +164,32 @@ namespace StreamMesh.Core.Media
             if (string.IsNullOrWhiteSpace(channelName)) return false;
 
             string nameLower = channelName.ToLowerInvariant();
+            string detected = DetectCountryCode(channelName);
+
             if (languageFilter.Contains("Almanca") || languageFilter.Contains("DE") || languageFilter.Equals("de", StringComparison.OrdinalIgnoreCase))
             {
-                return GermanYearTagRegex.IsMatch(nameLower) || nameLower.Contains("[de]") || nameLower.Contains("(de)") || nameLower.Contains("deutsch") || nameLower.Contains("german");
+                return detected == "de" || GermanYearTagRegex.IsMatch(nameLower) ||
+                       nameLower.Contains("[de]") || nameLower.Contains("(de)") ||
+                       nameLower.Contains(".de") || nameLower.Contains("deutsch") || nameLower.Contains("german");
             }
             if (languageFilter.Contains("Türkçe") || languageFilter.Contains("TR") || languageFilter.Equals("tr", StringComparison.OrdinalIgnoreCase))
             {
-                bool hasOtherLangTag = OtherLangTagRegex.IsMatch(nameLower);
-                bool isTurkish = nameLower.Contains("[tr]") || nameLower.Contains("(tr)") || nameLower.Contains("türk") || nameLower.Contains("turk") || nameLower.Contains("tr ") || nameLower.EndsWith(" tr");
-                return isTurkish || !hasOtherLangTag;
+                bool isTurkish = detected == "tr" || nameLower.Contains("[tr]") || nameLower.Contains("(tr)") ||
+                                 nameLower.Contains(".tr") || nameLower.Contains("türk") || nameLower.Contains("turk");
+                bool hasConflictingCountry = !string.IsNullOrEmpty(detected) && detected != "tr";
+                return isTurkish || (!hasConflictingCountry && !OtherLangTagRegex.IsMatch(nameLower));
             }
             if (languageFilter.Contains("İngilizce") || languageFilter.Contains("EN") || languageFilter.Equals("en", StringComparison.OrdinalIgnoreCase))
             {
-                return nameLower.Contains("[en]") || nameLower.Contains("(en)") || nameLower.Contains("english") || nameLower.Contains("ingiltere") || nameLower.Contains("usa") || nameLower.Contains("uk");
+                return detected == "gb" || detected == "us" || nameLower.Contains("[en]") || nameLower.Contains("(en)") ||
+                       nameLower.Contains(".uk") || nameLower.Contains(".us") || nameLower.Contains("english") ||
+                       nameLower.Contains("ingiltere") || nameLower.Contains("usa") || nameLower.Contains("uk");
+            }
+            if (!string.IsNullOrEmpty(detected))
+            {
+                string filterNorm = languageFilter.Trim().ToLowerInvariant();
+                if (filterNorm == "gb" || filterNorm == "uk") return detected == "gb";
+                return string.Equals(detected, filterNorm, StringComparison.OrdinalIgnoreCase);
             }
             return true;
         }

@@ -1,180 +1,210 @@
-import { appState } from './state.js';
-import { resetDpadFocus } from './ui.js';
+// StreamMesh Category, Series & Search Filtering
 
-/**
- * Filters allChannels based on current tab, sub-category, and search query.
- */
-export function getFilteredItems() {
-    const items = appState.allChannels.filter(c => {
-        // Tab filter
-        if (appState.currentTab === 'FAVORİLER') {
-            if (!appState.favoritesSet.has(c.id)) return false;
-        } else if (appState.currentTab === 'DEVAM_ET') {
-            if (!appState.continueWatchingMap.has(c.id)) return false;
-        } else if (appState.currentTab === 'TV') {
-            if (c.category !== 'TV') return false;
-        } else if (appState.currentTab === 'Filmler') {
-            if (c.category !== 'Filmler') return false;
-        } else if (appState.currentTab === 'Diziler') {
-            if (c.category !== 'Diziler') return false;
+import { state } from './state.js';
+import { renderChannelList } from './channelList.js';
+
+const TAB_TITLES = {
+    TV: 'Canlı TV',
+    Filmler: 'Filmler',
+    Diziler: 'Diziler',
+    Radyo: 'Radyo',
+    Kamera: 'Kamera',
+    DEVAM_ET: 'Devam Et',
+    FAVORİLER: 'Favoriler',
+    ACE: 'AceStream / Manuel URL'
+};
+
+export function updateNavCounts() {
+    const counts = {
+        TV: 0,
+        Filmler: 0,
+        Diziler: 0,
+        Radyo: 0,
+        Kamera: 0,
+        DEVAM_ET: 0,
+        FAVORİLER: 0
+    };
+
+    const seriesSet = new Set();
+    for (const ch of state.allChannels) {
+        if (ch.category === 'TV') counts.TV++;
+        else if (ch.category === 'Filmler') counts.Filmler++;
+        else if (ch.category === 'Diziler') {
+            seriesSet.add(ch.seriesBaseName || ch.name);
+        } else if (ch.category === 'Radyo') counts.Radyo++;
+        else if (ch.category === 'Kamera') counts.Kamera++;
+
+        const pos = state.watchPositions[ch.id]?.posMs ?? ch.lastPositionMs ?? 0;
+        if (pos > 0) counts.DEVAM_ET++;
+        if (state.favorites.has(ch.id)) counts.FAVORİLER++;
+    }
+    counts.Diziler = seriesSet.size;
+
+    document.querySelectorAll('[data-count]').forEach((el) => {
+        const key = el.getAttribute('data-count');
+        if (key && Object.prototype.hasOwnProperty.call(counts, key)) {
+            el.textContent = String(counts[key]);
         }
+    });
+}
 
-        // Sub-category filter
-        if (appState.currentSubFilter !== 'Tümü') {
-            const subLower = appState.currentSubFilter.toLowerCase();
-            const groupMatch = (c.group || '').toLowerCase().includes(subLower);
-            const nameMatch = (c.name || '').toLowerCase().includes(subLower);
-            const sourceMatch = (c.sourceType || '').toLowerCase().includes(subLower);
-            if (!groupMatch && !nameMatch && !sourceMatch) return false;
+function getBaseTabChannels() {
+    const tab = state.currentTab;
+    return state.allChannels.filter((ch) => {
+        if (tab === 'FAVORİLER') return state.favorites.has(ch.id);
+        if (tab === 'DEVAM_ET') {
+            const pos = state.watchPositions[ch.id]?.posMs ?? ch.lastPositionMs ?? 0;
+            return pos > 0;
         }
+        if (tab === 'ACE') {
+            return ch.sourceType === 'ACESTREAM' || ch.routerType === 'ACESTREAM' || String(ch.url).startsWith('acestream://');
+        }
+        return ch.category === tab;
+    });
+}
 
-        // Search query
-        if (appState.searchQuery) {
-            const n = (c.name || '').toLowerCase();
-            const g = (c.group || '').toLowerCase();
-            const e = (c.epg || '').toLowerCase();
-            if (!n.includes(appState.searchQuery) && !g.includes(appState.searchQuery) && !e.includes(appState.searchQuery)) {
-                return false;
+export function renderSubFilters() {
+    const bar = document.getElementById('subFilterBar');
+    if (!bar) return;
+    bar.innerHTML = '';
+
+    if (state.currentTab === 'Diziler' && state.selectedSeries) {
+        const seasons = new Set();
+        for (const ch of state.allChannels) {
+            if (ch.category === 'Diziler' && (ch.seriesBaseName || ch.name) === state.selectedSeries) {
+                seasons.add(ch.seasonNumber > 0 ? `Sezon ${ch.seasonNumber}` : 'Bölümler');
             }
         }
-
-        return true;
-    });
-
-    if (appState.currentTab === 'DEVAM_ET') {
-        items.sort((a, b) => {
-            const ta = appState.continueWatchingMap.get(a.id)?.timestamp || 0;
-            const tb = appState.continueWatchingMap.get(b.id)?.timestamp || 0;
-            return tb - ta;
+        const options = ['Tümü', ...Array.from(seasons).sort()];
+        options.forEach((opt) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `filter-tab${state.currentSubFilter === opt ? ' active' : ''}`;
+            btn.textContent = opt;
+            btn.addEventListener('click', () => setSubFilter(opt));
+            bar.appendChild(btn);
         });
-    }
-
-    return items;
-}
-
-/**
- * Handles switching between TV, Filmler, Diziler, DEVAM_ET, ACE, and FAVORİLER tabs.
- */
-export function switchMediaTab(tabName) {
-    appState.currentTab = tabName;
-    appState.currentPage = 1;
-    resetDpadFocus();
-
-    document.querySelectorAll('.tab-btn').forEach(b => {
-        b.classList.remove('active');
-    });
-
-    if (tabName === 'TV') document.getElementById('tabLiveTv')?.classList.add('active');
-    else if (tabName === 'Filmler') document.getElementById('tabMovies')?.classList.add('active');
-    else if (tabName === 'Diziler') document.getElementById('tabSeries')?.classList.add('active');
-    else if (tabName === 'DEVAM_ET') document.getElementById('tabContinue')?.classList.add('active');
-    else if (tabName === 'ACE') document.getElementById('tabAce')?.classList.add('active');
-    else if (tabName === 'FAVORİLER') document.getElementById('tabFavs')?.classList.add('active');
-
-    const pills = document.getElementById('subCategoryPills');
-    const mediaList = document.getElementById('mediaList');
-    const quickPlay = document.getElementById('quickPlayArea');
-    const pagination = document.getElementById('paginationBar');
-
-    if (tabName === 'ACE') {
-        if (pills) pills.style.display = 'none';
-        if (mediaList) mediaList.style.display = 'none';
-        if (quickPlay) quickPlay.style.display = 'flex';
-        if (pagination) pagination.style.display = 'none';
-        const countLbl = document.getElementById('itemCountLabel');
-        const pageLbl = document.getElementById('pageCountLabel');
-        if (countLbl) countLbl.innerText = 'AceStream & Manuel Oynatıcı';
-        if (pageLbl) pageLbl.innerText = 'Doğrudan Giriş';
         return;
-    } else {
-        if (pills) pills.style.display = 'flex';
-        if (mediaList) mediaList.style.display = 'flex';
-        if (quickPlay) quickPlay.style.display = 'none';
-        if (pagination) pagination.style.display = 'flex';
     }
 
-    updateSubCategoryPills(tabName);
-    if (window.renderChannelList) window.renderChannelList();
-    if (mediaList) mediaList.scrollTop = 0;
-}
-
-let searchDebounceTimer = null;
-
-/**
- * Dynamically updates subcategory filter pills depending on active media tab and actual channels.
- */
-export function updateSubCategoryPills(tabName) {
-    const container = document.getElementById('subCategoryPills');
-    if (!container) return;
-    appState.currentSubFilter = 'Tümü';
-
-    const tabItems = appState.allChannels.filter((c) => {
-        if (tabName === 'FAVORİLER') return appState.favoritesSet.has(c.id);
-        if (tabName === 'DEVAM_ET') return appState.continueWatchingMap.has(c.id);
-        if (tabName === 'TV' || tabName === 'Filmler' || tabName === 'Diziler') {
-            return c.category === tabName;
-        }
-        return true;
-    });
-
-    const pills = ['Tümü'];
-    const seen = new Set(pills);
-    let hasAce = false;
-
-    tabItems.forEach((c) => {
-        if (c.sourceType === 'ACESTREAM') hasAce = true;
-        const groupName = (c.group || '').trim();
-        if (groupName && !seen.has(groupName) && pills.length < 14) {
-            seen.add(groupName);
-            pills.push(groupName);
-        }
-    });
-
-    if (hasAce && !seen.has('AceStream')) {
-        pills.push('AceStream');
+    const base = state.searchQuery.trim()
+        ? state.filteredChannels
+        : getBaseTabChannels();
+    const groups = new Map();
+    for (const ch of base) {
+        const g = ch.group || 'Genel';
+        groups.set(g, (groups.get(g) || 0) + 1);
     }
 
-    container.innerHTML = '';
-    const fragment = document.createDocumentFragment();
-    pills.forEach((cat, idx) => {
+    const sortedGroups = Array.from(groups.keys()).sort((a, b) => a.localeCompare(b, 'tr'));
+    if (sortedGroups.length <= 1) return;
+
+    const options = ['Tümü', ...sortedGroups.slice(0, 14)];
+    options.forEach((opt) => {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'sub-pill' + (idx === 0 ? ' active' : '');
-        btn.textContent = cat;
-        btn.addEventListener('click', () => setSubFilter(cat, btn));
-        fragment.appendChild(btn);
+        btn.className = `filter-tab${state.currentSubFilter === opt ? ' active' : ''}`;
+        btn.textContent = opt;
+        btn.addEventListener('click', () => setSubFilter(opt));
+        bar.appendChild(btn);
     });
-    container.appendChild(fragment);
 }
 
-/**
- * Sets active sub-category filter.
- */
-export function setSubFilter(filterName, btnEl) {
-    appState.currentSubFilter = filterName;
-    appState.currentPage = 1;
-    resetDpadFocus();
-    document.querySelectorAll('#subCategoryPills .sub-pill').forEach(b => b.classList.remove('active'));
-    if (btnEl) btnEl.classList.add('active');
-    if (window.renderChannelList) window.renderChannelList();
-    const mediaList = document.getElementById('mediaList');
-    if (mediaList) mediaList.scrollTop = 0;
-}
+export function applyFilters(options = {}) {
+    const preservePage = Boolean(options?.preservePage);
+    const prevPage = state.currentPage;
+    const q = state.searchQuery.trim().toLowerCase();
+    let list = getBaseTabChannels();
 
-/**
- * Handles text input search filtering with a short debounce.
- */
-export function handleSearch() {
-    const input = document.getElementById('filterInput');
-    const nextQuery = input ? input.value.toLowerCase().trim() : '';
-    if (searchDebounceTimer !== null) {
-        clearTimeout(searchDebounceTimer);
+    if (state.currentTab === 'Diziler' && state.selectedSeries) {
+        list = list.filter((ch) => (ch.seriesBaseName || ch.name) === state.selectedSeries);
+        if (state.currentSubFilter !== 'Tümü') {
+            list = list.filter((ch) => {
+                const label = ch.seasonNumber > 0 ? `Sezon ${ch.seasonNumber}` : 'Bölümler';
+                return label === state.currentSubFilter;
+            });
+        }
+        list.sort((a, b) => (a.seasonNumber - b.seasonNumber) || (a.episodeNumber - b.episodeNumber) || a.name.localeCompare(b.name, 'tr'));
+    } else if (state.currentSubFilter !== 'Tümü') {
+        list = list.filter((ch) => (ch.group || 'Genel') === state.currentSubFilter);
     }
-    searchDebounceTimer = setTimeout(() => {
-        searchDebounceTimer = null;
-        appState.searchQuery = nextQuery;
-        appState.currentPage = 1;
-        resetDpadFocus();
-        if (window.renderChannelList) window.renderChannelList();
-    }, 150);
+
+    if (q) {
+        list = state.allChannels.filter((ch) => {
+            const epgTitle = state.epgBatch[ch.id]?.title || ch.epg || '';
+            const hay = `${ch.name} ${ch.group} ${ch.category} ${ch.seriesBaseName} ${epgTitle} ${ch.overview}`.toLowerCase();
+            return hay.includes(q);
+        });
+        if (state.currentSubFilter !== 'Tümü') {
+            const existsInSearch = list.some((ch) => (ch.group || 'Genel') === state.currentSubFilter);
+            if (!existsInSearch) state.currentSubFilter = 'Tümü';
+            else list = list.filter((ch) => (ch.group || 'Genel') === state.currentSubFilter);
+        }
+    }
+
+    state.filteredChannels = list;
+    state.currentPage = preservePage ? prevPage : 1;
+
+    const heading = document.getElementById('viewHeading');
+    if (heading) {
+        if (q) heading.textContent = 'Arama Sonuçları';
+        else if (state.currentTab === 'Diziler' && state.selectedSeries) heading.textContent = state.selectedSeries;
+        else heading.textContent = TAB_TITLES[state.currentTab] || 'Canlı TV';
+    }
+
+    const backBtn = document.getElementById('btnSeriesBack');
+    if (backBtn) {
+        backBtn.classList.toggle('hidden', !(state.currentTab === 'Diziler' && state.selectedSeries && !q));
+    }
+
+    const acePanel = document.getElementById('acePanel');
+    if (acePanel) {
+        acePanel.classList.toggle('hidden', state.currentTab !== 'ACE' || Boolean(q));
+    }
+
+    renderSubFilters();
+    updateNavCounts();
+    renderChannelList();
+}
+
+export function switchMediaTab(tab) {
+    state.currentTab = tab;
+    state.currentSubFilter = 'Tümü';
+    state.selectedSeries = null;
+    state.searchQuery = '';
+    const searchInput = document.getElementById('searchInput');
+    if (searchInput) searchInput.value = '';
+
+    document.querySelectorAll('.nav-item[data-tab]').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-tab') === tab);
+    });
+
+    const sidebar = document.getElementById('sidebar');
+    const backdrop = document.getElementById('sidebarBackdrop');
+    sidebar?.classList.remove('open');
+    backdrop?.classList.remove('open');
+
+    applyFilters();
+}
+
+export function setSubFilter(sub) {
+    state.currentSubFilter = sub;
+    applyFilters();
+}
+
+export function handleSearch(value) {
+    state.searchQuery = String(value ?? '');
+    applyFilters();
+}
+
+export function openSeriesGroup(seriesTitle) {
+    state.selectedSeries = seriesTitle;
+    state.currentSubFilter = 'Tümü';
+    applyFilters();
+}
+
+export function closeSeriesGroup() {
+    state.selectedSeries = null;
+    state.currentSubFilter = 'Tümü';
+    applyFilters();
 }
