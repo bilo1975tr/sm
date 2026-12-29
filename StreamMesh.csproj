@@ -22,8 +22,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <None Remove="server.js;src\**;run.bat;public\**;package.json;package-lock.json;metadata.json;README.md;.gitignore;.env*" />
-    <Content Remove="server.js;src\**;run.bat;public\**;package.json;package-lock.json;metadata.json;README.md;.gitignore;.env*" />
+    <Compile Remove="yedek\**;eski player\**;tests\**;data\**;server.js;src\**;Core\Utils\FlyleafHelper.cs;**\MediaDetailsWindow.xaml.cs;**\SeriesDetailsWindow.xaml.cs" />
+    <Page Remove="yedek\**;eski player\**;tests\**;**\MediaDetailsWindow.xaml;**\SeriesDetailsWindow.xaml" />
+    <None Remove="yedek\**;eski player\**;tests\**;data\**;server.js;src\**;run.bat;public\**;package.json;package-lock.json;metadata.json;README.md;.gitignore;.env*;Core\Utils\FlyleafHelper.cs;**\MediaDetailsWindow.*;**\SeriesDetailsWindow.*" />
+    <Content Remove="yedek\**;eski player\**;tests\**;data\**;server.js;src\**;run.bat;public\**;package.json;package-lock.json;metadata.json;README.md;.gitignore;.env*;Core\Utils\FlyleafHelper.cs;**\MediaDetailsWindow.*;**\SeriesDetailsWindow.*" />
   </ItemGroup>
 
   <ItemGroup>
