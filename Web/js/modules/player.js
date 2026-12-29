@@ -497,6 +497,12 @@ function attachStreamSource(url, ch, useDirect) {
         } catch {
             resolvedUrl = streamUrl;
         }
+        const loadingEl = document.getElementById('loadingText');
+        if (loadingEl) {
+            loadingEl.textContent = isAceChannel
+                ? 'AceStream P2P akışı başlatılıyor…'
+                : 'Yayın bağlanıyor…';
+        }
         if (typeof window.mpegts === 'undefined' || !window.mpegts.isSupported()) {
             video.src = resolvedUrl;
             video.load();
@@ -513,13 +519,64 @@ function attachStreamSource(url, ch, useDirect) {
             },
             {
                 enableWorker: true,
-                liveBufferLatencyChasing: true,
-                stashInitialSize: 256 * 1024
+                enableStashBuffer: true,
+                stashInitialSize: 256 * 1024,
+                autoCleanupSourceBuffer: true,
+                liveBufferLatencyChasing: false
             }
         );
         state.mpegtsInstance = player;
+        let hasRenderedFrame = false;
+        let playAttempted = false;
+        let stallTimer = null;
+
+        const clearStallTimer = () => {
+            if (stallTimer) {
+                clearTimeout(stallTimer);
+                stallTimer = null;
+            }
+        };
+
+        const markPlaying = () => {
+            clearStallTimer();
+            if (!isCurrent() || state.mpegtsInstance !== player) return;
+            hasRenderedFrame = true;
+            onPlaySuccess();
+        };
+
+        video.addEventListener('playing', markPlaying, { once: true });
+        video.addEventListener('canplay', () => {
+            if (!isCurrent() || state.mpegtsInstance !== player) return;
+            if (!playAttempted) {
+                playAttempted = true;
+                tryPlay(true);
+            }
+        }, { once: true });
+        video.addEventListener('loadeddata', () => {
+            if (!isCurrent() || state.mpegtsInstance !== player) return;
+            if (!playAttempted) {
+                playAttempted = true;
+                tryPlay(true);
+            }
+        }, { once: true });
+
+        stallTimer = setTimeout(() => {
+            if (!isCurrent() || state.mpegtsInstance !== player || hasRenderedFrame) return;
+            if (!video.paused && video.readyState >= 2 && video.currentTime > 0) {
+                markPlaying();
+                return;
+            }
+            if (video.seekable && video.seekable.length > 0 && video.seekable.end(video.seekable.length - 1) > 3 && video.readyState < 3) {
+                showError(
+                    'Yayın tarayıcıda çözümlenemedi',
+                    'Veri geliyor ancak görüntü başlatılamadı. Yayının kodeği (ör. H.265/HEVC veya AC3) tarayıcı tarafından desteklenmiyor olabilir.'
+                );
+            }
+        }, 18000);
+
         player.attachMediaElement(video);
         player.on(window.mpegts.Events.ERROR, (_type, detail) => {
+            clearStallTimer();
             if (!isCurrent()) return;
             destroyActiveEngines();
             showError(
@@ -529,14 +586,7 @@ function attachStreamSource(url, ch, useDirect) {
                     : `Kaynak yanıt vermiyor (${detail || 'akış hatası'}).`
             );
         });
-        const onReady = () => {
-            if (!isCurrent() || state.mpegtsInstance !== player) return;
-            tryPlay(true);
-        };
-        video.addEventListener('canplay', onReady, { once: true });
-        video.addEventListener('loadedmetadata', onReady, { once: true });
         player.load();
-        tryPlay(true);
     };
 
     const playWithHlsDvr = (streamUrl) => {
@@ -898,15 +948,33 @@ export function initPlayerListeners() {
             : '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>';
     };
 
+    const hideLoadingIfPlaying = () => {
+        if (!state.activeChannel) return;
+        const loadingOverlay = document.getElementById('loadingOverlay');
+        if (loadingOverlay && !loadingOverlay.classList.contains('hidden')) {
+            setOverlays({ radio: state.activeChannel.category === 'Radyo' });
+        }
+    };
+
     video.addEventListener('play', () => {
         updatePlayIcon();
         updateLiveIndicator();
+    });
+    video.addEventListener('playing', () => {
+        updatePlayIcon();
+        updateLiveIndicator();
+        hideLoadingIfPlaying();
     });
     video.addEventListener('pause', () => {
         updatePlayIcon();
         updateLiveIndicator();
     });
-    video.addEventListener('timeupdate', updateLiveIndicator);
+    video.addEventListener('timeupdate', () => {
+        updateLiveIndicator();
+        if (!video.paused && video.currentTime > 0.1) {
+            hideLoadingIfPlaying();
+        }
+    });
     video.addEventListener('error', () => {
         if (!state.activeChannel) return;
         const errOverlay = document.getElementById('errorOverlay');
