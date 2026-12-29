@@ -18,6 +18,7 @@ namespace StreamMesh.UI.Windows
     {
         public static MainWindow? Instance { get; private set; }
         public MainWindowViewModel ViewModel { get; } = new MainWindowViewModel();
+        public System.Collections.Generic.IReadOnlyList<Channel>? GetCachedLibraryChannels() => _homeView?.GetLoadedChannelsSnapshot();
 
         private HomeView _homeView = new HomeView();
         private PlayerView _playerView = new PlayerView();
@@ -679,9 +680,13 @@ namespace StreamMesh.UI.Windows
                     MainContent.Content = _playerView;
                     break;
                 case "EpgGuide":
+                    bool isNewEpgGuide = _epgGuideView == null;
                     _epgGuideView ??= new EpgGuideView();
                     MainContent.Content = _epgGuideView;
-                    _ = _epgGuideView.LoadGuideAsync();
+                    if (!isNewEpgGuide)
+                    {
+                        _ = _epgGuideView.EnsureLoadedAsync();
+                    }
                     break;
                 case "Settings":
                     _settingsView ??= new SettingsView();

@@ -76,9 +76,16 @@ namespace StreamMesh.UI.ViewModels
             catch (TaskCanceledException) { }
         }
 
+        public const int DefaultPageSize = 48;
         private int _currentPage = 1;
         public int CurrentPage => _currentPage;
-        private int _pageSize = 48;
+        private int _pageSize = DefaultPageSize;
+
+        public IReadOnlyList<Channel>? GetLoadedChannelsSnapshot()
+        {
+            var list = _allChannels;
+            return list.Count > 0 ? list : null;
+        }
         private int _totalPages = 1;
         private int _resetScrollFlag = 0;
 
@@ -579,7 +586,6 @@ namespace StreamMesh.UI.ViewModels
                 LogService.LogInfo($"HomeViewModel: {channels.Count} kanal veritabanından okundu.");
 
                 _allChannels = channels;
-
                 // Cache normalized IPTV accounts once per data load so filtering never queries SQLite
                 var rawIptvAccounts = _db.GetAllIptvAccounts();
                 var seenAccKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

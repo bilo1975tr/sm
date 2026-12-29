@@ -491,8 +491,14 @@ function attachStreamSource(url, ch, useDirect) {
     const isExplicitVodOrAudio = /^(MP4|MKV|AVI|WEBM|SES|RADYO)$/.test(formatLabel);
 
     const playWithMpegTs = (streamUrl) => {
+        let resolvedUrl = streamUrl;
+        try {
+            resolvedUrl = new URL(streamUrl, window.location.href).href;
+        } catch {
+            resolvedUrl = streamUrl;
+        }
         if (typeof window.mpegts === 'undefined' || !window.mpegts.isSupported()) {
-            video.src = streamUrl;
+            video.src = resolvedUrl;
             video.load();
             tryPlay(false);
             return;
@@ -502,7 +508,7 @@ function attachStreamSource(url, ch, useDirect) {
             {
                 type: 'mpegts',
                 isLive: Boolean(ch.isLive || isAceChannel),
-                url: streamUrl,
+                url: resolvedUrl,
                 cors: true
             },
             {
@@ -903,6 +909,9 @@ export function initPlayerListeners() {
     video.addEventListener('timeupdate', updateLiveIndicator);
     video.addEventListener('error', () => {
         if (!state.activeChannel) return;
+        const errOverlay = document.getElementById('errorOverlay');
+        if (errOverlay && !errOverlay.classList.contains('hidden')) return;
+        if (!video.error) return;
         showError('Yayın yüklenemedi', 'Kaynak yanıt vermiyor veya biçim desteklenmiyor.');
     });
 }

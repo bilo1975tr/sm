@@ -1,15 +1,18 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using StreamMesh.Core.Database;
 using StreamMesh.Core.Media;
 using StreamMesh.Core.Media.Iptv;
 using StreamMesh.Core.Utils;
 using StreamMesh.Models;
+using StreamMesh.UI.ViewModels;
 using StreamMesh.UI.Windows;
 using Button = System.Windows.Controls.Button;
 using Brush = System.Windows.Media.Brush;
@@ -90,33 +93,69 @@ namespace StreamMesh.UI.Views
         public List<EpgGuideProgramTile> Programs { get; set; } = new();
     }
 
+    internal sealed class EpgChannelEntry
+    {
+        public Channel Channel { get; init; } = null!;
+        public string GroupName { get; init; } = "Genel";
+        public bool HasEpgPrograms { get; init; }
+        public List<EpgProgram>? Programs { get; init; }
+    }
+
     public partial class EpgGuideView : System.Windows.Controls.UserControl
     {
         private const int WindowMinutes = 180; // 3-hour window (6 x 30-min intervals)
+        private const int PageSize = HomeViewModel.DefaultPageSize; // Match Library page size (48)
         private readonly DatabaseEngine _db = DatabaseEngine.Instance;
 
         private DateTime _windowStart;
         private double _timelineWidth = 960;
-        private bool _loadedOnce = false;
+        private bool _hasLoadedOnce = false;
+        private volatile bool _channelsDirty = true;
+        private volatile bool _programsDirty = true;
         private bool _suppressGroupChanged = false;
+        private int _loadVersion = 0;
+        private Task? _activeLoadTask;
+
+        private int _currentPage = 1;
+        private int _totalPages = 1;
+        private readonly DispatcherTimer _searchDebounceTimer;
 
         private List<Channel> _cachedTvChannels = new();
-        private List<EpgProgram> _cachedPrograms = new();
-        private List<EpgGuideRow> _allRows = new();
+        private List<string> _cachedGroups = new();
+        private List<EpgChannelEntry> _allEntries = new();
+        private List<EpgChannelEntry> _filteredEntries = new();
 
         public EpgGuideView()
         {
             InitializeComponent();
             ResetWindowToNow();
 
+            _searchDebounceTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(200)
+            };
+            _searchDebounceTimer.Tick += (s, e) =>
+            {
+                _searchDebounceTimer.Stop();
+                _currentPage = 1;
+                ApplyFilters();
+            };
+
+            DatabaseEngine.OnDatabaseUpdated += OnExternalDatabaseUpdated;
+
             this.Loaded += async (s, e) =>
             {
-                if (!_loadedOnce || _cachedPrograms.Count == 0)
+                if (!_hasLoadedOnce || _channelsDirty || _programsDirty)
                 {
-                    _loadedOnce = true;
-                    await LoadGuideAsync();
+                    await EnsureLoadedAsync();
                 }
             };
+        }
+
+        private void OnExternalDatabaseUpdated(object? sender, EventArgs e)
+        {
+            _channelsDirty = true;
+            _programsDirty = true;
         }
 
         private void ResetWindowToNow()
@@ -132,30 +171,184 @@ namespace StreamMesh.UI.Views
             if (Math.Abs(newWidth - _timelineWidth) > 8)
             {
                 _timelineWidth = newWidth;
-                RebuildTimelineRows();
+                if (_hasLoadedOnce && _filteredEntries.Count > 0)
+                {
+                    RenderCurrentPage();
+                }
+                else
+                {
+                    UpdateTimeRuler(DateTime.Now);
+                }
             }
         }
 
-        public async Task LoadGuideAsync()
+        public Task EnsureLoadedAsync()
         {
+            if (!_hasLoadedOnce || _channelsDirty || _programsDirty)
+            {
+                if (_activeLoadTask != null && !_activeLoadTask.IsCompleted)
+                {
+                    return _activeLoadTask;
+                }
+                _activeLoadTask = LoadGuideAsync(
+                    forceReloadChannels: !_hasLoadedOnce || _channelsDirty,
+                    forceReloadPrograms: !_hasLoadedOnce || _programsDirty,
+                    bypassLibraryCache: false);
+                return _activeLoadTask;
+            }
+
+            // Already loaded and fresh — just refresh time ruler/current page cleanly
+            RenderCurrentPage();
+            return Task.CompletedTask;
+        }
+
+        public async Task LoadGuideAsync(bool forceReloadChannels = true, bool forceReloadPrograms = true, bool bypassLibraryCache = false)
+        {
+            int version = Interlocked.Increment(ref _loadVersion);
             try
             {
                 if (RefreshGuideBtn != null) RefreshGuideBtn.IsEnabled = false;
+                if (!_hasLoadedOnce && GuideSubtitleText != null)
+                {
+                    GuideSubtitleText.Text = "Yükleniyor...";
+                }
 
                 DateTime start = _windowStart;
                 DateTime end = start.AddMinutes(WindowMinutes);
 
-                var channelsTask = _db.GetAllChannelsAsync();
-                var programsTask = _db.GetEpgProgramsInRangeAsync(start, end);
-                await Task.WhenAll(channelsTask, programsTask);
+                // Fetch channels (reusing Library snapshot when available) and EPG programs in parallel
+                bool needChannels = forceReloadChannels || _cachedTvChannels.Count == 0 || _channelsDirty;
+                bool needPrograms = forceReloadPrograms || _programsDirty;
 
-                _cachedTvChannels = (await channelsTask)
-                    .Where(c => IsLiveTvChannel(c))
-                    .ToList();
-                _cachedPrograms = await programsTask;
+                List<Channel>? liveChannels = null;
+                List<string>? groups = null;
+                if (needChannels)
+                {
+                    var cachedSnapshot = bypassLibraryCache ? null : MainWindow.Instance?.GetCachedLibraryChannels();
+                    IReadOnlyList<Channel> sourceChannels = cachedSnapshot ?? await _db.GetLightweightChannelsAsync();
 
-                PopulateGroupCombo();
-                RebuildTimelineRows();
+                    var (filteredLive, computedGroups) = await Task.Run(() =>
+                    {
+                        var live = new List<Channel>();
+                        var groupSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        for (int i = 0; i < sourceChannels.Count; i++)
+                        {
+                            var c = sourceChannels[i];
+                            if (!IsLiveTvChannel(c)) continue;
+                            live.Add(c);
+                            string g = string.IsNullOrWhiteSpace(c.GroupTitle) ? "Genel" : c.GroupTitle.Trim();
+                            groupSet.Add(g);
+                        }
+                        var sortedGroups = groupSet.OrderBy(g => g, StringComparer.OrdinalIgnoreCase).ToList();
+                        return (live, sortedGroups);
+                    });
+
+                    if (version != _loadVersion) return;
+                    liveChannels = filteredLive;
+                    groups = computedGroups;
+                }
+                else
+                {
+                    liveChannels = _cachedTvChannels;
+                    groups = _cachedGroups;
+                }
+
+                List<EpgProgram>? programs = null;
+                if (needPrograms)
+                {
+                    programs = await _db.GetEpgProgramsInRangeAsync(start, end);
+                    if (version != _loadVersion) return;
+                }
+
+                // Match channels to programs off the UI thread, keeping only lightweight entries (no tiles created yet)
+                List<EpgChannelEntry> builtEntries;
+                if (needChannels || needPrograms || _allEntries.Count == 0)
+                {
+                    var channelsForBuild = liveChannels;
+                    var programsForBuild = programs ?? new List<EpgProgram>();
+
+                    builtEntries = await Task.Run(() =>
+                    {
+                        var (byChannel, byNormKey) = EpgService.BuildProgramIndex(programsForBuild);
+                        bool hasAnyPrograms = programsForBuild.Count > 0;
+
+                        var epgFavs = new List<EpgChannelEntry>();
+                        var epgOthers = new List<EpgChannelEntry>();
+                        var fallbackFavs = new List<EpgChannelEntry>();
+                        var fallbackOthers = new List<EpgChannelEntry>();
+
+                        for (int i = 0; i < channelsForBuild.Count; i++)
+                        {
+                            var ch = channelsForBuild[i];
+                            string groupName = string.IsNullOrWhiteSpace(ch.GroupTitle) ? "Genel" : ch.GroupTitle.Trim();
+
+                            List<EpgProgram>? matchedInWindow = null;
+                            if (hasAnyPrograms)
+                            {
+                                var matched = EpgService.MatchChannelPrograms(ch, byChannel, byNormKey);
+                                if (matched.Count > 0)
+                                {
+                                    var distinct = matched
+                                        .Where(p => p.EndTime > start && p.StartTime < end)
+                                        .OrderBy(p => p.StartTime)
+                                        .GroupBy(p => p.StartTime)
+                                        .Select(g => g.First())
+                                        .ToList();
+                                    if (distinct.Count > 0)
+                                    {
+                                        matchedInWindow = distinct;
+                                    }
+                                }
+                            }
+
+                            var entry = new EpgChannelEntry
+                            {
+                                Channel = ch,
+                                GroupName = groupName,
+                                HasEpgPrograms = matchedInWindow != null,
+                                Programs = matchedInWindow
+                            };
+
+                            if (entry.HasEpgPrograms)
+                            {
+                                if (ch.IsFavorite) epgFavs.Add(entry);
+                                else epgOthers.Add(entry);
+                            }
+                            else
+                            {
+                                if (ch.IsFavorite) fallbackFavs.Add(entry);
+                                else fallbackOthers.Add(entry);
+                            }
+                        }
+
+                        var ordered = new List<EpgChannelEntry>(channelsForBuild.Count);
+                        ordered.AddRange(epgFavs);
+                        ordered.AddRange(epgOthers);
+                        ordered.AddRange(fallbackFavs);
+                        ordered.AddRange(fallbackOthers);
+                        return ordered;
+                    });
+
+                    if (version != _loadVersion) return;
+                }
+                else
+                {
+                    builtEntries = _allEntries;
+                }
+
+                _cachedTvChannels = liveChannels;
+                _cachedGroups = groups;
+                _allEntries = builtEntries;
+                _channelsDirty = false;
+                _programsDirty = false;
+                _hasLoadedOnce = true;
+
+                if (needChannels)
+                {
+                    PopulateGroupCombo(_cachedGroups);
+                }
+
+                ApplyFilters();
             }
             catch (Exception ex)
             {
@@ -163,7 +356,10 @@ namespace StreamMesh.UI.Views
             }
             finally
             {
-                if (RefreshGuideBtn != null) RefreshGuideBtn.IsEnabled = true;
+                if (version == _loadVersion && RefreshGuideBtn != null)
+                {
+                    RefreshGuideBtn.IsEnabled = true;
+                }
             }
         }
 
@@ -181,18 +377,12 @@ namespace StreamMesh.UI.Views
             return true;
         }
 
-        private void PopulateGroupCombo()
+        private void PopulateGroupCombo(List<string> groups)
         {
             if (GroupFilterCombo == null) return;
 
             string? prevSelection = GroupFilterCombo.SelectedItem as string;
-            var groups = _cachedTvChannels
-                .Select(c => string.IsNullOrWhiteSpace(c.GroupTitle) ? "Genel" : c.GroupTitle.Trim())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(g => g)
-                .ToList();
-
-            var items = new List<string> { "Tüm Kategoriler" };
+            var items = new List<string>(groups.Count + 1) { "Tüm Kategoriler" };
             items.AddRange(groups);
 
             _suppressGroupChanged = true;
@@ -204,15 +394,67 @@ namespace StreamMesh.UI.Views
             _suppressGroupChanged = false;
         }
 
-        private void RebuildTimelineRows()
+        private void ApplyFilters()
+        {
+            if (EpgRowsList == null) return;
+
+            string q = (GuideSearchBox?.Text ?? "").Trim();
+            string? selectedGroup = GroupFilterCombo?.SelectedItem as string;
+            bool filterByGroup = !string.IsNullOrEmpty(selectedGroup) && selectedGroup != "Tüm Kategoriler";
+            bool hasQuery = !string.IsNullOrEmpty(q);
+
+            if (!filterByGroup && !hasQuery)
+            {
+                _filteredEntries = _allEntries;
+            }
+            else
+            {
+                var matched = new List<EpgChannelEntry>();
+                for (int i = 0; i < _allEntries.Count; i++)
+                {
+                    var entry = _allEntries[i];
+                    if (filterByGroup && !string.Equals(entry.GroupName, selectedGroup, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (hasQuery)
+                    {
+                        bool nameMatch = entry.Channel.PrimaryName?.Contains(q, StringComparison.OrdinalIgnoreCase) == true;
+                        if (!nameMatch)
+                        {
+                            bool progMatch = false;
+                            if (entry.Programs != null)
+                            {
+                                for (int p = 0; p < entry.Programs.Count; p++)
+                                {
+                                    if (entry.Programs[p].Title?.Contains(q, StringComparison.OrdinalIgnoreCase) == true)
+                                    {
+                                        progMatch = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!progMatch) continue;
+                        }
+                    }
+
+                    matched.Add(entry);
+                }
+                _filteredEntries = matched;
+            }
+
+            _totalPages = Math.Max(1, (int)Math.Ceiling(_filteredEntries.Count / (double)PageSize));
+            _currentPage = Math.Clamp(_currentPage, 1, _totalPages);
+
+            RenderCurrentPage();
+        }
+
+        private (bool ShowNow, double NowX, double PxPerMin) UpdateTimeRuler(DateTime now)
         {
             DateTime start = _windowStart;
             DateTime end = start.AddMinutes(WindowMinutes);
-            DateTime now = DateTime.Now;
             double pxPerMin = _timelineWidth / WindowMinutes;
 
-            // 1. Update 30-min Time Ruler Slots
-            var slots = new List<EpgTimeSlot>();
+            var slots = new List<EpgTimeSlot>(WindowMinutes / 30);
             double slotWidth = 30 * pxPerMin;
             for (int m = 0; m < WindowMinutes; m += 30)
             {
@@ -235,29 +477,38 @@ namespace StreamMesh.UI.Views
                 Canvas.SetLeft(NowRulerMarker, nowX);
             }
 
-            // 2. Index EPG programs using delimiter-aware shared EpgService helper
-            var (byChannel, byNormKey) = EpgService.BuildProgramIndex(_cachedPrograms);
+            return (showNow, nowX, pxPerMin);
+        }
 
-            // 3. Build channel rows (channels with EPG first, favorites prioritized within each group)
-            var epgRows = new List<EpgGuideRow>();
-            var fallbackRows = new List<EpgGuideRow>();
+        private void RenderCurrentPage()
+        {
+            if (EpgRowsList == null) return;
 
-            foreach (var ch in _cachedTvChannels)
+            DateTime start = _windowStart;
+            DateTime end = start.AddMinutes(WindowMinutes);
+            DateTime now = DateTime.Now;
+            var (showNow, nowX, pxPerMin) = UpdateTimeRuler(now);
+
+            int totalCount = _filteredEntries.Count;
+            _totalPages = Math.Max(1, (int)Math.Ceiling(totalCount / (double)PageSize));
+            _currentPage = Math.Clamp(_currentPage, 1, _totalPages);
+
+            int skip = (_currentPage - 1) * PageSize;
+            int take = Math.Min(PageSize, Math.Max(0, totalCount - skip));
+
+            // Build WPF row & program tile objects ONLY for the visible page (48 channels)
+            var displayedRows = new List<EpgGuideRow>(take);
+            for (int i = 0; i < take; i++)
             {
-                var matched = EpgService.MatchChannelPrograms(ch, byChannel, byNormKey);
-
+                var entry = _filteredEntries[skip + i];
+                var ch = entry.Channel;
                 var tiles = new List<EpgGuideProgramTile>();
-                if (matched.Count > 0)
-                {
-                    var distinctPrograms = matched
-                        .Where(p => p.EndTime > start && p.StartTime < end)
-                        .OrderBy(p => p.StartTime)
-                        .GroupBy(p => p.StartTime)
-                        .Select(g => g.First())
-                        .ToList();
 
-                    foreach (var p in distinctPrograms)
+                if (entry.Programs != null && entry.Programs.Count > 0)
+                {
+                    for (int pIdx = 0; pIdx < entry.Programs.Count; pIdx++)
                     {
+                        var p = entry.Programs[pIdx];
                         DateTime clampedStart = p.StartTime < start ? start : p.StartTime;
                         DateTime clampedEnd = p.EndTime > end ? end : p.EndTime;
                         double durationMin = (clampedEnd - clampedStart).TotalMinutes;
@@ -281,122 +532,122 @@ namespace StreamMesh.UI.Views
                     }
                 }
 
-                if (tiles.Count > 0)
+                if (tiles.Count == 0)
                 {
-                    epgRows.Add(new EpgGuideRow
+                    tiles.Add(new EpgGuideProgramTile
                     {
                         Channel = ch,
-                        HasEpgPrograms = true,
-                        TimelineWidth = _timelineWidth,
-                        NowLineX = nowX,
-                        ShowNowLine = showNow,
-                        Programs = tiles
+                        IsFallbackLive = true,
+                        IsLive = true,
+                        Left = 2,
+                        BlockWidth = Math.Max(180, _timelineWidth - 4)
                     });
                 }
-                else
+
+                displayedRows.Add(new EpgGuideRow
                 {
-                    fallbackRows.Add(new EpgGuideRow
-                    {
-                        Channel = ch,
-                        HasEpgPrograms = false,
-                        TimelineWidth = _timelineWidth,
-                        NowLineX = nowX,
-                        ShowNowLine = showNow,
-                        Programs = new List<EpgGuideProgramTile>
-                        {
-                            new EpgGuideProgramTile
-                            {
-                                Channel = ch,
-                                IsFallbackLive = true,
-                                IsLive = true,
-                                Left = 2,
-                                BlockWidth = Math.Max(180, _timelineWidth - 4)
-                            }
-                        }
-                    });
-                }
-            }
-
-            _allRows = epgRows.OrderByDescending(r => r.Channel.IsFavorite)
-                .Concat(fallbackRows.OrderByDescending(r => r.Channel.IsFavorite))
-                .ToList();
-            ApplyFilters();
-        }
-
-        private void ApplyFilters()
-        {
-            if (EpgRowsList == null) return;
-
-            string q = (GuideSearchBox?.Text ?? "").Trim().ToLowerInvariant();
-            string? selectedGroup = GroupFilterCombo?.SelectedItem as string;
-            bool filterByGroup = !string.IsNullOrEmpty(selectedGroup) && selectedGroup != "Tüm Kategoriler";
-
-            IEnumerable<EpgGuideRow> query = _allRows;
-
-            if (filterByGroup)
-            {
-                query = query.Where(r =>
-                {
-                    string g = string.IsNullOrWhiteSpace(r.Channel.GroupTitle) ? "Genel" : r.Channel.GroupTitle.Trim();
-                    return string.Equals(g, selectedGroup, StringComparison.OrdinalIgnoreCase);
+                    Channel = ch,
+                    HasEpgPrograms = entry.HasEpgPrograms,
+                    TimelineWidth = _timelineWidth,
+                    NowLineX = nowX,
+                    ShowNowLine = showNow,
+                    Programs = tiles
                 });
             }
 
-            if (!string.IsNullOrEmpty(q))
-            {
-                query = query.Where(r =>
-                    (r.Channel.PrimaryName?.ToLowerInvariant().Contains(q) == true) ||
-                    r.Programs.Any(p => p.Title.ToLowerInvariant().Contains(q)));
-            }
-
-            var allMatched = query.ToList();
-            var displayed = allMatched.Take(250).ToList();
-            EpgRowsList.ItemsSource = displayed;
+            EpgRowsList.ItemsSource = displayedRows;
 
             if (EmptyStatePanel != null)
             {
-                EmptyStatePanel.Visibility = displayed.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                EmptyStatePanel.Visibility = displayedRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             }
 
             if (GuideSubtitleText != null)
             {
-                int groupCount = Math.Max(0, (GroupFilterCombo?.Items.Count ?? 1) - 1);
-                DateTime end = _windowStart.AddMinutes(WindowMinutes);
-                string countText = allMatched.Count > displayed.Count
-                    ? $"{displayed.Count} / {allMatched.Count} kanal"
-                    : $"{displayed.Count} kanal";
-                GuideSubtitleText.Text = $"{groupCount} kategori — {countText}  •  {_windowStart:HH:mm} - {end:HH:mm}";
+                int groupCount = Math.Max(0, _cachedGroups.Count);
+                string countText = totalCount > 0
+                    ? $"{skip + 1}–{skip + displayedRows.Count} / {totalCount} kanal"
+                    : "0 kanal";
+                GuideSubtitleText.Text = $"{groupCount} kategori — {countText}  •  {start:HH:mm} - {end:HH:mm}";
+            }
+
+            if (PageInfoText != null)
+            {
+                PageInfoText.Text = $"Sayfa {_currentPage} / {_totalPages}";
+            }
+            if (PrevPageBtn != null)
+            {
+                PrevPageBtn.IsEnabled = _currentPage > 1;
+            }
+            if (NextPageBtn != null)
+            {
+                NextPageBtn.IsEnabled = _currentPage < _totalPages;
             }
         }
 
-        private void GuideSearchBox_TextChanged(object sender, TextChangedEventArgs e) => ApplyFilters();
+        private void ScrollToTop()
+        {
+            if (EpgRowsList != null && EpgRowsList.Items.Count > 0)
+            {
+                EpgRowsList.ScrollIntoView(EpgRowsList.Items[0]);
+            }
+        }
+
+        private void PrevPage_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentPage <= 1) return;
+            _currentPage--;
+            RenderCurrentPage();
+            ScrollToTop();
+        }
+
+        private void NextPage_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentPage >= _totalPages) return;
+            _currentPage++;
+            RenderCurrentPage();
+            ScrollToTop();
+        }
+
+        private void GuideSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (!_hasLoadedOnce) return;
+            _searchDebounceTimer.Stop();
+            _searchDebounceTimer.Start();
+        }
 
         private void GroupFilterCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (!_suppressGroupChanged) ApplyFilters();
+            if (_suppressGroupChanged) return;
+            _currentPage = 1;
+            ApplyFilters();
+            ScrollToTop();
         }
 
         private async void Earlier_Click(object sender, RoutedEventArgs e)
         {
             _windowStart = _windowStart.AddHours(-2);
-            await LoadGuideAsync();
+            await LoadGuideAsync(forceReloadChannels: false, forceReloadPrograms: true);
+            ScrollToTop();
         }
 
         private async void Now_Click(object sender, RoutedEventArgs e)
         {
             ResetWindowToNow();
-            await LoadGuideAsync();
+            await LoadGuideAsync(forceReloadChannels: false, forceReloadPrograms: true);
+            ScrollToTop();
         }
 
         private async void Later_Click(object sender, RoutedEventArgs e)
         {
             _windowStart = _windowStart.AddHours(2);
-            await LoadGuideAsync();
+            await LoadGuideAsync(forceReloadChannels: false, forceReloadPrograms: true);
+            ScrollToTop();
         }
 
         private async void RefreshGuideBtn_Click(object sender, RoutedEventArgs e)
         {
-            await LoadGuideAsync();
+            await LoadGuideAsync(forceReloadChannels: true, forceReloadPrograms: true, bypassLibraryCache: true);
         }
 
         private void ChannelHeader_Click(object sender, RoutedEventArgs e)

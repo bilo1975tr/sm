@@ -6,6 +6,7 @@ const MONOGRAM_COLORS = [
 ];
 
 let toastTimer = null;
+const failedLogoUrls = new Set();
 
 export function showToast(msg, durationMs = 2800) {
     const el = document.getElementById('toast');
@@ -66,17 +67,21 @@ export function createLogoElement(name, logoUrl) {
         wrapper.appendChild(span);
     };
 
-    if (!safeUrl) {
+    if (!safeUrl || failedLogoUrls.has(safeUrl)) {
         buildMonogram();
         return wrapper;
     }
 
     const img = document.createElement('img');
+    img.referrerPolicy = 'no-referrer';
     img.src = safeUrl;
     img.alt = String(name || '');
     img.loading = 'lazy';
     img.decoding = 'async';
-    img.addEventListener('error', buildMonogram, { once: true });
+    img.addEventListener('error', () => {
+        failedLogoUrls.add(safeUrl);
+        buildMonogram();
+    }, { once: true });
     wrapper.appendChild(img);
     return wrapper;
 }

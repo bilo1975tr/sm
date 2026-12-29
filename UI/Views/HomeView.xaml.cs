@@ -61,6 +61,7 @@ namespace StreamMesh.UI.Views
         }
 
         public Channel? GetAdjacentChannel(Channel? current, int offset) => _vm.GetAdjacentChannel(current, offset);
+        public System.Collections.Generic.IReadOnlyList<Channel>? GetLoadedChannelsSnapshot() => _vm.GetLoadedChannelsSnapshot();
 
         private void HomeView_Unloaded(object sender, RoutedEventArgs e)
         {
