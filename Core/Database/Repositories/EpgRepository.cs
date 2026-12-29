@@ -414,10 +414,13 @@ namespace StreamMesh.Core.Database.Repositories
                 await connection.OpenAsync().ConfigureAwait(false);
                 var shifts = GetSourceTimeShifts(connection);
                 var cmd = connection.CreateCommand();
-                var startWin = FormatDbUtc(start.AddHours(-14));
-                var endWin = FormatDbUtc(end.AddHours(14));
+                int minShift = shifts.Count > 0 ? Math.Clamp(shifts.Values.Min(), -14, 14) : 0;
+                int maxShift = shifts.Count > 0 ? Math.Clamp(shifts.Values.Max(), -14, 14) : 0;
+                // Account for configured source shifts (e.g. ep.StartTime = st + shift <= end => st <= end - minShift)
+                var startWin = FormatDbUtc(start.AddHours(-maxShift));
+                var endWin = FormatDbUtc(end.AddHours(-minShift));
 
-                cmd.CommandText = "SELECT ChannelName, Title, Description, StartTime, EndTime, SourceUrl FROM EpgPrograms WHERE StartTime <= @EndWin AND EndTime >= @StartWin ORDER BY StartTime ASC LIMIT 12000";
+                cmd.CommandText = "SELECT ChannelName, Title, Description, StartTime, EndTime, SourceUrl FROM EpgPrograms WHERE EndTime >= @StartWin AND StartTime <= @EndWin";
                 cmd.Parameters.AddWithValue("@StartWin", startWin);
                 cmd.Parameters.AddWithValue("@EndWin", endWin);
 

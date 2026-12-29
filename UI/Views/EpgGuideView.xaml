@@ -3,13 +3,9 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-             xmlns:conv="clr-namespace:StreamMesh.Converters"
+             xmlns:utils="clr-namespace:StreamMesh.Core.Utils"
              mc:Ignorable="d" d:DesignHeight="760" d:DesignWidth="1280"
              Background="#0F131C">
-
-    <UserControl.Resources>
-        <conv:LogoCacheConverter x:Key="LogoCacheConverter"/>
-    </UserControl.Resources>
 
     <Grid Margin="24,18,24,16" Background="#0F131C">
         <Grid.RowDefinitions>
@@ -157,8 +153,23 @@
                                                         <ColumnDefinition Width="36"/>
                                                         <ColumnDefinition Width="*"/>
                                                     </Grid.ColumnDefinitions>
-                                                    <Border Grid.Column="0" Width="32" Height="32" CornerRadius="5" Background="#161C28" Padding="3" ClipToBounds="True">
-                                                        <Image Source="{Binding Channel.PrimaryLogoUrl, Converter={StaticResource LogoCacheConverter}}" Stretch="Uniform"/>
+                                                    <Border Grid.Column="0" Width="32" Height="32" CornerRadius="5" Background="#1E2738" BorderBrush="#2A354A" BorderThickness="1" ClipToBounds="True">
+                                                        <Grid>
+                                                            <TextBlock Text="{Binding Channel.MonogramText}" FontSize="11" FontWeight="Bold" Foreground="#93C5FD"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding Source, ElementName=GuideLogoImg}" Value="{x:Null}">
+                                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                            <Image x:Name="GuideLogoImg" utils:AsyncImageHelper.ImageUrl="{Binding Channel.PrimaryLogoUrl}" Stretch="Uniform" Margin="2"/>
+                                                        </Grid>
                                                     </Border>
                                                     <TextBlock Grid.Column="1" Text="{Binding Channel.PrimaryName}" Foreground="#E2E8F0"
                                                                FontWeight="SemiBold" FontSize="12.5" TextTrimming="CharacterEllipsis"

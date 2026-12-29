@@ -111,7 +111,7 @@ namespace StreamMesh.UI.Views
 
             this.Loaded += async (s, e) =>
             {
-                if (!_loadedOnce)
+                if (!_loadedOnce || _cachedPrograms.Count == 0)
                 {
                     _loadedOnce = true;
                     await LoadGuideAsync();
@@ -235,44 +235,16 @@ namespace StreamMesh.UI.Views
                 Canvas.SetLeft(NowRulerMarker, nowX);
             }
 
-            // 2. Index EPG programs by normalized channel name
-            var progLookup = new Dictionary<string, List<EpgProgram>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var p in _cachedPrograms)
-            {
-                string key = ChannelUtils.NormalizeForMatch(p.ChannelName);
-                if (string.IsNullOrEmpty(key)) continue;
-                if (!progLookup.TryGetValue(key, out var list))
-                {
-                    list = new List<EpgProgram>();
-                    progLookup[key] = list;
-                }
-                list.Add(p);
-            }
+            // 2. Index EPG programs using delimiter-aware shared EpgService helper
+            var (byChannel, byNormKey) = EpgService.BuildProgramIndex(_cachedPrograms);
 
-            // 3. Build channel rows (channels with EPG first, then fallback live channels up to 250 total)
+            // 3. Build channel rows (channels with EPG first, favorites prioritized within each group)
             var epgRows = new List<EpgGuideRow>();
             var fallbackRows = new List<EpgGuideRow>();
 
             foreach (var ch in _cachedTvChannels)
             {
-                var matched = new List<EpgProgram>();
-                foreach (var idCandidate in ch.GetEpgIdList())
-                {
-                    string k = ChannelUtils.NormalizeForMatch(idCandidate);
-                    if (!string.IsNullOrEmpty(k) && progLookup.TryGetValue(k, out var list))
-                    {
-                        matched.AddRange(list);
-                    }
-                }
-
-                if (matched.Count == 0)
-                {
-                    string nameKey = ChannelUtils.NormalizeForMatch(ch.CleanName ?? ch.PrimaryName);
-                    if (!string.IsNullOrEmpty(nameKey) && progLookup.TryGetValue(nameKey, out var list))
-                    {
-                        matched.AddRange(list);
-                    }
-                }
+                var matched = EpgService.MatchChannelPrograms(ch, byChannel, byNormKey);
 
                 var tiles = new List<EpgGuideProgramTile>();
                 if (matched.Count > 0)
@@ -345,7 +317,9 @@ namespace StreamMesh.UI.Views
                 }
             }
 
-            _allRows = epgRows.Concat(fallbackRows).ToList();
+            _allRows = epgRows.OrderByDescending(r => r.Channel.IsFavorite)
+                .Concat(fallbackRows.OrderByDescending(r => r.Channel.IsFavorite))
+                .ToList();
             ApplyFilters();
         }
 

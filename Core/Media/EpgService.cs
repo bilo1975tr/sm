@@ -48,6 +48,133 @@ namespace StreamMesh.Core.Media
             return raw.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
         }
 
+        public static (Dictionary<string, List<EpgProgram>> ByChannel, Dictionary<string, List<EpgProgram>> ByNormKey) BuildProgramIndex(IEnumerable<EpgProgram> programs)
+        {
+            var byChannel = new Dictionary<string, List<EpgProgram>>(StringComparer.OrdinalIgnoreCase);
+            var byNormKey = new Dictionary<string, List<EpgProgram>>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var p in programs)
+            {
+                if (string.IsNullOrWhiteSpace(p.ChannelName)) continue;
+                var ids = SplitEpgNames(p.ChannelName);
+                foreach (var rawId in ids)
+                {
+                    string epgId = rawId.Trim();
+                    if (string.IsNullOrEmpty(epgId)) continue;
+                    if (!byChannel.TryGetValue(epgId, out var listByCh))
+                    {
+                        listByCh = new List<EpgProgram>();
+                        byChannel[epgId] = listByCh;
+                    }
+                    listByCh.Add(p);
+
+                    string norm = ChannelUtils.ToNormalizedKey(epgId);
+                    if (!string.IsNullOrEmpty(norm))
+                    {
+                        if (!byNormKey.TryGetValue(norm, out var listByNorm))
+                        {
+                            listByNorm = new List<EpgProgram>();
+                            byNormKey[norm] = listByNorm;
+                        }
+                        listByNorm.Add(p);
+                    }
+                }
+            }
+
+            return (byChannel, byNormKey);
+        }
+
+        public static List<EpgProgram> MatchChannelPrograms(
+            Channel ch,
+            Dictionary<string, List<EpgProgram>> byChannel,
+            Dictionary<string, List<EpgProgram>> byNormKey)
+        {
+            if (ch == null) return new List<EpgProgram>();
+
+            string expectedCountry = GetExpectedCountryCode(ch);
+            var preferredUrls = (ch.EpgUrl ?? "")
+                .Split(',', StringSplitOptions.RemoveEmptyEntries)
+                .Select(u => u.Trim())
+                .Where(u => !string.IsNullOrEmpty(u))
+                .ToList();
+
+            List<EpgProgram> TrySelect(List<EpgProgram> candidates)
+            {
+                var filtered = FilterProgramsByRegion(candidates, expectedCountry);
+                if (filtered.Count == 0) return filtered;
+
+                if (preferredUrls.Count > 0)
+                {
+                    var urlMatched = filtered.Where(p =>
+                    {
+                        string src = p.SourceUrl ?? "";
+                        for (int u = 0; u < preferredUrls.Count; u++)
+                        {
+                            if (src.Contains(preferredUrls[u], StringComparison.OrdinalIgnoreCase))
+                                return true;
+                        }
+                        return false;
+                    }).ToList();
+                    if (urlMatched.Count > 0) return urlMatched;
+                }
+                return filtered;
+            }
+
+            // 1. Explicit EPG IDs
+            foreach (var epgId in ch.GetEpgIdList())
+            {
+                if (byChannel.TryGetValue(epgId, out var candidates))
+                {
+                    var hit = TrySelect(candidates);
+                    if (hit.Count > 0) return hit;
+                }
+            }
+
+            // 2. Exact channel Name / PrimaryName
+            if (!string.IsNullOrWhiteSpace(ch.Name) && byChannel.TryGetValue(ch.Name, out var exactName))
+            {
+                var hit = TrySelect(exactName);
+                if (hit.Count > 0) return hit;
+            }
+            if (!string.IsNullOrWhiteSpace(ch.PrimaryName) && !string.Equals(ch.PrimaryName, ch.Name, StringComparison.OrdinalIgnoreCase) &&
+                byChannel.TryGetValue(ch.PrimaryName, out var exactPrimary))
+            {
+                var hit = TrySelect(exactPrimary);
+                if (hit.Count > 0) return hit;
+            }
+
+            // 3. Comprehensive candidate names (region-specific BEFORE stripped)
+            var searchCandidates = ChannelUtils.GetEpgSearchCandidateNames(ch.Name, ch.EpgId);
+            if (!string.IsNullOrWhiteSpace(ch.PrimaryName) && !string.Equals(ch.PrimaryName, ch.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                searchCandidates.AddRange(ChannelUtils.GetEpgSearchCandidateNames(ch.PrimaryName));
+            }
+            foreach (var cand in searchCandidates.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (byChannel.TryGetValue(cand, out var candList))
+                {
+                    var hit = TrySelect(candList);
+                    if (hit.Count > 0) return hit;
+                }
+                string norm = ChannelUtils.ToNormalizedKey(cand);
+                if (!string.IsNullOrEmpty(norm) && byNormKey.TryGetValue(norm, out var normList))
+                {
+                    var hit = TrySelect(normList);
+                    if (hit.Count > 0) return hit;
+                }
+            }
+
+            // 4. Clean name fallback
+            string cleanName = ChannelUtils.GetCleanName(ch.Name);
+            if (!string.IsNullOrEmpty(cleanName) && byChannel.TryGetValue(cleanName, out var cleanList))
+            {
+                var hit = TrySelect(cleanList);
+                if (hit.Count > 0) return hit;
+            }
+
+            return new List<EpgProgram>();
+        }
+
         private async Task<ActiveEpgSnapshot> GetActiveEpgSnapshotAsync()
         {
             var cached = _activeEpgSnapshot;

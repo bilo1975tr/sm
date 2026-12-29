@@ -2122,33 +2122,12 @@ namespace StreamMesh.Core.Network
             var channels = await _db.GetTopLiveTvChannelsAsync(350);
 
             var programs = await _db.GetEpgProgramsInRangeAsync(now.AddHours(-3), now.AddHours(9));
-            var progLookup = new Dictionary<string, List<EpgProgram>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var p in programs)
-            {
-                string key = ChannelUtils.NormalizeForMatch(p.ChannelName);
-                if (string.IsNullOrEmpty(key)) continue;
-                if (!progLookup.TryGetValue(key, out var list))
-                {
-                    list = new List<EpgProgram>();
-                    progLookup[key] = list;
-                }
-                list.Add(p);
-            }
+            var (byChannel, byNormKey) = EpgService.BuildProgramIndex(programs);
 
             var items = new List<object>();
             foreach (var ch in channels)
             {
-                var matched = new List<EpgProgram>();
-                foreach (var idCandidate in ch.GetEpgIdList())
-                {
-                    string k = ChannelUtils.NormalizeForMatch(idCandidate);
-                    if (!string.IsNullOrEmpty(k) && progLookup.TryGetValue(k, out var list)) matched.AddRange(list);
-                }
-                if (matched.Count == 0)
-                {
-                    string nameKey = ChannelUtils.NormalizeForMatch(ch.CleanName ?? ch.PrimaryName);
-                    if (!string.IsNullOrEmpty(nameKey) && progLookup.TryGetValue(nameKey, out var list)) matched.AddRange(list);
-                }
+                var matched = EpgService.MatchChannelPrograms(ch, byChannel, byNormKey);
 
                 var ordered = matched.OrderBy(p => p.StartTime).GroupBy(p => p.StartTime).Select(g => g.First()).ToList();
                 var cur = ordered.FirstOrDefault(p => now >= p.StartTime && now <= p.EndTime) ?? ordered.FirstOrDefault();

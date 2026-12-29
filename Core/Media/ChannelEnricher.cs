@@ -37,6 +37,15 @@ namespace StreamMesh.Core.Media
         public static string DetectCountryCode(string? rawName)
         {
             if (string.IsNullOrWhiteSpace(rawName)) return "";
+            if (rawName.IndexOf('\u001f') >= 0)
+            {
+                foreach (var part in rawName.Split('\u001f', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string detected = DetectCountryCode(part);
+                    if (!string.IsNullOrEmpty(detected)) return detected;
+                }
+                return "";
+            }
             string s = rawName.ToLowerInvariant().Trim();
 
             static bool HasCode(string text, params string[] codes)

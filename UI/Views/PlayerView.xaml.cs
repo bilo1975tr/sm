@@ -1797,7 +1797,23 @@ namespace StreamMesh.UI.Views
             else if (_mpv.DurationMs > 0)
             {
                 long lengthMs = _mpv.DurationMs;
-                SeekAbsolute(Math.Clamp(_mpv.PositionMs + deltaMs, 0, lengthMs));
+                bool isPaused = _userPaused || _mpv.Status == MpvPlaybackStatus.Paused;
+                long curLagMs = _accumulatedLiveLagMs;
+                if (isPaused && _livePauseStartedUtc != DateTime.MinValue)
+                    curLagMs += Math.Max(0, (long)(DateTime.UtcNow - _livePauseStartedUtc).TotalMilliseconds);
+                if (curLagMs <= 0 && !isPaused && (lengthMs - _mpv.PositionMs) > 3000)
+                    curLagMs = lengthMs - _mpv.PositionMs;
+
+                long curPosMs = ((DateTime.Now - _lastSeekTime).TotalSeconds < 2.0 && _effectivePositionMs > 0)
+                    ? _effectivePositionMs
+                    : _mpv.PositionMs;
+                long targetMs = Math.Clamp(curPosMs + deltaMs, 0, lengthMs);
+                long appliedDeltaMs = targetMs - curPosMs;
+                long newLagMs = Math.Max(0, curLagMs - appliedDeltaMs);
+                if (newLagMs <= 2500 && deltaMs > 0)
+                    newLagMs = 0;
+
+                SeekAbsolute(targetMs, newLagMs);
             }
             else
             {
@@ -1805,7 +1821,7 @@ namespace StreamMesh.UI.Views
             }
         }
 
-        public void SeekAbsolute(long targetMs)
+        public void SeekAbsolute(long targetMs, long? explicitLagMs = null)
         {
             if (_mpv == null || ViewModel.CurrentChannel == null) return;
 
@@ -1861,10 +1877,35 @@ namespace StreamMesh.UI.Views
             else if (_mpv.DurationMs > 0)
             {
                 long lengthMs = _mpv.DurationMs;
+                bool wasPaused = _userPaused || _mpv.Status == MpvPlaybackStatus.Paused;
+                long prevLagMs = _accumulatedLiveLagMs;
+                if (wasPaused && _livePauseStartedUtc != DateTime.MinValue)
+                    prevLagMs += Math.Max(0, (long)(DateTime.UtcNow - _livePauseStartedUtc).TotalMilliseconds);
+                long prevPosMs = ((DateTime.Now - _lastSeekTime).TotalSeconds < 2.0 && _effectivePositionMs > 0)
+                    ? _effectivePositionMs
+                    : _mpv.PositionMs;
+
                 targetMs = Math.Clamp(targetMs, 0, lengthMs);
                 _userPaused = false;
                 _livePauseStartedUtc = DateTime.MinValue;
-                _accumulatedLiveLagMs = Math.Max(0, lengthMs - targetMs);
+
+                if (explicitLagMs.HasValue)
+                {
+                    _accumulatedLiveLagMs = Math.Max(0, explicitLagMs.Value);
+                }
+                else if (targetMs >= lengthMs - 2000)
+                {
+                    _accumulatedLiveLagMs = 0;
+                }
+                else if (prevLagMs > 0)
+                {
+                    _accumulatedLiveLagMs = Math.Max(0, prevLagMs - (targetMs - prevPosMs));
+                }
+                else
+                {
+                    _accumulatedLiveLagMs = Math.Max(0, lengthMs - targetMs);
+                }
+
                 _mpv.SeekMs(targetMs);
                 if (_mpv.Status == MpvPlaybackStatus.Paused) _mpv.Play();
                 UpdatePlayPauseIcon(true);
