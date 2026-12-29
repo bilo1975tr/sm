@@ -1,6 +1,6 @@
 ; Inno Setup Script for StreamMesh
 #ifndef AppVersion
-#define AppVersion "0.1.35"
+#define AppVersion "0.1.36"
 #endif
 
 [Setup]
