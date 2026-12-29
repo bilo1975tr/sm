@@ -421,12 +421,17 @@ namespace StreamMesh.Core.Media
             }
         }
 
+        private static readonly Regex NonAlphaNumRegex = new(@"[^a-z0-9]", RegexOptions.Compiled);
+        private static readonly Regex NonSlugRegex = new(@"[^a-z0-9-]", RegexOptions.Compiled);
+        private static readonly Regex MultiDashRegex = new(@"-{2,}", RegexOptions.Compiled);
+        private static readonly Regex MultiSpaceRegex = new(@"\s+", RegexOptions.Compiled);
+
         private static string ToSlug(string text)
         {
             string s = text.ToLowerInvariant().Replace("&", "and").Replace("+", "plus").Replace(".", "-");
-            s = Regex.Replace(s, @"\s+", "-");
-            s = Regex.Replace(s, @"[^a-z0-9-]", "");
-            s = Regex.Replace(s, @"-{2,}", "-");
+            s = MultiSpaceRegex.Replace(s, "-");
+            s = NonSlugRegex.Replace(s, "");
+            s = MultiDashRegex.Replace(s, "-");
             return s.Trim('-');
         }
 
@@ -434,14 +439,21 @@ namespace StreamMesh.Core.Media
         {
             if (string.IsNullOrWhiteSpace(rawName)) return null;
 
-            if (_globalLogoIndex == null || _globalLogoIndex.Count == 0)
+            var index = _globalLogoIndex;
+            if (index == null || index.Count == 0)
             {
-                var db = DatabaseEngine.Instance;
-                var cached = db.GetAllLogoIndex();
-                lock (_lock) { _globalLogoIndex = cached; }
+                lock (_lock)
+                {
+                    index = _globalLogoIndex;
+                    if (index == null || index.Count == 0)
+                    {
+                        index = DatabaseEngine.Instance.GetAllLogoIndex();
+                        _globalLogoIndex = index;
+                    }
+                }
             }
 
-            if (_globalLogoIndex == null || _globalLogoIndex.Count == 0) return null;
+            if (index == null || index.Count == 0) return null;
 
             string baseName = ChannelUtils.GetDisplayBaseName(rawName);
             string countrySuffix = ChannelUtils.DetectCountryCode(rawName);
@@ -453,8 +465,8 @@ namespace StreamMesh.Core.Media
             }
 
             string dashSlug = ToSlug(baseName);
-            string compactSlug = Regex.Replace(baseName.ToLowerInvariant().Replace("&", "and").Replace("+", "plus"), @"[^a-z0-9]", "");
-            string compactNoPlus = Regex.Replace(baseName.ToLowerInvariant().Replace("+", ""), @"[^a-z0-9]", "");
+            string compactSlug = NonAlphaNumRegex.Replace(baseName.ToLowerInvariant().Replace("&", "and").Replace("+", "plus"), "");
+            string compactNoPlus = NonAlphaNumRegex.Replace(baseName.ToLowerInvariant().Replace("+", ""), "");
 
             var keysToTry = new List<string>();
             if (!string.IsNullOrEmpty(countrySuffix))
@@ -474,13 +486,13 @@ namespace StreamMesh.Core.Media
             if (!string.IsNullOrEmpty(compactNoPlus)) keysToTry.Add(compactNoPlus);
 
             // Exact normalized key fallback without country tag pollution
-            string cleanKey = Regex.Replace(baseName.ToLowerInvariant(), @"[^a-z0-9]", "");
+            string cleanKey = NonAlphaNumRegex.Replace(baseName.ToLowerInvariant(), "");
             if (!string.IsNullOrEmpty(cleanKey)) keysToTry.Add(cleanKey);
 
             foreach (var k in keysToTry.Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 if (string.IsNullOrEmpty(k)) continue;
-                if (_globalLogoIndex.TryGetValue(k, out string? logo) && !string.IsNullOrWhiteSpace(logo))
+                if (index.TryGetValue(k, out string? logo) && !string.IsNullOrWhiteSpace(logo))
                 {
                     return logo;
                 }
@@ -505,9 +517,9 @@ namespace StreamMesh.Core.Media
                     if (!string.IsNullOrWhiteSpace(epgId) && !epgIconById.ContainsKey(epgId))
                         epgIconById[epgId] = logoUrl;
 
-                    foreach (var n in name.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+                    foreach (var n in EpgService.SplitEpgNames(name))
                     {
-                        string norm = Regex.Replace(ChannelUtils.GetDisplayBaseName(n).ToLowerInvariant(), @"[^a-z0-9]", "");
+                        string norm = NonAlphaNumRegex.Replace(ChannelUtils.GetDisplayBaseName(n).ToLowerInvariant(), "");
                         if (!string.IsNullOrEmpty(norm) && !epgIconByNormName.ContainsKey(norm))
                             epgIconByNormName[norm] = logoUrl;
                     }
@@ -546,7 +558,7 @@ namespace StreamMesh.Core.Media
                 // 2. EPG Channel <icon> by normalized channel name
                 if (string.IsNullOrEmpty(foundLogo))
                 {
-                    string chNorm = Regex.Replace(ChannelUtils.GetDisplayBaseName(ch.PrimaryName ?? ch.Name).ToLowerInvariant(), @"[^a-z0-9]", "");
+                    string chNorm = NonAlphaNumRegex.Replace(ChannelUtils.GetDisplayBaseName(ch.PrimaryName ?? ch.Name).ToLowerInvariant(), "");
                     if (!string.IsNullOrEmpty(chNorm) && epgIconByNormName.TryGetValue(chNorm, out var epgNameLogo))
                     {
                         foundLogo = epgNameLogo;

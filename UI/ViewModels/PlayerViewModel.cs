@@ -99,15 +99,18 @@ namespace StreamMesh.UI.ViewModels
 
             if (isAceChannel)
             {
+                var p2pPlugin = Core.Plugins.PluginManager.Instance.GetPluginById("p2p_stats") as Core.Plugins.P2PStatsPlugin;
+                int configuredAcePort = p2pPlugin?.GetInt("AcePort", 6878) ?? 6878;
+                if (configuredAcePort < 1 || configuredAcePort > 65535) configuredAcePort = 6878;
+
                 var aceCandidates = new List<string>();
                 foreach (var u in rawUrls)
                 {
                     if (string.IsNullOrWhiteSpace(u)) continue;
                     string trimmed = u.Trim();
 
-                    // Zaten tam getstream adresi ise doğrudan kullan
-                    if (trimmed.StartsWith("http://127.0.0.1:6878/ace/", StringComparison.OrdinalIgnoreCase) ||
-                        trimmed.StartsWith("http://localhost:6878/ace/", StringComparison.OrdinalIgnoreCase))
+                    // Zaten tam yerel getstream adresi ise doğrudan kullan
+                    if (_ace.IsLocalAceHttpUrl(trimmed))
                     {
                         if (!aceCandidates.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
                             aceCandidates.Add(trimmed);
@@ -122,7 +125,7 @@ namespace StreamMesh.UI.ViewModels
                     {
                         try
                         {
-                            string resolved = await _ace.ResolveChannelIdToInfohashAsync(hash).ConfigureAwait(false);
+                            string resolved = await _ace.ResolveChannelIdToInfohashAsync(hash, configuredAcePort).ConfigureAwait(false);
                             if (!string.IsNullOrEmpty(resolved) && resolved.Length == 40)
                             {
                                 hash = resolved;
@@ -135,7 +138,7 @@ namespace StreamMesh.UI.ViewModels
                     {
                         string pid = _ace.ExtractPid(trimmed);
                         string pidParam = !string.IsNullOrWhiteSpace(pid) ? $"&pid={pid}" : "";
-                        string canonicalUrl = $"http://127.0.0.1:6878/ace/getstream?infohash={hash.ToLowerInvariant()}{pidParam}";
+                        string canonicalUrl = $"http://127.0.0.1:{configuredAcePort}/ace/getstream?infohash={hash.ToLowerInvariant()}{pidParam}";
                         if (!aceCandidates.Contains(canonicalUrl, StringComparer.OrdinalIgnoreCase))
                         {
                             aceCandidates.Add(canonicalUrl);

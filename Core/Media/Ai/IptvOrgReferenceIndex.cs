@@ -149,8 +149,10 @@ namespace StreamMesh.Core.Media.Ai
         {
             if (string.IsNullOrWhiteSpace(rawName)) return "";
             string baseName = ChannelUtils.GetDisplayBaseName(rawName);
-            string normalized = baseName.ToLowerInvariant()
-                .Replace("ı", "i").Replace("İ", "i")
+            string normalized = baseName
+                .Replace("İ", "i").Replace("I", "i")
+                .ToLowerInvariant()
+                .Replace("ı", "i")
                 .Replace("ş", "s").Replace("ğ", "g").Replace("ü", "u").Replace("ö", "o").Replace("ç", "c")
                 .Replace("ä", "ae").Replace("ß", "ss")
                 .Replace("&", "and").Replace("+", "plus");

@@ -51,7 +51,7 @@ namespace StreamMesh.Core.Media
                     ".png", ".jpg", ".jpeg", ".ico", ".webp"
                 };
 
-                foreach (var dir in baseDirs.Distinct())
+                foreach (var dir in baseDirs.Distinct(StringComparer.OrdinalIgnoreCase))
                 {
                     if (!Directory.Exists(dir)) continue;
 

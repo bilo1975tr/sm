@@ -244,7 +244,7 @@ namespace StreamMesh
             _ = Task.Run(async () => {
                 try
                 {
-                    await Task.Delay(25000).ConfigureAwait(false); // 25s gecikme ile UI açılışını asla yormaz
+                    await Task.Delay(45000).ConfigureAwait(false); // 45s gecikme ile açılış yükünü dağıtır
                     var metaLogoPlugin = StreamMesh.Core.Plugins.PluginManager.Instance.GetPluginById("metadata_enricher") as StreamMesh.Core.Plugins.MetadataPlugin;
                     if (metaLogoPlugin != null && (!metaLogoPlugin.IsEnabled || !metaLogoPlugin.GetBool("AutoSearchMissingLogos", true)))
                     {
@@ -268,7 +268,7 @@ namespace StreamMesh
             _ = Task.Run(async () => {
                 try
                 {
-                    await Task.Delay(4000).ConfigureAwait(false); // DB'nin tam stabil oturması için bekle
+                    await Task.Delay(8000).ConfigureAwait(false); // DB'nin tam stabil oturması için bekle
                     var plugin = StreamMesh.Core.Plugins.PluginManager.Instance.GetPluginById("github_sync") as StreamMesh.Core.Plugins.GitHubSyncPlugin;
                     if (plugin != null)
                     {

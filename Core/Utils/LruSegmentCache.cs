@@ -10,6 +10,8 @@ namespace StreamMesh.Core.Utils
     public class LruSegmentCache
     {
         private readonly int _capacity;
+        private readonly long _maxBytes;
+        private long _totalBytes;
         private readonly object _lock = new();
         private readonly Dictionary<string, LinkedListNode<CacheItem>> _map;
         private readonly LinkedList<CacheItem> _lruList = new();
@@ -26,9 +28,10 @@ namespace StreamMesh.Core.Utils
             }
         }
 
-        public LruSegmentCache(int capacity = 96)
+        public LruSegmentCache(int capacity = 96, long maxBytes = 0)
         {
             _capacity = Math.Max(16, capacity);
+            _maxBytes = Math.Max(0, maxBytes);
             _map = new Dictionary<string, LinkedListNode<CacheItem>>(_capacity, StringComparer.Ordinal);
         }
 
@@ -58,8 +61,14 @@ namespace StreamMesh.Core.Utils
 
         public void Set(string key, byte[] data)
         {
+            if (data == null) return;
             lock (_lock)
             {
+                if (_maxBytes > 0 && data.Length > _maxBytes)
+                {
+                    return;
+                }
+
                 if (_map.TryGetValue(key, out var existingNode))
                 {
                     _lruList.Remove(existingNode);
@@ -67,19 +76,20 @@ namespace StreamMesh.Core.Utils
                     return;
                 }
 
-                if (_map.Count >= _capacity)
+                while (_lruList.First != null &&
+                       (_map.Count >= _capacity || (_maxBytes > 0 && _totalBytes + data.Length > _maxBytes)))
                 {
                     var oldest = _lruList.First;
-                    if (oldest != null)
-                    {
-                        _lruList.RemoveFirst();
-                        _map.Remove(oldest.Value.Key);
-                    }
+                    _lruList.RemoveFirst();
+                    _map.Remove(oldest.Value.Key);
+                    _totalBytes -= oldest.Value.Data.Length;
+                    if (_totalBytes < 0) _totalBytes = 0;
                 }
 
                 var node = new LinkedListNode<CacheItem>(new CacheItem(key, data));
                 _lruList.AddLast(node);
                 _map[key] = node;
+                _totalBytes += data.Length;
             }
         }
 
@@ -97,6 +107,8 @@ namespace StreamMesh.Core.Utils
                 {
                     _lruList.Remove(node);
                     _map.Remove(key);
+                    _totalBytes -= node.Value.Data.Length;
+                    if (_totalBytes < 0) _totalBytes = 0;
                     data = node.Value.Data;
                     return true;
                 }
@@ -116,6 +128,7 @@ namespace StreamMesh.Core.Utils
             {
                 _map.Clear();
                 _lruList.Clear();
+                _totalBytes = 0;
             }
         }
 
@@ -124,6 +137,14 @@ namespace StreamMesh.Core.Utils
             get
             {
                 lock (_lock) return _map.Count;
+            }
+        }
+
+        public long TotalBytes
+        {
+            get
+            {
+                lock (_lock) return _totalBytes;
             }
         }
     }

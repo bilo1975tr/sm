@@ -123,10 +123,16 @@ export function generateM3uContent(host, channels = INITIAL_CHANNELS, protocol =
 
     if (isDirect) {
       const { cleanUrl, headers } = extractPipeHeaders(ch.url);
-      if (isHttpUrl(cleanUrl) && (!required || streamType === 'PROTECTED_HEADERS' || streamType === 'MULTI_SOURCE')) {
+      const headerKeys = Object.keys(headers).map((k) => k.toLowerCase());
+      const hasUnsupportedDirectHeaders = headerKeys.some(
+        (k) => k !== 'user-agent' && k !== 'http-user-agent' && k !== 'referer' && k !== 'http-referer' && k !== 'http-referrer' && k !== 'referrer'
+      );
+      if (isHttpUrl(cleanUrl) && !hasUnsupportedDirectHeaders && (!required || streamType === 'PROTECTED_HEADERS' || streamType === 'MULTI_SOURCE')) {
         playUrl = cleanUrl;
-        if (headers['User-Agent']) vlcOpts.push(`#EXTVLCOPT:http-user-agent=${sanitizeTitle(headers['User-Agent'])}`);
-        if (headers['Referer']) vlcOpts.push(`#EXTVLCOPT:http-referrer=${sanitizeTitle(headers['Referer'])}`);
+        const ua = headers['User-Agent'] || headers['user-agent'] || headers['http-user-agent'];
+        const ref = headers['Referer'] || headers['referer'] || headers['http-referer'] || headers['http-referrer'] || headers['referrer'];
+        if (ua) vlcOpts.push(`#EXTVLCOPT:http-user-agent=${sanitizeTitle(ua)}`);
+        if (ref) vlcOpts.push(`#EXTVLCOPT:http-referrer=${sanitizeTitle(ref)}`);
       }
     }
 

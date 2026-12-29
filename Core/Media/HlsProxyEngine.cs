@@ -22,6 +22,8 @@ namespace StreamMesh.Core.Media
         public static HlsProxyEngine Instance => _instance.Value;
 
         private const int MaxMemoryCachedSegments = 320;
+        private const long MaxMemoryCachedBytes = 180L * 1024 * 1024;
+        private const int SessionIdleTimeoutSeconds = 120;
         private const int MaxTrackedHistorySegments = 15000;
         private const string DefaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 
@@ -34,11 +36,11 @@ namespace StreamMesh.Core.Media
         private HttpListener? _httpListener;
         private CancellationTokenSource? _cts;
         private readonly HttpClient _httpClient;
-        private readonly CookieContainer _cookieContainer = new();
-        private readonly LruSegmentCache _segmentCache = new(MaxMemoryCachedSegments);
+        private readonly LruSegmentCache _segmentCache = new(MaxMemoryCachedSegments, MaxMemoryCachedBytes);
         private readonly ConcurrentDictionary<string, HlsSessionInfo> _sessions = new();
+        private readonly ConcurrentDictionary<string, DateTime> _sessionLastAccessUtc = new();
         private readonly ConcurrentDictionary<string, Task<byte[]?>> _inFlightSegments = new();
-        private readonly AceEngine _ace = new();
+        private readonly AceEngine _ace = AceEngine.Instance;
         private int _port = 48931;
         private bool _isRunning = false;
 
@@ -50,8 +52,7 @@ namespace StreamMesh.Core.Media
             var handler = new HttpClientHandler
             {
                 AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
-                CookieContainer = _cookieContainer,
-                UseCookies = true
+                UseCookies = false
             };
             _httpClient = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
             _httpClient.DefaultRequestHeaders.Add("User-Agent", DefaultUserAgent);
@@ -258,6 +259,7 @@ namespace StreamMesh.Core.Media
             var session = GetSession(urlOrSessionId);
             if (session != null)
             {
+                _sessionLastAccessUtc.TryRemove(session.SessionId, out _);
                 if (_sessions.TryRemove(session.SessionId, out var removed))
                 {
                     try
@@ -270,6 +272,7 @@ namespace StreamMesh.Core.Media
             }
             else if (_sessions.TryRemove(urlOrSessionId, out var removedDirect))
             {
+                _sessionLastAccessUtc.TryRemove(urlOrSessionId, out _);
                 try
                 {
                     removedDirect.PollerCts?.Cancel();
@@ -291,6 +294,7 @@ namespace StreamMesh.Core.Media
                 catch { }
             }
             _sessions.Clear();
+            _sessionLastAccessUtc.Clear();
             _segmentCache.Clear();
             _inFlightSegments.Clear();
         }
@@ -605,14 +609,29 @@ namespace StreamMesh.Core.Media
             session.PollerCts?.Cancel();
             session.PollerCts = new CancellationTokenSource();
             var ct = session.PollerCts.Token;
+            _sessionLastAccessUtc[session.SessionId] = DateTime.UtcNow;
 
             Task.Run(async () =>
             {
+                int consecutiveFailures = 0;
+                int consecutiveFatalStatus = 0;
+
                 while (!ct.IsCancellationRequested)
                 {
                     try
                     {
-                        double pollDelay = Math.Max(1.5, session.TargetDuration / 2.0);
+                        if (_sessionLastAccessUtc.TryGetValue(session.SessionId, out var lastAccess) &&
+                            (DateTime.UtcNow - lastAccess).TotalSeconds > SessionIdleTimeoutSeconds)
+                        {
+                            LogService.LogInfo($"[HLS PROXY] Session idle > {SessionIdleTimeoutSeconds}s, evicting ({session.SessionId}).");
+                            RemoveSession(session.SessionId);
+                            break;
+                        }
+
+                        double baseDelay = Math.Max(1.5, session.TargetDuration / 2.0);
+                        double pollDelay = consecutiveFailures > 0
+                            ? Math.Min(30.0, baseDelay * Math.Pow(1.8, Math.Min(consecutiveFailures, 5)))
+                            : baseDelay;
                         await Task.Delay(TimeSpan.FromSeconds(pollDelay), ct).ConfigureAwait(false);
 
                         using var request = new HttpRequestMessage(HttpMethod.Get, session.MediaPlaylistUrl);
@@ -621,7 +640,24 @@ namespace StreamMesh.Core.Media
                         ApplyRequestHeaders(request, session, session.CustomReferer);
 
                         using var response = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
+                        if (response.StatusCode == HttpStatusCode.Forbidden ||
+                            response.StatusCode == HttpStatusCode.NotFound ||
+                            response.StatusCode == HttpStatusCode.Gone)
+                        {
+                            consecutiveFatalStatus++;
+                            consecutiveFailures++;
+                            if (consecutiveFatalStatus >= 3)
+                            {
+                                LogService.LogWarning($"[HLS PROXY] Stopping dead poller ({(int)response.StatusCode}) for {session.SessionId}.");
+                                RemoveSession(session.SessionId);
+                                break;
+                            }
+                            continue;
+                        }
+
                         response.EnsureSuccessStatusCode();
+                        consecutiveFailures = 0;
+                        consecutiveFatalStatus = 0;
                         string updatedManifest = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
                         ParseMediaPlaylist(session, updatedManifest, session.MediaPlaylistUrl);
@@ -642,7 +678,14 @@ namespace StreamMesh.Core.Media
                     catch (OperationCanceledException) { break; }
                     catch (Exception ex)
                     {
-                        System.Diagnostics.Trace.WriteLine($"[HLS PROXY] Poller error ({session.SessionId}): {ex.Message}");
+                        consecutiveFailures++;
+                        System.Diagnostics.Trace.WriteLine($"[HLS PROXY] Poller error ({session.SessionId}, #{consecutiveFailures}): {ex.Message}");
+                        if (consecutiveFailures >= 8)
+                        {
+                            LogService.LogWarning($"[HLS PROXY] Stopping poller after {consecutiveFailures} consecutive failures ({session.SessionId}).");
+                            RemoveSession(session.SessionId);
+                            break;
+                        }
                     }
                 }
             }, ct);
@@ -940,6 +983,7 @@ namespace StreamMesh.Core.Media
 
                     if (session != null)
                     {
+                        _sessionLastAccessUtc[session.SessionId] = DateTime.UtcNow;
                         byte[] m3u8Bytes = GenerateManifest(session, startSec, seekNonce);
                         res.ContentType = "application/vnd.apple.mpegurl";
                         res.Headers["Cache-Control"] = "no-store, no-cache";
@@ -953,26 +997,51 @@ namespace StreamMesh.Core.Media
                 {
                     string sessionId = query["session"] ?? "";
                     string encodedUrl = query["url"] ?? "";
-                    if (!string.IsNullOrEmpty(encodedUrl))
+                    if (!string.IsNullOrEmpty(encodedUrl) && _sessions.TryGetValue(sessionId, out var session))
                     {
-                        string normalizedB64 = encodedUrl.Replace(' ', '+');
-                        string segUrl = Encoding.UTF8.GetString(Convert.FromBase64String(normalizedB64));
-                        _sessions.TryGetValue(sessionId, out var session);
-
-                        if (session != null)
+                        string segUrl;
+                        try
                         {
-                            var idxMatch = SegIndexRegex.Match(path);
-                            if (idxMatch.Success && int.TryParse(idxMatch.Groups[1].Value, out int segIdx))
+                            string normalizedB64 = encodedUrl.Replace(' ', '+');
+                            segUrl = Encoding.UTF8.GetString(Convert.FromBase64String(normalizedB64));
+                        }
+                        catch (FormatException)
+                        {
+                            res.StatusCode = 400;
+                            return;
+                        }
+
+                        if (!Uri.TryCreate(segUrl, UriKind.Absolute, out var segUri) ||
+                            (!string.Equals(segUri.Scheme, "http", StringComparison.OrdinalIgnoreCase) &&
+                             !string.Equals(segUri.Scheme, "https", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            res.StatusCode = 400;
+                            return;
+                        }
+
+                        bool isKnownSegment;
+                        lock (session.SyncLock)
+                        {
+                            isKnownSegment = session.Segments.Any(s => string.Equals(s.Url, segUrl, StringComparison.Ordinal));
+                            if (isKnownSegment)
                             {
-                                lock (session.SyncLock)
+                                var idxMatch = SegIndexRegex.Match(path);
+                                if (idxMatch.Success && int.TryParse(idxMatch.Groups[1].Value, out int segIdx) &&
+                                    segIdx > session.LastRequestedSegmentIndex)
                                 {
-                                    if (segIdx > session.LastRequestedSegmentIndex)
-                                        session.LastRequestedSegmentIndex = segIdx;
+                                    session.LastRequestedSegmentIndex = segIdx;
                                 }
                             }
                         }
 
-                        byte[]? data = await FetchOrGetSegmentAsync(segUrl, session?.CustomReferer, session).ConfigureAwait(false);
+                        if (!isKnownSegment)
+                        {
+                            res.StatusCode = 403;
+                            return;
+                        }
+
+                        _sessionLastAccessUtc[session.SessionId] = DateTime.UtcNow;
+                        byte[]? data = await FetchOrGetSegmentAsync(segUrl, session.CustomReferer, session).ConfigureAwait(false);
                         if (data != null)
                         {
                             res.ContentType = "video/MP2T";

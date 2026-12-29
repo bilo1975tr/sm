@@ -22,31 +22,87 @@ namespace StreamMesh.Core.Media
     public static class LogoSearchEngine
     {
 
+        private static readonly Regex NonAlphaNumRegex = new(@"[^a-z0-9]", RegexOptions.Compiled);
+        private static readonly Regex NonSlugRegex = new(@"[^a-z0-9-]", RegexOptions.Compiled);
+        private static readonly ConcurrentDictionary<string, (bool Ok, DateTime ExpiresAt)> _urlProbeCache = new(StringComparer.OrdinalIgnoreCase);
+
+        private static readonly object _lookupCacheLock = new();
+        private static Dictionary<string, string>? _cachedLogoIndex;
+        private static DateTime _cachedLogoIndexExpiresAt = DateTime.MinValue;
+        private static List<(string EpgId, string Name, string LogoUrl)>? _cachedEpgLogos;
+        private static DateTime _cachedEpgLogosExpiresAt = DateTime.MinValue;
+
+        private static Dictionary<string, string> GetCachedLogoIndex()
+        {
+            lock (_lookupCacheLock)
+            {
+                if (_cachedLogoIndex != null && DateTime.UtcNow < _cachedLogoIndexExpiresAt)
+                    return _cachedLogoIndex;
+            }
+            var loaded = DatabaseEngine.Instance.GetAllLogoIndex();
+            lock (_lookupCacheLock)
+            {
+                _cachedLogoIndex = loaded;
+                _cachedLogoIndexExpiresAt = DateTime.UtcNow.AddMinutes(5);
+            }
+            return loaded;
+        }
+
+        private static async Task<List<(string EpgId, string Name, string LogoUrl)>> GetCachedEpgLogosAsync()
+        {
+            lock (_lookupCacheLock)
+            {
+                if (_cachedEpgLogos != null && DateTime.UtcNow < _cachedEpgLogosExpiresAt)
+                    return _cachedEpgLogos;
+            }
+            var loaded = await DatabaseEngine.Instance.GetEpgLogoLookupAsync().ConfigureAwait(false);
+            lock (_lookupCacheLock)
+            {
+                _cachedEpgLogos = loaded;
+                _cachedEpgLogosExpiresAt = DateTime.UtcNow.AddMinutes(5);
+            }
+            return loaded;
+        }
+
         private static async Task<bool> IsUrlAccessibleAsync(string url)
         {
             if (string.IsNullOrWhiteSpace(url)) return false;
             // Local files or data URLs are assumed valid
             if (url.StartsWith("file:", StringComparison.OrdinalIgnoreCase) || url.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return true;
 
+            if (_urlProbeCache.TryGetValue(url, out var cached) && DateTime.UtcNow < cached.ExpiresAt)
+            {
+                return cached.Ok;
+            }
+
+            bool ok = false;
             try
             {
                 using var req = new HttpRequestMessage(HttpMethod.Head, url);
                 req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) StreamMesh/1.0");
                 using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(2000));
-                using var resp = await MediaHttpClient.Client.SendAsync(req, cts.Token);
-                if (resp.IsSuccessStatusCode) return true;
-
-                // Fallback GET (headers only) if HEAD is forbidden or unsupported
-                using var reqGet = new HttpRequestMessage(HttpMethod.Get, url);
-                reqGet.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) StreamMesh/1.0");
-                using var cts2 = new CancellationTokenSource(TimeSpan.FromMilliseconds(2500));
-                using var respGet = await MediaHttpClient.Client.SendAsync(reqGet, HttpCompletionOption.ResponseHeadersRead, cts2.Token);
-                return respGet.IsSuccessStatusCode;
+                using var resp = await MediaHttpClient.Client.SendAsync(req, cts.Token).ConfigureAwait(false);
+                if (resp.IsSuccessStatusCode)
+                {
+                    ok = true;
+                }
+                else
+                {
+                    // Fallback GET (headers only) if HEAD is forbidden or unsupported
+                    using var reqGet = new HttpRequestMessage(HttpMethod.Get, url);
+                    reqGet.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) StreamMesh/1.0");
+                    using var cts2 = new CancellationTokenSource(TimeSpan.FromMilliseconds(2500));
+                    using var respGet = await MediaHttpClient.Client.SendAsync(reqGet, HttpCompletionOption.ResponseHeadersRead, cts2.Token).ConfigureAwait(false);
+                    ok = respGet.IsSuccessStatusCode;
+                }
             }
             catch
             {
-                return false;
+                ok = false;
             }
+
+            _urlProbeCache[url] = (ok, DateTime.UtcNow.AddMinutes(ok ? 120 : 20));
+            return ok;
         }
 
         public static async Task<List<LogoSearchResult>> SearchLogosAsync(string query, string sourceFilter = "ALL")
@@ -57,7 +113,7 @@ namespace StreamMesh.Core.Media
             string rawQuery = query.Trim();
             string clean = ChannelUtils.GetDisplayBaseName(rawQuery);
             string countryCode = ChannelUtils.DetectCountryCode(rawQuery);
-            string normKey = Regex.Replace(clean.ToLowerInvariant(), @"[^a-z0-9]", "");
+            string normKey = NonAlphaNumRegex.Replace(clean.ToLowerInvariant(), "");
 
             // 0. Search local /logos directory and subdirectories directly
             try
@@ -73,7 +129,7 @@ namespace StreamMesh.Core.Media
                     ".png", ".jpg", ".jpeg", ".ico", ".webp"
                 };
 
-                foreach (var dir in baseDirs.Distinct())
+                foreach (var dir in baseDirs.Distinct(StringComparer.OrdinalIgnoreCase))
                 {
                     if (!System.IO.Directory.Exists(dir)) continue;
                     var files = System.IO.Directory.GetFiles(dir, "*.*", System.IO.SearchOption.AllDirectories);
@@ -85,7 +141,7 @@ namespace StreamMesh.Core.Media
                         string fn = System.IO.Path.GetFileNameWithoutExtension(file);
                         if (fn.Contains(clean, StringComparison.OrdinalIgnoreCase) || 
                             fn.Contains(rawQuery, StringComparison.OrdinalIgnoreCase) ||
-                            Regex.Replace(fn.ToLowerInvariant(), @"[^a-z0-9]", "").Contains(normKey, StringComparison.OrdinalIgnoreCase))
+                            (!string.IsNullOrEmpty(normKey) && NonAlphaNumRegex.Replace(fn.ToLowerInvariant(), "").Contains(normKey, StringComparison.OrdinalIgnoreCase)))
                         {
                             string rel = "logos/" + System.IO.Path.GetRelativePath(dir, file).Replace("\\", "/");
                             if (!results.Any(r => r.Url.Equals(rel, StringComparison.OrdinalIgnoreCase)))
@@ -115,11 +171,10 @@ namespace StreamMesh.Core.Media
                 });
             }
 
-            // Search all matching entries in LogoIndex table
+            // Search all matching entries in cached LogoIndex table
             try
             {
-                var db = DatabaseEngine.Instance;
-                var logoDict = db.GetAllLogoIndex();
+                var logoDict = GetCachedLogoIndex();
                 foreach (var kvp in logoDict)
                 {
                     string k = kvp.Key.ToLowerInvariant();
@@ -140,14 +195,14 @@ namespace StreamMesh.Core.Media
             }
             catch { }
 
-            // 1b. Check EPG channel <icon> entries
+            // 1b. Check cached EPG channel <icon> entries
             try
             {
-                var epgLogos = await DatabaseEngine.Instance.GetEpgLogoLookupAsync().ConfigureAwait(false);
+                var epgLogos = await GetCachedEpgLogosAsync().ConfigureAwait(false);
                 foreach (var (epgId, name, logoUrl) in epgLogos)
                 {
                     if (logoUrl.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)) continue;
-                    string epgNorm = Regex.Replace(ChannelUtils.GetDisplayBaseName(name).ToLowerInvariant(), @"[^a-z0-9]", "");
+                    string epgNorm = NonAlphaNumRegex.Replace(ChannelUtils.GetDisplayBaseName(name).ToLowerInvariant(), "");
                     if ((!string.IsNullOrEmpty(normKey) && epgNorm == normKey) ||
                         epgId.Contains(clean, StringComparison.OrdinalIgnoreCase) ||
                         name.Contains(clean, StringComparison.OrdinalIgnoreCase))
@@ -160,34 +215,8 @@ namespace StreamMesh.Core.Media
                                 Url = logoUrl,
                                 Source = "EPG Rehberi İkonu"
                             });
+                            if (results.Count >= 18) break;
                         }
-                    }
-                }
-            }
-            catch { }
-
-            // 2. Search local TV/Radio Channels database for matching channel with valid TV LogoUrl
-            try
-            {
-                var db = DatabaseEngine.Instance;
-                var allChannels = await db.GetLightweightChannelsAsync().ConfigureAwait(false);
-                var matchedInDb = allChannels.Where(c =>
-                    !string.IsNullOrWhiteSpace(c.LogoUrl) &&
-                    MetadataEngine.IsLikelyLiveTv(c) &&
-                    (c.Name.Contains(clean, StringComparison.OrdinalIgnoreCase) || 
-                     c.Name.Contains(rawQuery, StringComparison.OrdinalIgnoreCase) ||
-                     ChannelUtils.ToNormalizedKey(c.Name).Contains(normKey, StringComparison.OrdinalIgnoreCase))).ToList();
-
-                foreach (var ch in matchedInDb.Take(5))
-                {
-                    if (!results.Any(r => r.Url.Equals(ch.PrimaryLogoUrl, StringComparison.OrdinalIgnoreCase)))
-                    {
-                        results.Add(new LogoSearchResult
-                        {
-                            Name = $"{ch.Name} (Veritabanı)",
-                            Url = ch.PrimaryLogoUrl,
-                            Source = "Mevcut Kanal Logosu"
-                        });
                     }
                 }
             }
@@ -218,10 +247,10 @@ namespace StreamMesh.Core.Media
                         
                         var slugs = new List<string>();
                         string dashName = clean.ToLowerInvariant().Replace(" ", "-").Replace("&", "and").Replace("+", "plus").Replace(".", "-");
-                        dashName = Regex.Replace(dashName, @"[^a-z0-9-]", "").Trim('-');
+                        dashName = NonSlugRegex.Replace(dashName, "").Trim('-');
                         if (!string.IsNullOrEmpty(dashName)) slugs.Add(dashName);
 
-                        string noDashName = Regex.Replace(clean.ToLowerInvariant(), @"[^a-z0-9]", "");
+                        string noDashName = NonAlphaNumRegex.Replace(clean.ToLowerInvariant(), "");
                         if (!string.IsNullOrEmpty(noDashName) && !slugs.Contains(noDashName)) slugs.Add(noDashName);
 
                         if (clean.Equals("NOW TV", StringComparison.OrdinalIgnoreCase) || clean.Equals("NOW", StringComparison.OrdinalIgnoreCase))
@@ -256,7 +285,7 @@ namespace StreamMesh.Core.Media
             if (sourceFilter == "ALL" || sourceFilter == "IPTV_ORG")
             {
                 string iptvSlug = clean.ToLowerInvariant().Replace(" ", "").Replace("&", "and").Replace("+", "plus");
-                iptvSlug = Regex.Replace(iptvSlug, @"[^a-z0-9]", "");
+                iptvSlug = NonAlphaNumRegex.Replace(iptvSlug, "");
                 if (!string.IsNullOrEmpty(iptvSlug))
                 {
                     string iptvUrl = $"https://iptv-org.github.io/iptv/logos/{iptvSlug}.png";

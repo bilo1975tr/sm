@@ -40,7 +40,9 @@ function detectFormatLabel(ch, resolvedUrl = '') {
     return ch?.isLive ? 'HLS' : 'VOD';
 }
 
-function stopDvrPolling() {
+let playGeneration = 0;
+
+function stopDvrPolling({ resetOffset = true } = {}) {
     if (state.dvrPollTimer) {
         clearInterval(state.dvrPollTimer);
         state.dvrPollTimer = null;
@@ -52,10 +54,12 @@ function stopDvrPolling() {
         earliestSec: 0,
         latestSec: 0,
         windowSec: 0,
-        seekOffsetSec: -1
+        seekOffsetSec: resetOffset ? -1 : state.dvrState.seekOffsetSec
     };
-    const goLiveBtn = document.getElementById('btnGoLive');
-    goLiveBtn?.classList.add('hidden');
+    if (resetOffset) {
+        const goLiveBtn = document.getElementById('btnGoLive');
+        goLiveBtn?.classList.add('hidden');
+    }
 }
 
 function getDvrQueryParams(ch) {
@@ -116,8 +120,9 @@ function updateLiveIndicator() {
 }
 
 function startDvrPolling(ch) {
-    stopDvrPolling();
+    stopDvrPolling({ resetOffset: false });
     if (!ch || !ch.isLive || ch.category === 'Radyo') return;
+    if (state.serverCapabilities && state.serverCapabilities.dvr === false) return;
 
     const query = getDvrQueryParams(ch);
     if (!query) return;
@@ -413,6 +418,9 @@ function attachStreamSource(url, ch, useDirect) {
     const video = getVideo();
     if (!video) return;
 
+    const gen = ++playGeneration;
+    const isCurrent = () => gen === playGeneration && state.activeChannel?.id === ch.id;
+
     destroyHls();
     const isRadio = ch.category === 'Radyo';
     setOverlays({ loading: true, radio: isRadio });
@@ -434,6 +442,7 @@ function attachStreamSource(url, ch, useDirect) {
     }
 
     const applyResumeIfNeeded = () => {
+        if (!isCurrent()) return;
         const savedPos = state.watchPositions[ch.id]?.posMs ?? ch.lastPositionMs ?? 0;
         if (!ch.isLive && savedPos > 3000 && Number.isFinite(video.duration) && savedPos / 1000 < video.duration - 10) {
             if (video.currentTime < 2) {
@@ -444,6 +453,7 @@ function attachStreamSource(url, ch, useDirect) {
     };
 
     const onPlaySuccess = () => {
+        if (!isCurrent()) return;
         setOverlays({ radio: isRadio });
         if (Number.isFinite(video.duration) && video.duration > 0) {
             applyResumeIfNeeded();
@@ -454,9 +464,11 @@ function attachStreamSource(url, ch, useDirect) {
     };
 
     const tryPlay = (allowSilentAbort = false) => {
+        if (!isCurrent()) return;
         const p = video.play();
         if (p && typeof p.then === 'function') {
             p.then(onPlaySuccess).catch((err) => {
+                if (!isCurrent()) return;
                 if (allowSilentAbort && (err?.name === 'AbortError' || err?.name === 'NotSupportedError')) {
                     return;
                 }
@@ -502,7 +514,7 @@ function attachStreamSource(url, ch, useDirect) {
         state.mpegtsInstance = player;
         player.attachMediaElement(video);
         player.on(window.mpegts.Events.ERROR, (_type, detail) => {
-            if (!state.activeChannel || state.activeChannel.id !== ch.id) return;
+            if (!isCurrent()) return;
             destroyActiveEngines();
             showError(
                 isAceChannel ? 'AceStream P2P akışı başlatılamadı' : 'Yayın bağlantısı kurulamadı',
@@ -512,7 +524,7 @@ function attachStreamSource(url, ch, useDirect) {
             );
         });
         const onReady = () => {
-            if (!state.activeChannel || state.activeChannel.id !== ch.id || state.mpegtsInstance !== player) return;
+            if (!isCurrent() || state.mpegtsInstance !== player) return;
             tryPlay(true);
         };
         video.addEventListener('canplay', onReady, { once: true });
@@ -538,6 +550,7 @@ function attachStreamSource(url, ch, useDirect) {
         hls.loadSource(streamUrl);
         hls.attachMedia(video);
         hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+            if (!isCurrent()) return;
             if (isAceChannel) {
                 const badgeEl = document.getElementById('formatBadge');
                 if (badgeEl) badgeEl.textContent = 'P2P · HLS';
@@ -546,7 +559,7 @@ function attachStreamSource(url, ch, useDirect) {
             startDvrPolling(ch);
         });
         hls.on(window.Hls.Events.ERROR, (_evt, data) => {
-            if (!data?.fatal) return;
+            if (!data?.fatal || !isCurrent()) return;
             if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
                 const httpCode = Number(data?.response?.code || 0);
                 // Only fall back to mpegts.js when the server actually responded with non-HLS bytes (not 404/502)
@@ -554,8 +567,9 @@ function attachStreamSource(url, ch, useDirect) {
                     playWithMpegTs(streamUrl);
                     return;
                 }
-                // Automatic direct-URL fallback (same as "Alternatif Yolla Dene") when router/proxy fails
-                if (!useDirect && ch.url && /^https?:\/\//i.test(ch.url) && !isAceChannel) {
+                // Automatic direct-URL fallback when router/proxy fails (guard against HTTPS mixed content)
+                const isMixedContent = window.location.protocol === 'https:' && /^http:\/\//i.test(ch.url || '');
+                if (!useDirect && ch.url && /^https?:\/\//i.test(ch.url) && !isAceChannel && !isMixedContent) {
                     state.lastAttemptUsedDirect = true;
                     attachStreamSource(ch.url, ch, true);
                     return;
@@ -564,7 +578,7 @@ function attachStreamSource(url, ch, useDirect) {
                     isAceChannel ? 'AceStream P2P akışı başlatılamadı' : 'Yayın bağlantısı kurulamadı',
                     isAceChannel
                         ? 'AceStream Engine açık olmalı ve P2P eşlerinden veri alınabilmelidir.'
-                        : 'Sunucu veya CDN yanıt vermiyor.'
+                        : (isMixedContent ? 'HTTPS sayfasında HTTP akışı proxy üzerinden başlatılamadı.' : 'Sunucu veya CDN yanıt vermiyor.')
                 );
             } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
                 hls.recoverMediaError();

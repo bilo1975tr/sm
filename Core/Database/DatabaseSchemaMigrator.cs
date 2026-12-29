@@ -165,6 +165,9 @@ namespace StreamMesh.Core.Database
                 CREATE INDEX IF NOT EXISTS idx_epg_time ON EpgPrograms (StartTime, EndTime);
                 CREATE INDEX IF NOT EXISTS idx_epgchannels_name ON EpgChannels (Name);
                 CREATE INDEX IF NOT EXISTS idx_channels_pwc_date ON Channels (PersonalWatchCount, AddedDate);
+                CREATE INDEX IF NOT EXISTS idx_channels_grouptitle ON Channels (GroupTitle);
+                CREATE INDEX IF NOT EXISTS idx_channels_epgid ON Channels (EpgId);
+                CREATE INDEX IF NOT EXISTS idx_channels_lastpos ON Channels (LastPositionMs);
                 CREATE INDEX IF NOT EXISTS idx_epg_source ON EpgPrograms (SourceUrl);
                 CREATE INDEX IF NOT EXISTS idx_epgchannels_source ON EpgChannels (SourceUrl);
                 CREATE INDEX IF NOT EXISTS idx_iptvorg_country ON IptvOrgChannels (CountryCode);

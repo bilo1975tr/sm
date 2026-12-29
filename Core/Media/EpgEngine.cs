@@ -16,6 +16,7 @@ namespace StreamMesh.Core.Media
     public class EpgEngine
     {
         private readonly DatabaseEngine _db = DatabaseEngine.Instance;
+        public const char EpgNameDelimiter = '\u001f';
         private static readonly Regex TimeOffsetRegex = new(@"^([+-])(\d{2}):?(\d{2})$", RegexOptions.Compiled);
 
         public async Task LoadEpgAsync(string url, Action<string, double>? progressCallback = null)
@@ -83,10 +84,10 @@ namespace StreamMesh.Core.Media
                     throw new Exception("EPG kaynağına ulaşılamadı veya indirilemedi.");
                 }
 
+                string stagingUrl = $"{url}::staging::{Guid.NewGuid():N}";
+                bool stagingHasData = false;
                 try
                 {
-                    await _db.ClearEpgSourceDataAsync(url);
-
                     progressCallback?.Invoke("EPG Rehberi İşleniyor...", 80);
 
                     bool isGzip = false;
@@ -137,21 +138,22 @@ namespace StreamMesh.Core.Media
                                         using var subTree = xmlReader.ReadSubtree();
                                         XElement el = XElement.Load(subTree);
 
-                                        var dispNames = el.Elements().Where(e => e.Name.LocalName == "display-name").Select(e => e.Value.Trim()).Distinct().ToList();
-                                        string combinedName = string.Join(", ", dispNames);
+                                        var dispNames = el.Elements().Where(e => e.Name.LocalName == "display-name").Select(e => e.Value.Trim()).Where(s => !string.IsNullOrEmpty(s)).Distinct().ToList();
+                                        string combinedName = string.Join(EpgNameDelimiter, dispNames);
                                         string logo = el.Elements().FirstOrDefault(e => e.Name.LocalName == "icon")?.Attribute("src")?.Value ?? "";
 
                                         if (!string.IsNullOrWhiteSpace(chId))
                                         {
                                             if (string.IsNullOrWhiteSpace(combinedName)) combinedName = chId;
                                             channelMap[chId] = combinedName;
-                                            channelBatch.Add((chId, combinedName, logo, url));
+                                            channelBatch.Add((chId, combinedName, logo, stagingUrl));
                                             channelCount++;
                                         }
 
                                         if (channelBatch.Count >= 500)
                                         {
                                             await _db.SaveEpgChannelsBatchAsync(channelBatch);
+                                            stagingHasData = true;
                                             channelBatch.Clear();
                                         }
                                     }
@@ -167,7 +169,7 @@ namespace StreamMesh.Core.Media
                                         string combinedChannelName = channelAttr;
                                         if (channelMap.TryGetValue(channelAttr, out string? dName) && !string.IsNullOrWhiteSpace(dName) && !dName.Equals(channelAttr, StringComparison.OrdinalIgnoreCase))
                                         {
-                                            combinedChannelName = $"{channelAttr}, {dName}";
+                                            combinedChannelName = $"{channelAttr}{EpgNameDelimiter}{dName}";
                                         }
 
                                         var prog = new EpgProgram
@@ -175,7 +177,7 @@ namespace StreamMesh.Core.Media
                                             ChannelName = combinedChannelName,
                                             Title = el.Elements().FirstOrDefault(e => e.Name.LocalName == "title")?.Value ?? "",
                                             Description = el.Elements().FirstOrDefault(e => e.Name.LocalName == "desc")?.Value ?? "",
-                                            SourceUrl = url
+                                            SourceUrl = stagingUrl
                                         };
 
                                         // Store unshifted canonical time; EpgRepository applies per-source TimeShiftHours once at query time
@@ -187,6 +189,7 @@ namespace StreamMesh.Core.Media
                                         if (batch.Count >= 2000)
                                         {
                                             await _db.SaveEpgProgramsAsync(batch);
+                                            stagingHasData = true;
                                             totalSaved += batch.Count;
                                             progressCallback?.Invoke($"EPG İşleniyor: {totalSaved} yayın akışı eklendi...", 85);
                                             batch.Clear();
@@ -200,6 +203,7 @@ namespace StreamMesh.Core.Media
                     if (batch.Count > 0)
                     {
                         await _db.SaveEpgProgramsAsync(batch);
+                        stagingHasData = true;
                         totalSaved += batch.Count;
                         batch.Clear();
                     }
@@ -207,8 +211,17 @@ namespace StreamMesh.Core.Media
                     if (channelBatch.Count > 0)
                     {
                         await _db.SaveEpgChannelsBatchAsync(channelBatch);
+                        stagingHasData = true;
                         channelBatch.Clear();
                     }
+
+                    if (totalSaved == 0 && channelCount == 0)
+                    {
+                        throw new InvalidDataException("İndirilen EPG dosyasında geçerli kanal veya program verisi bulunamadı.");
+                    }
+
+                    await _db.ReplaceEpgSourceStagingAsync(url, stagingUrl);
+                    stagingHasData = false;
 
                     _db.UpdateEpgSourceStats(url, "Başarılı", channelCount, totalSaved, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), "");
                     EpgService.InvalidateCache();
@@ -216,6 +229,10 @@ namespace StreamMesh.Core.Media
                 }
                 finally
                 {
+                    if (stagingHasData)
+                    {
+                        try { await _db.ClearEpgSourceDataAsync(stagingUrl); } catch { }
+                    }
                     epgStream?.Dispose();
                     if (!string.IsNullOrEmpty(tempFile) && File.Exists(tempFile))
                     {

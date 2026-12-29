@@ -111,6 +111,45 @@ namespace StreamMesh.Core.Database.Repositories
             return null;
         }
 
+        public async Task<List<Channel>> GetTopLiveTvChannelsAsync(int limit = 350)
+        {
+            var list = new List<Channel>();
+            try
+            {
+                int safeLimit = Math.Clamp(limit, 1, 2000);
+                using var connection = new SqliteConnection(_connectionString);
+                await connection.OpenAsync().ConfigureAwait(false);
+                var cmd = connection.CreateCommand();
+                cmd.CommandText = $@"
+                    SELECT {LightweightChannelSelectColumns}
+                    FROM Channels
+                    WHERE Category IS NULL
+                       OR trim(Category) = ''
+                       OR lower(Category) IN ('tv', 'canlı tv', 'canli tv')
+                    ORDER BY IsFavorite DESC, PersonalWatchCount DESC, AddedDate DESC
+                    LIMIT @Limit";
+                cmd.Parameters.AddWithValue("@Limit", safeLimit);
+
+                using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
+                while (await reader.ReadAsync().ConfigureAwait(false))
+                {
+                    try
+                    {
+                        list.Add(MapReaderToChannel(reader));
+                    }
+                    catch (Exception innerEx)
+                    {
+                        LogService.LogError("ChannelRepository: Error mapping top live TV row", innerEx);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                LogService.LogError("ChannelRepository.GetTopLiveTvChannelsAsync failed", ex);
+            }
+            return list;
+        }
+
         public async Task<List<Channel>> GetPendingMetadataChannelsAsync(int limit = 50)
         {
             var list = new List<Channel>();

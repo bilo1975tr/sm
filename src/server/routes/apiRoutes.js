@@ -12,13 +12,14 @@ import { generateM3uContent, classifyRouterRequirement } from '../services/m3uSe
 import { handleStreamProxy } from '../services/proxyService.js';
 
 const PLUGINS_STATE_FILE = path.join(ROOT_DIR, 'data', 'pluginsState.json');
-const LEGACY_PLUGINS_STATE_FILE = path.join(ROOT_DIR, 'src', 'server', 'data', 'pluginsState.json');
 const USER_STATE_FILE = path.join(ROOT_DIR, 'data', 'userState.json');
 
 const userState = {
   favorites: new Set(),
-  positions: {}
+  positions: {},
+  version: 1
 };
+let cachedChannelsSig = null;
 
 function isLoopbackRequest(req) {
   let remote = req.socket?.remoteAddress || '';
@@ -26,6 +27,22 @@ function isLoopbackRequest(req) {
     remote = remote.slice(7);
   }
   return remote === '127.0.0.1' || remote === '::1';
+}
+
+function isLocalOrPrivateNetworkRequest(req) {
+  let remote = req.socket?.remoteAddress || '';
+  if (remote.startsWith('::ffff:')) {
+    remote = remote.slice(7);
+  }
+  if (remote === '127.0.0.1' || remote === '::1') return true;
+  const parts = remote.split('.').map((p) => Number.parseInt(p, 10));
+  if (parts.length === 4 && parts.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
+    if (parts[0] === 10) return true;
+    if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
+    if (parts[0] === 192 && parts[1] === 168) return true;
+  }
+  if (/^f[cd]/i.test(remote)) return true; // IPv6 ULA fc00::/7
+  return false;
 }
 
 function getRequestProtocol(req) {
@@ -145,11 +162,8 @@ function saveUserState() {
 
 function loadPersistedPluginStates() {
   try {
-    const fileToRead = fs.existsSync(PLUGINS_STATE_FILE)
-      ? PLUGINS_STATE_FILE
-      : (fs.existsSync(LEGACY_PLUGINS_STATE_FILE) ? LEGACY_PLUGINS_STATE_FILE : null);
-    if (!fileToRead) return;
-    const raw = fs.readFileSync(fileToRead, 'utf8');
+    if (!fs.existsSync(PLUGINS_STATE_FILE)) return;
+    const raw = fs.readFileSync(PLUGINS_STATE_FILE, 'utf8');
     const saved = JSON.parse(raw);
     if (!saved || typeof saved !== 'object') return;
 
@@ -342,6 +356,17 @@ async function runPluginDiagnostic(plugin) {
       savePersistedPluginStates();
       return `✅ Yapılandırma durumu doğrulandı (${stateExists ? 'senkronize' : 'yeni oluşturuldu'}).`;
     }
+    case 'user_auth': {
+      const enabled = getSetting('EnableParentalPin', 'true') === 'true';
+      const hasPin = /^\d{4}$/.test(getSetting('ParentalPin', ''));
+      plugin.stats = {
+        ...plugin.stats,
+        'PIN Koruması': enabled && hasPin ? 'Aktif' : (enabled ? 'PIN Ayarlanmadı' : 'Kapalı')
+      };
+      return enabled && hasPin
+        ? '✅ Ebeveyn kontrolü ve 4 haneli PIN koruması aktif.'
+        : 'ℹ️ Ebeveyn PIN koruması için 4 haneli PIN tanımlayabilirsiniz.';
+    }
     default: {
       return `✅ '${plugin.name}' yapılandırması doğrulandı (${plugin.settings?.length || 0} parametre).`;
     }
@@ -384,6 +409,7 @@ export async function handleApiRoute(req, res, pathname, parsedUrl) {
       version: VERSION,
       status: 'online',
       engine: 'StreamMesh Web Mirror & Smart Router',
+      capabilities: { dvr: false },
       engines: {
         m3u: 'ready',
         epg: SYSTEM_PLUGINS.find((p) => p.id === 'epg_guide')?.isEnabled ? 'ready' : 'disabled',
@@ -502,9 +528,10 @@ export async function handleApiRoute(req, res, pathname, parsedUrl) {
   if (pathname === '/api/pin/verify' && req.method === 'POST') {
     try {
       const data = await parseJsonBody(req);
-      const maint = SYSTEM_PLUGINS.find((p) => p.id === 'system_maintenance');
-      const actualPin = maint?.settings?.find((s) => s.key === 'ParentalPin')?.value || '';
-      const pinRequired = Boolean(maint?.isEnabled && /^\d{4}$/.test(actualPin));
+      const authPlugin = SYSTEM_PLUGINS.find((p) => p.id === 'user_auth');
+      const pinEnabled = authPlugin?.settings?.find((s) => s.key === 'EnableParentalPin')?.value !== 'false';
+      const actualPin = authPlugin?.settings?.find((s) => s.key === 'ParentalPin')?.value || '';
+      const pinRequired = Boolean(authPlugin?.isEnabled && pinEnabled && /^\d{4}$/.test(actualPin));
       const valid = !pinRequired || safeComparePins(data?.pin, actualPin);
       sendJson(res, valid ? 200 : 403, { valid, pinRequired });
     } catch (e) {
@@ -515,8 +542,8 @@ export async function handleApiRoute(req, res, pathname, parsedUrl) {
 
   // 5c. Favorite toggle (sync parity with C# MediaServer)
   if (pathname === '/api/favorites/toggle' && req.method === 'POST') {
-    if (!isLoopbackRequest(req)) {
-      sendError(res, 403, 'Bu işlem yalnızca yerel ağdaki ana cihazdan yapılabilir.');
+    if (!isLocalOrPrivateNetworkRequest(req)) {
+      sendError(res, 403, 'Bu işlem yalnızca yerel ağdaki cihazlardan yapılabilir.');
       return true;
     }
     try {
@@ -532,6 +559,8 @@ export async function handleApiRoute(req, res, pathname, parsedUrl) {
         : !userState.favorites.has(id);
       if (nextState) userState.favorites.add(id);
       else userState.favorites.delete(id);
+      userState.version++;
+      cachedChannelsSig = null;
       saveUserState();
       sendJson(res, 200, { success: true, id, isFavorite: nextState });
     } catch (e) {
@@ -542,8 +571,8 @@ export async function handleApiRoute(req, res, pathname, parsedUrl) {
 
   // 5d. Watch progress (sync parity with C# MediaServer)
   if (pathname === '/api/watch/progress' && req.method === 'POST') {
-    if (!isLoopbackRequest(req)) {
-      sendError(res, 403, 'Bu işlem yalnızca yerel ağdaki ana cihazdan yapılabilir.');
+    if (!isLocalOrPrivateNetworkRequest(req)) {
+      sendError(res, 403, 'Bu işlem yalnızca yerel ağdaki cihazlardan yapılabilir.');
       return true;
     }
     try {
@@ -556,6 +585,8 @@ export async function handleApiRoute(req, res, pathname, parsedUrl) {
       }
       const posMs = Math.max(0, Math.floor(Number(data?.positionMs || 0)));
       userState.positions[id] = Number.isFinite(posMs) ? posMs : 0;
+      userState.version++;
+      cachedChannelsSig = null;
       saveUserState();
       sendJson(res, 200, { success: true, id, lastPositionMs: userState.positions[id] });
     } catch (e) {
@@ -575,20 +606,32 @@ export async function handleApiRoute(req, res, pathname, parsedUrl) {
     return true;
   }
 
-  // 6a. Channels Signature (lightweight polling for auto-refresh)
+  // 6a. Channels Signature (cached lightweight polling for auto-refresh)
   if (pathname === '/api/channels/signature' && req.method === 'GET') {
-    const enriched = getEnrichedChannels();
-    const favCount = enriched.filter((c) => c.isFavorite).length;
-    const lockedCount = enriched.filter((c) => c.isLocked).length;
-    const posSum = enriched.reduce((sum, c) => sum + (Number(c.lastPositionMs) || 0), 0);
-    const idsJoined = enriched.map((c) => c.id).join(',');
-    let hash = 2166136261;
-    for (let i = 0; i < idsJoined.length; i++) {
-      hash ^= idsJoined.charCodeAt(i);
-      hash = Math.imul(hash, 16777619);
+    if (!cachedChannelsSig || cachedChannelsSig.version !== userState.version || cachedChannelsSig.count !== INITIAL_CHANNELS.length) {
+      let favCount = 0;
+      let lockedCount = 0;
+      let posSum = 0;
+      let hash = 2166136261;
+      for (const c of INITIAL_CHANNELS) {
+        if (userState.favorites.has(c.id) || Boolean(c.isFavorite)) favCount++;
+        if (c.isLocked) lockedCount++;
+        posSum += Number(userState.positions[c.id] ?? c.lastPositionMs ?? 0) || 0;
+        const idStr = String(c.id);
+        for (let i = 0; i < idStr.length; i++) {
+          hash ^= idStr.charCodeAt(i);
+          hash = Math.imul(hash, 16777619);
+        }
+        hash ^= 44; // ','
+        hash = Math.imul(hash, 16777619);
+      }
+      cachedChannelsSig = {
+        version: userState.version,
+        count: INITIAL_CHANNELS.length,
+        signature: `${INITIAL_CHANNELS.length}:${favCount}:${lockedCount}:${posSum}:${(hash >>> 0).toString(16)}`
+      };
     }
-    const signature = `${enriched.length}:${favCount}:${lockedCount}:${posSum}:${(hash >>> 0).toString(16)}`;
-    sendJson(res, 200, { count: enriched.length, maxAddedDate: 0, signature });
+    sendJson(res, 200, { count: cachedChannelsSig.count, maxAddedDate: 0, signature: cachedChannelsSig.signature });
     return true;
   }
 

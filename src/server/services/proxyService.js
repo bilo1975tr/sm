@@ -3,6 +3,14 @@ import https from 'https';
 import dns from 'dns/promises';
 import net from 'net';
 import { DEFAULT_USER_AGENT } from '../config/constants.js';
+import { SYSTEM_PLUGINS } from '../data/systemPlugins.js';
+
+function isCorsEnabled() {
+  const srvPlugin = SYSTEM_PLUGINS.find((p) => p.id === 'local_network_server');
+  const setting = srvPlugin?.settings?.find((s) => s.key === 'EnableCors');
+  if (!setting) return true;
+  return String(setting.value).toLowerCase() !== 'false';
+}
 
 const MAX_REDIRECTS = 5;
 const MAX_MANIFEST_BYTES = 5 * 1024 * 1024;
@@ -160,7 +168,10 @@ function rewriteHlsManifest(manifestText, baseUrl) {
         trimmed.startsWith('#EXT-X-SESSION-KEY') ||
         trimmed.startsWith('#EXT-X-MAP') ||
         trimmed.startsWith('#EXT-X-MEDIA') ||
-        trimmed.startsWith('#EXT-X-I-FRAME-STREAM-INF')
+        trimmed.startsWith('#EXT-X-I-FRAME-STREAM-INF') ||
+        trimmed.startsWith('#EXT-X-PART:') ||
+        trimmed.startsWith('#EXT-X-PRELOAD-HINT') ||
+        trimmed.startsWith('#EXT-X-RENDITION-REPORT')
       ) {
         rewritten[i] = line.replace(/URI="([^"]+)"/g, (match, uri) => {
           try {
@@ -216,6 +227,9 @@ async function fetchAndProxy(req, res, targetUrl, redirectsLeft, options = {}, t
   const proxyHeaders = {
     'User-Agent': options.userAgent || DEFAULT_USER_AGENT
   };
+  if (options.referer) proxyHeaders.Referer = options.referer;
+  if (options.origin) proxyHeaders.Origin = options.origin;
+  if (options.cookie) proxyHeaders.Cookie = options.cookie;
   if (req.headers.range && !isLikelyManifest && !options.noRange) {
     proxyHeaders.range = req.headers.range;
   }
@@ -295,12 +309,16 @@ async function fetchAndProxy(req, res, targetUrl, redirectsLeft, options = {}, t
         const rawManifest = Buffer.concat(chunks).toString('utf8');
         const rewritten = rewriteHlsManifest(rawManifest, targetUrl);
         const bodyBuf = Buffer.from(rewritten, 'utf8');
-        res.writeHead(200, {
+        const corsEnabled = isCorsEnabled();
+        const manifestHeaders = {
           'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
-          'Access-Control-Allow-Origin': '*',
           'Cache-Control': 'no-store, no-cache, must-revalidate',
           'Content-Length': bodyBuf.length
-        });
+        };
+        if (corsEnabled) {
+          manifestHeaders['Access-Control-Allow-Origin'] = '*';
+        }
+        res.writeHead(200, manifestHeaders);
         res.end(req.method === 'HEAD' ? undefined : bodyBuf);
       });
 
@@ -308,15 +326,19 @@ async function fetchAndProxy(req, res, targetUrl, redirectsLeft, options = {}, t
         if (!res.headersSent) {
           res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
           res.end('Manifest okuma hatası: ' + err.message);
+        } else {
+          try { res.destroy(); } catch {}
         }
       });
       return;
     }
 
     const responseHeaders = {
-      'Content-Type': contentType || 'application/octet-stream',
-      'Access-Control-Allow-Origin': '*'
+      'Content-Type': contentType || 'application/octet-stream'
     };
+    if (isCorsEnabled()) {
+      responseHeaders['Access-Control-Allow-Origin'] = '*';
+    }
     if (proxyRes.headers['content-range']) {
       responseHeaders['Content-Range'] = proxyRes.headers['content-range'];
     }
@@ -330,6 +352,12 @@ async function fetchAndProxy(req, res, targetUrl, redirectsLeft, options = {}, t
       res.end();
       return;
     }
+    proxyRes.on('error', () => {
+      try { res.destroy(); } catch {}
+    });
+    res.on('error', () => {
+      try { proxyRes.destroy(); } catch {}
+    });
     proxyRes.pipe(res);
   });
 

@@ -7,6 +7,7 @@ namespace StreamMesh.Core.Media
 {
     public class ChannelAggregator
     {
+        private static readonly System.Text.RegularExpressions.Regex AceHashRegex = new("^[a-fA-F0-9]{40}$", System.Text.RegularExpressions.RegexOptions.Compiled);
         private static readonly ChannelAggregator _instance = new ChannelAggregator();
         public static ChannelAggregator Instance => _instance;
 
@@ -18,11 +19,9 @@ namespace StreamMesh.Core.Media
 
             var aggregated = new List<Channel>();
             var urlMap = new Dictionary<string, Channel>(StringComparer.OrdinalIgnoreCase);
-            var epgMap = new Dictionary<string, Channel>(StringComparer.OrdinalIgnoreCase);
             var aceMap = new Dictionary<string, Channel>(StringComparer.OrdinalIgnoreCase);
-            var nameMap = new Dictionary<string, Channel>(StringComparer.OrdinalIgnoreCase);
 
-            var aceEngine = new AceEngine();
+            var aceEngine = AceEngine.Instance;
 
             foreach (var ch in incomingChannels)
             {
@@ -30,14 +29,12 @@ namespace StreamMesh.Core.Media
 
                 Channel? matched = null;
                 var urls = ch.GetUrlList();
-                var epgs = ch.GetEpgIdList();
-                var names = ch.GetNamesList();
 
                 // 1. Try matching by AceStream Hash (Strongest match for P2P)
                 foreach (var u in urls)
                 {
                     string hash = aceEngine.ExtractHash(u);
-                    if (!string.IsNullOrEmpty(hash) && hash.Length == 40 && System.Text.RegularExpressions.Regex.IsMatch(hash, "^[a-fA-F0-9]{40}$"))
+                    if (!string.IsNullOrEmpty(hash) && hash.Length == 40 && AceHashRegex.IsMatch(hash))
                     {
                         if (aceMap.TryGetValue(hash, out matched)) break;
                     }
@@ -88,7 +85,7 @@ namespace StreamMesh.Core.Media
                     if (!string.IsNullOrEmpty(cleanId)) urlMap[cleanId] = matched;
 
                     string h = aceEngine.ExtractHash(u);
-                    if (!string.IsNullOrEmpty(h) && h.Length == 40 && System.Text.RegularExpressions.Regex.IsMatch(h, "^[a-fA-F0-9]{40}$"))
+                    if (!string.IsNullOrEmpty(h) && h.Length == 40 && AceHashRegex.IsMatch(h))
                     {
                         aceMap[h] = matched;
                     }

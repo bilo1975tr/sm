@@ -2,8 +2,6 @@
 
 export const PAGE_SIZE = 20;
 
-export const FALLBACK_B64 = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0NCIgaGVpZ2h0PSI0NCIgdmlld0JveD0iMCAwIDQ0IDQ0Ij48cmVjdCB3aWR0aD0iNDQiIGhlaWdodD0iNDQiIGZpbGw9IiMxNTFhMjQiIHJ4PSI4Ii8+PHRleHQgeD0iMjIiIHk9IjI3IiBmb250LXNpemU9IjE0IiBmb250LXdlaWdodD0iODAwIiBmaWxsPSIjMzhiZGY4IiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5TTTwvdGV4dD48L3N2Zz4=";
-
 export const DEFAULT_CATALOG = [
     {
         id: "trt1",
@@ -30,9 +28,9 @@ export const DEFAULT_CATALOG = [
         logo: "https://upload.wikimedia.org/wikipedia/commons/thumb/4/49/TRT_Haber_logo.svg/320px-TRT_Haber_logo.svg.png",
         url: "https://tv-trthaber.medya.trt.com.tr/master.m3u8",
         streamUrl: "/stream/trt_haber",
-        epg: "Canlı Haber Bülteni",
-        epgTime: "14:00 - 15:00",
-        nextEpg: "Ekonomi Dünyası (15:00)",
+        epg: "Ana Haber Bülteni",
+        epgTime: "19:00 - 20:30",
+        nextEpg: "Sıcak Nokta (20:30)",
         isLive: true
     },
     {
@@ -45,9 +43,9 @@ export const DEFAULT_CATALOG = [
         logo: "https://upload.wikimedia.org/wikipedia/commons/thumb/1/1a/TRT_Spor_logo_2021.svg/320px-TRT_Spor_logo_2021.svg.png",
         url: "https://tv-trtspor1.medya.trt.com.tr/master.m3u8",
         streamUrl: "/stream/trt_spor",
-        epg: "Spor Bülteni & Maç Özetleri",
-        epgTime: "13:00 - 14:30",
-        nextEpg: "Gündem Spor (14:30)",
+        epg: "Spor Akşamı",
+        epgTime: "20:00 - 22:00",
+        nextEpg: "Stadyum Analiz (22:00)",
         isLive: true
     },
     {
@@ -60,9 +58,9 @@ export const DEFAULT_CATALOG = [
         logo: "https://upload.wikimedia.org/wikipedia/commons/thumb/3/30/TRT_Belgesel_logo_2021.svg/320px-TRT_Belgesel_logo_2021.svg.png",
         url: "https://tv-trtbelgesel.medya.trt.com.tr/master.m3u8",
         streamUrl: "/stream/trt_belgesel",
-        epg: "Doğu'nun Kayıp Gizemleri",
-        epgTime: "19:30 - 20:30",
-        nextEpg: "Doğadaki İnsan",
+        epg: "Doğanın İzinde",
+        epgTime: "21:00 - 22:00",
+        nextEpg: "Dünya Tarihi (22:00)",
         isLive: true
     },
     {
@@ -71,13 +69,13 @@ export const DEFAULT_CATALOG = [
         category: "TV",
         group: "Müzik",
         sourceType: "DIRECT",
-        quality: "1080p",
+        quality: "720p",
         logo: "https://upload.wikimedia.org/wikipedia/commons/thumb/5/52/TRT_M%C3%BCzik_logo_2021.svg/320px-TRT_M%C3%BCzik_logo_2021.svg.png",
         url: "https://tv-trtmuzik.medya.trt.com.tr/master.m3u8",
         streamUrl: "/stream/trt_muzik",
-        epg: "Akşam Sefası Konseri",
-        epgTime: "20:00 - 22:00",
-        nextEpg: "Gönülden Dile",
+        epg: "Akşam Sefası",
+        epgTime: "20:30 - 22:00",
+        nextEpg: "Gece Konseri (22:00)",
         isLive: true
     },
     {
@@ -90,9 +88,9 @@ export const DEFAULT_CATALOG = [
         logo: "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d4/TRT_%C3%87ocuk_logo_2021.svg/320px-TRT_%C3%87ocuk_logo_2021.svg.png",
         url: "https://tv-trtcocuk.medya.trt.com.tr/master.m3u8",
         streamUrl: "/stream/trt_cocuk",
-        epg: "Rafadan Tayfa Dehliz Macerası",
-        epgTime: "16:00 - 17:00",
-        nextEpg: "Pırıl ve Arkadaşları",
+        epg: "Rafadan Tayfa",
+        epgTime: "19:30 - 20:30",
+        nextEpg: "Maysa ve Bulut (20:30)",
         isLive: true
     },
     {
@@ -120,9 +118,9 @@ export const DEFAULT_CATALOG = [
         logo: "https://upload.wikimedia.org/wikipedia/en/thumb/f/f5/Red_Bull_TV_logo.svg/320px-Red_Bull_TV_logo.svg.png",
         url: "https://3ea22335.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmFrdXRlblRWLWdiX1JlZEJ1bGxUVl9ITFM/playlist.m3u8",
         streamUrl: "/stream/redbull_tv",
-        epg: "Extreme Sports Worldwide",
-        epgTime: "14:00 - 16:30",
-        nextEpg: "Mountain Bike World Series",
+        epg: "Extreme Sports World",
+        epgTime: "20:00 - 22:00",
+        nextEpg: "Drift Masters Highlights (22:00)",
         isLive: true
     },
     {
@@ -135,14 +133,14 @@ export const DEFAULT_CATALOG = [
         logo: "https://upload.wikimedia.org/wikipedia/commons/thumb/4/4b/Bloomberg_L.P._logo.svg/320px-Bloomberg_L.P._logo.svg.png",
         url: "https://www.bloomberg.com/media-manifest/streams/us.m3u8",
         streamUrl: "/stream/bloomberg",
-        epg: "Global Markets & Tech News",
-        epgTime: "14:00 - 15:00",
-        nextEpg: "Closing Bell Discussion",
+        epg: "Global Markets & Tech",
+        epgTime: "19:00 - 21:00",
+        nextEpg: "Technology Studio (21:00)",
         isLive: true
     },
     {
         id: "big_buck_bunny",
-        name: "Big Buck Bunny (Animasyon)",
+        name: "Big Buck Bunny",
         category: "Filmler",
         group: "Animasyon",
         sourceType: "DIRECT",
@@ -150,9 +148,9 @@ export const DEFAULT_CATALOG = [
         logo: "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c5/Big_buck_bunny_poster_big.jpg/300px-Big_buck_bunny_poster_big.jpg",
         url: "https://media.w3.org/2010/05/bunny/trailer.mp4",
         streamUrl: "/stream/big_buck_bunny",
-        epg: "Blender Açık Film Projesi",
+        epg: "Blender Open Movie",
         epgTime: "Süre: 00:33",
-        nextEpg: "720p HD",
+        nextEpg: "",
         isLive: false
     },
     {
@@ -165,24 +163,24 @@ export const DEFAULT_CATALOG = [
         logo: "https://upload.wikimedia.org/wikipedia/commons/thumb/2/23/Tears_of_steel_poster.jpg/300px-Tears_of_steel_poster.jpg",
         url: "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8",
         streamUrl: "/stream/tears_of_steel",
-        epg: "Blender Açık Kaynak HLS Akışı",
-        epgTime: "Süre: 10:34",
-        nextEpg: "1080p Full HD",
+        epg: "Bilim Kurgu Kısa Film",
+        epgTime: "12 dk",
+        nextEpg: "",
         isLive: false
     },
     {
         id: "series_elephants_dream",
-        name: "Sintel HD (Dizi 1. Bölüm)",
+        name: "Sintel HD - Bölüm 1",
         category: "Diziler",
         group: "Macera Dizi",
         sourceType: "DIRECT",
         quality: "1080p",
         logo: "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8f/Sintel_poster.jpg/300px-Sintel_poster.jpg",
-        url: "https://download.blender.org/durian/trailer/sintel_trailer-1080p.mp4",
+        url: "https://media.w3.org/2010/05/sintel/trailer.mp4",
         streamUrl: "/stream/series_elephants_dream",
-        epg: "Sezon 1 • Pilot Bölüm: Başlangıç",
-        epgTime: "Süre: 00:52",
-        nextEpg: "Sonraki Bölüm: Yolculuk",
+        epg: "1. Sezon 1. Bölüm",
+        epgTime: "15 dk",
+        nextEpg: "",
         isLive: false
     }
 ];

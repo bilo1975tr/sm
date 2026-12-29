@@ -149,7 +149,31 @@ export const SYSTEM_PLUGINS = [
     stats: {
       Depolama: 'data/pluginsState.json'
     },
+    settings: []
+  },
+  {
+    id: 'user_auth',
+    name: 'Kullanıcı Kimlik Doğrulama & Ebeveyn Kontrolü',
+    category: 'Sistem',
+    version: '1.2.0',
+    author: 'StreamMesh',
+    icon: '🛡️',
+    description: 'Kilitli kanallar için 4 haneli ebeveyn güvenlik PIN kodu korumasını ve aktif profili yönetir.',
+    isEnabled: true,
+    status: 'Aktif',
+    statusMessage: 'Ebeveyn kontrolü ve profil ayarları hazır.',
+    stats: {
+      'PIN Koruması': 'Yapılandırılabilir'
+    },
     settings: [
+      {
+        key: 'EnableParentalPin',
+        label: 'Ebeveyn Koruması / PIN Kodu',
+        description: 'Yetişkin veya kilitli kategorileri şifre ile korur.',
+        type: 'boolean',
+        value: 'true',
+        defaultValue: 'true'
+      },
       {
         key: 'ParentalPin',
         label: 'Ebeveyn Güvenlik PIN Kodu',
@@ -157,6 +181,14 @@ export const SYSTEM_PLUGINS = [
         type: 'password',
         value: '',
         defaultValue: ''
+      },
+      {
+        key: 'CurrentProfileName',
+        label: 'Aktif Profil',
+        description: 'İzleme geçmişi ve favorilerin kaydedildiği profil adı.',
+        type: 'text',
+        value: 'Varsayılan Kullanıcı',
+        defaultValue: 'Varsayılan Kullanıcı'
       }
     ]
   }

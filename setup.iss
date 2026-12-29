@@ -1,6 +1,6 @@
 ; Inno Setup Script for StreamMesh
 #ifndef AppVersion
-#define AppVersion "0.1.30"
+#define AppVersion "0.1.31"
 #endif
 
 [Setup]
@@ -29,7 +29,6 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "bin\Release\net10.0-windows\win-x64\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "logos\*"; DestDir: "{app}\logos"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\StreamMesh"; Filename: "{app}\StreamMesh.exe"; IconFilename: "{app}\logos\StreamMesh_Icon.ico"

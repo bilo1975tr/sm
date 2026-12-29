@@ -1,6 +1,6 @@
 {
   "name": "streammesh",
-  "version": "0.1.30",
+  "version": "0.1.31",
   "description": "StreamMesh - Yerel Ağ Medya Sunucusu, Akıllı Yayın Yönlendiricisi ve Web TV Portalı",
   "type": "module",
   "scripts": {

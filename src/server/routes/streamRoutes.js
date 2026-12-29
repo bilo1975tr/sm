@@ -2,6 +2,7 @@ import { INITIAL_CHANNELS } from '../data/initialChannels.js';
 import { SYSTEM_PLUGINS } from '../data/systemPlugins.js';
 import { sendError } from '../utils/httpHelper.js';
 import { handleStreamProxy } from '../services/proxyService.js';
+import { extractPipeHeaders } from '../services/m3uService.js';
 
 function getAcePort() {
   const p2pPlugin = SYSTEM_PLUGINS.find((p) => p.id === 'p2p_stats');
@@ -63,7 +64,14 @@ export function handleStreamRoute(req, res, pathname, parsedUrl) {
     return true;
   }
 
-  // Relay stream via proxy so CORS headers and manifest rewriting apply cleanly
-  handleStreamProxy(req, res, found.url, { allowAcePort: acePort });
+  // Relay stream via proxy with extracted pipe headers and manifest rewriting
+  const { cleanUrl, headers } = extractPipeHeaders(found.url);
+  handleStreamProxy(req, res, cleanUrl, {
+    allowAcePort: acePort,
+    userAgent: headers['User-Agent'] || headers['user-agent'] || undefined,
+    referer: headers['Referer'] || headers['referer'] || undefined,
+    origin: headers['Origin'] || headers['origin'] || undefined,
+    cookie: headers['Cookie'] || headers['cookie'] || undefined
+  });
   return true;
 }

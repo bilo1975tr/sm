@@ -14,6 +14,8 @@ const TAB_TITLES = {
     ACE: 'AceStream / Manuel URL'
 };
 
+let showAllSubFilters = false;
+
 export function updateNavCounts() {
     const counts = {
         TV: 0,
@@ -99,7 +101,10 @@ export function renderSubFilters() {
     const sortedGroups = Array.from(groups.keys()).sort((a, b) => a.localeCompare(b, 'tr'));
     if (sortedGroups.length <= 1) return;
 
-    const options = ['Tümü', ...sortedGroups.slice(0, 14)];
+    const MAX_VISIBLE = 14;
+    const isExpanded = showAllSubFilters || (state.currentSubFilter !== 'Tümü' && sortedGroups.indexOf(state.currentSubFilter) >= MAX_VISIBLE);
+    const visibleGroups = isExpanded ? sortedGroups : sortedGroups.slice(0, MAX_VISIBLE);
+    const options = ['Tümü', ...visibleGroups];
     options.forEach((opt) => {
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -108,6 +113,18 @@ export function renderSubFilters() {
         btn.addEventListener('click', () => setSubFilter(opt));
         bar.appendChild(btn);
     });
+
+    if (sortedGroups.length > MAX_VISIBLE) {
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = 'filter-tab';
+        toggleBtn.textContent = isExpanded ? 'Daha Az' : `Tümünü Göster (+${sortedGroups.length - MAX_VISIBLE})`;
+        toggleBtn.addEventListener('click', () => {
+            showAllSubFilters = !isExpanded;
+            renderSubFilters();
+        });
+        bar.appendChild(toggleBtn);
+    }
 }
 
 export function applyFilters(options = {}) {
@@ -172,6 +189,7 @@ export function switchMediaTab(tab) {
     state.currentSubFilter = 'Tümü';
     state.selectedSeries = null;
     state.searchQuery = '';
+    showAllSubFilters = false;
     const searchInput = document.getElementById('searchInput');
     if (searchInput) searchInput.value = '';
 

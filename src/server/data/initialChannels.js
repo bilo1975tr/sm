@@ -171,11 +171,11 @@ export const INITIAL_CHANNELS = [
     category: 'Filmler',
     group: 'Animasyon',
     sourceType: 'DIRECT',
-    quality: '1080p',
+    quality: '720p',
     isLive: false,
     url: 'https://media.w3.org/2010/05/bunny/trailer.mp4',
     epg: 'Blender Open Movie',
-    epgTime: '10 dk',
+    epgTime: 'Süre: 00:33',
     nextEpg: '',
     desc: 'Açık kaynaklı 3D animasyon filmi'
   },

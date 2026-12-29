@@ -222,7 +222,6 @@
                                             <ComboBoxItem Content="Tüm Kaynaklar"/>
                                             <ComboBoxItem Content="tv-logos (GitHub)"/>
                                             <ComboBoxItem Content="iptv-org"/>
-                                            <ComboBoxItem Content="Clearbit"/>
                                         </ComboBox>
                                         <Button Grid.Column="2" Content="Ara" Height="35" Style="{StaticResource PrimaryButtonStyle}" Click="DoLogoSearch_Click" Background="#38bdf8" Foreground="#0f172a" FontWeight="Bold"/>
                                     </Grid>

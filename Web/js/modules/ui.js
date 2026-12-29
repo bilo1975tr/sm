@@ -18,15 +18,6 @@ export function showToast(msg, durationMs = 2800) {
     }, durationMs);
 }
 
-export function escapeHtml(str) {
-    return String(str ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-}
-
 export function sanitizeMediaUrl(rawUrl) {
     const trimmed = String(rawUrl ?? '').trim();
     if (!trimmed) return '';

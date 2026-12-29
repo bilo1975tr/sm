@@ -80,20 +80,20 @@ namespace StreamMesh.UI.Windows
 
             _ = Task.Run(async () =>
             {
-                await Task.Delay(5000).ConfigureAwait(false);
+                await Task.Delay(12000).ConfigureAwait(false);
                 await CheckForUpdatesAsync().ConfigureAwait(false);
             });
 
             _epgTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(12) };
             _epgTimer.Tick += async (s, e) => { await RunAutoEpgUpdateAsync(); };
             _epgTimer.Start();
-            _ = Task.Run(async () => { await Task.Delay(10000).ConfigureAwait(false); await RunAutoEpgUpdateAsync(); });
+            _ = Task.Run(async () => { await Task.Delay(30000).ConfigureAwait(false); await RunAutoEpgUpdateAsync(); });
 
-            // 30-Minute Film & Series Metadata Auto-Enricher Worker (Açılışta 90 sn sonra sessizce çalışır)
+            // 30-Minute Film & Series Metadata Auto-Enricher Worker (Açılışta 120 sn sonra sessizce çalışır)
             _metaTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(30) };
             _metaTimer.Tick += async (s, e) => { await RunAutoMetadataEnrichmentAsync(); };
             _metaTimer.Start();
-            _ = Task.Run(async () => { await Task.Delay(90000).ConfigureAwait(false); await RunAutoMetadataEnrichmentAsync(); });
+            _ = Task.Run(async () => { await Task.Delay(120000).ConfigureAwait(false); await RunAutoMetadataEnrichmentAsync(); });
 
             this.KeyDown += MainWindow_KeyDown;
             this.StateChanged += MainWindow_StateChanged;

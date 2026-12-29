@@ -16,6 +16,7 @@ namespace StreamMesh.UI.ViewModels
     {
         private readonly DatabaseEngine _db = DatabaseEngine.Instance;
         private readonly EpgService _epg = new EpgService();
+        private readonly ChannelEnricher _enricher = new ChannelEnricher();
         private List<Channel> _allChannels = new List<Channel>();
         private List<Channel> _filteredUnsorted = new List<Channel>();
         private List<Channel> _filteredChannels = new List<Channel>();
@@ -1100,7 +1101,7 @@ namespace StreamMesh.UI.ViewModels
                 var missingLogos = pageItems.Where(c => string.IsNullOrWhiteSpace(c.LogoUrl)).ToList();
                 if (missingLogos.Count > 0)
                 {
-                    await new ChannelEnricher().EnrichChannelsAsync(missingLogos);
+                    await _enricher.EnrichChannelsAsync(missingLogos);
                 }
             }
             catch (OperationCanceledException) { }

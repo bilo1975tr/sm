@@ -8,6 +8,10 @@ on:
     paths:
       - '**.cs'
       - '**.xaml'
+      - 'Web/**'
+      - 'logos/**'
+      - 'package.json'
+      - 'auto_update.json'
       - 'StreamMesh.csproj'
       - 'setup.iss'
       - '.github/workflows/build-release.yml'
@@ -58,17 +62,33 @@ jobs:
           }
           
           $patch += 1
-          if ($patch -gt 100) {
-            $minor += 1
-            $patch = 0
-          }
-          if ($minor -gt 100) {
-            $major += 1
-            $minor = 0
-          }
           
           $newVersion = "$major.$minor.$patch"
-          Set-Content -Path "version.txt" -Value $newVersion
+          Set-Content -Path "version.txt" -Value $newVersion -NoNewline
+
+          if (Test-Path "StreamMesh.csproj") {
+            $csproj = Get-Content -Path "StreamMesh.csproj" -Raw
+            $csproj = $csproj -replace '<Version>[^<]+</Version>', "<Version>$newVersion</Version>"
+            $csproj = $csproj -replace '<AssemblyVersion>[^<]+</AssemblyVersion>', "<AssemblyVersion>$newVersion.0</AssemblyVersion>"
+            $csproj = $csproj -replace '<FileVersion>[^<]+</FileVersion>', "<FileVersion>$newVersion.0</FileVersion>"
+            Set-Content -Path "StreamMesh.csproj" -Value $csproj -NoNewline
+          }
+          if (Test-Path "package.json") {
+            $pkg = Get-Content -Path "package.json" -Raw
+            $pkg = $pkg -replace '"version":\s*"[^"]+"', "`"version`": `"$newVersion`""
+            Set-Content -Path "package.json" -Value $pkg -NoNewline
+          }
+          if (Test-Path "setup.iss") {
+            $iss = Get-Content -Path "setup.iss" -Raw
+            $iss = $iss -replace '#define AppVersion "[^"]+"', "#define AppVersion `"$newVersion`""
+            Set-Content -Path "setup.iss" -Value $iss -NoNewline
+          }
+          if (Test-Path "Web/index.html") {
+            $html = Get-Content -Path "Web/index.html" -Raw
+            $html = $html -replace 'id="appVersionBadge">v[^<]+<', "id=`"appVersionBadge`">v$newVersion<"
+            $html = $html -replace '\?v=[0-9.]+', "?v=$newVersion"
+            Set-Content -Path "Web/index.html" -Value $html -NoNewline
+          }
           
           echo "APP_VERSION=$newVersion" >> $env:GITHUB_ENV
           echo "SAFE_VERSION=$newVersion" >> $env:GITHUB_ENV
@@ -172,7 +192,7 @@ jobs:
         run: |
           git config --local user.name "github-actions[bot]"
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
-          git add version.txt
+          git add version.txt StreamMesh.csproj package.json setup.iss Web/index.html
           if ! git diff --staged --quiet; then
             git commit -m "bump: Auto-increment version to v${{ env.APP_VERSION }} [skip ci]"
             git fetch origin ${{ github.ref_name }}

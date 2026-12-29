@@ -18,8 +18,14 @@ net session >nul 2>&1
 if %errorlevel% == 0 (
     echo [GUVENLIK] Yonetici modu: Guvenlik Duvari ve Defender istisnalari tanimlaniyor...
     powershell -NoProfile -ExecutionPolicy Bypass -Command "Add-MpPreference -ExclusionPath '%~dp0' -ErrorAction SilentlyContinue; Add-MpPreference -ExclusionProcess 'StreamMesh.exe' -ErrorAction SilentlyContinue" >nul 2>&1
-    netsh advfirewall firewall add rule name="StreamMesh Uygulamasi" dir=in action=allow program="%~dp0bin\Release\net10.0-windows\StreamMesh.exe" enable=yes profile=any >nul 2>&1
-    netsh advfirewall firewall add rule name="StreamMesh Ag Portlari" dir=in action=allow protocol=TCP localport=8088,6878,8621,48931-48950 enable=yes profile=any >nul 2>&1
+    if exist "%~dp0bin\Release\net10.0-windows\win-x64\publish\StreamMesh.exe" (
+        netsh advfirewall firewall add rule name="StreamMesh Uygulamasi" dir=in action=allow program="%~dp0bin\Release\net10.0-windows\win-x64\publish\StreamMesh.exe" enable=yes profile=any >nul 2>&1
+    ) else if exist "%~dp0bin\Release\net10.0-windows\StreamMesh.exe" (
+        netsh advfirewall firewall add rule name="StreamMesh Uygulamasi" dir=in action=allow program="%~dp0bin\Release\net10.0-windows\StreamMesh.exe" enable=yes profile=any >nul 2>&1
+    ) else if exist "%~dp0StreamMesh.exe" (
+        netsh advfirewall firewall add rule name="StreamMesh Uygulamasi" dir=in action=allow program="%~dp0StreamMesh.exe" enable=yes profile=any >nul 2>&1
+    )
+    netsh advfirewall firewall add rule name="StreamMesh Ag Portlari" dir=in action=allow protocol=TCP localport=8088,6878,8621,48931-48949 enable=yes profile=any >nul 2>&1
     echo [GUVENLIK] Guvenlik duvari ve antivirus izinleri basariyla onaylandi.
     echo.
 ) else (

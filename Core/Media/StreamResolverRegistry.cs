@@ -120,8 +120,10 @@ namespace StreamMesh.Core.Media
         public bool CanHandle(string url, Channel channel)
         {
             if (string.IsNullOrWhiteSpace(url)) return false;
-            // Sadece halihazırda yerel Timeshift/Proxy oturumu olan veya açıkça proxy talep eden akışları ele al
-            return url.Contains("127.0.0.1:48931") || url.Contains("session=ace_");
+            int localPort = HlsProxyEngine.Instance.LocalPort;
+            return (localPort > 0 && url.Contains($"127.0.0.1:{localPort}")) ||
+                   url.Contains("127.0.0.1:48931") ||
+                   url.Contains("session=ace_");
         }
 
         public Task<string> ResolveAsync(string url, Channel channel, CancellationToken token, Action<string>? onStatusUpdate = null)
@@ -185,34 +187,9 @@ namespace StreamMesh.Core.Media
                 return "";
             }
 
-            if (channel != null)
-            {
-                channel.HttpUserAgent = "";
-                channel.HttpReferer = "";
-                channel.HttpOrigin = "";
-                channel.HttpCookie = "";
-                channel.CustomHeaders?.Clear();
-
-                foreach (var kv in resolved.Headers)
-                {
-                    if (string.Equals(kv.Key, "User-Agent", StringComparison.OrdinalIgnoreCase))
-                        channel.HttpUserAgent = kv.Value;
-                    else if (string.Equals(kv.Key, "Referer", StringComparison.OrdinalIgnoreCase))
-                        channel.HttpReferer = kv.Value;
-                    else if (string.Equals(kv.Key, "Origin", StringComparison.OrdinalIgnoreCase))
-                        channel.HttpOrigin = kv.Value;
-                    else if (string.Equals(kv.Key, "Cookie", StringComparison.OrdinalIgnoreCase))
-                        channel.HttpCookie = kv.Value;
-                    else
-                    {
-                        channel.CustomHeaders ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                        channel.CustomHeaders[kv.Key] = kv.Value;
-                    }
-                }
-            }
-
+            string finalUrl = StreamResolverRegistry.AppendPipeHeaders(resolved.Url, resolved.Headers);
             LogService.LogInfo($"[GeilStreamResolver] Resolved '{url}' -> '{resolved.Url}'");
-            return resolved.Url;
+            return finalUrl;
         }
     }
 
@@ -248,34 +225,9 @@ namespace StreamMesh.Core.Media
                 return "";
             }
 
-            if (channel != null)
-            {
-                channel.HttpUserAgent = "";
-                channel.HttpReferer = "";
-                channel.HttpOrigin = "";
-                channel.HttpCookie = "";
-                channel.CustomHeaders?.Clear();
-
-                foreach (var kv in resolved.Headers)
-                {
-                    if (string.Equals(kv.Key, "User-Agent", StringComparison.OrdinalIgnoreCase))
-                        channel.HttpUserAgent = kv.Value;
-                    else if (string.Equals(kv.Key, "Referer", StringComparison.OrdinalIgnoreCase))
-                        channel.HttpReferer = kv.Value;
-                    else if (string.Equals(kv.Key, "Origin", StringComparison.OrdinalIgnoreCase))
-                        channel.HttpOrigin = kv.Value;
-                    else if (string.Equals(kv.Key, "Cookie", StringComparison.OrdinalIgnoreCase))
-                        channel.HttpCookie = kv.Value;
-                    else
-                    {
-                        channel.CustomHeaders ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                        channel.CustomHeaders[kv.Key] = kv.Value;
-                    }
-                }
-            }
-
+            string finalUrl = StreamResolverRegistry.AppendPipeHeaders(resolved.StreamUrl, resolved.Headers);
             LogService.LogInfo($"[WebStreamResolver] Resolved '{url}' -> '{resolved.StreamUrl}'");
-            return resolved.StreamUrl;
+            return finalUrl;
         }
     }
 
@@ -319,7 +271,9 @@ namespace StreamMesh.Core.Media
 
             string lower = url.ToLowerInvariant();
             string chUrlLower = (channel?.Url ?? "").ToLowerInvariant();
-            if (lower.Contains("127.0.0.1:48931") || lower.Contains("localhost:48931") ||
+            int localPort = HlsProxyEngine.Instance.LocalPort;
+            if ((localPort > 0 && (lower.Contains($"127.0.0.1:{localPort}") || lower.Contains($"localhost:{localPort}"))) ||
+                lower.Contains("127.0.0.1:48931") || lower.Contains("localhost:48931") ||
                 AceEngine.Instance.IsLocalAceHttpUrl(url) || lower.Contains("extension=ts") ||
                 lower.Contains("/movie/") || lower.Contains("/series/") || lower.Contains("/timeshift/") ||
                 chUrlLower.StartsWith("geil://movie/") || chUrlLower.StartsWith("geil://series/") || chUrlLower.StartsWith("geil://vodsrc") ||
@@ -340,6 +294,20 @@ namespace StreamMesh.Core.Media
                    lower.Contains("/hls/") ||
                    lower.Contains("format=m3u8") ||
                    lower.Contains("type=m3u8");
+        }
+
+        internal static string AppendPipeHeaders(string baseUrl, IDictionary<string, string>? headers)
+        {
+            if (string.IsNullOrWhiteSpace(baseUrl) || headers == null || headers.Count == 0 || baseUrl.Contains('|'))
+                return baseUrl;
+
+            var parts = new List<string>();
+            foreach (var kv in headers)
+            {
+                if (string.IsNullOrWhiteSpace(kv.Key) || string.IsNullOrWhiteSpace(kv.Value)) continue;
+                parts.Add($"{kv.Key.Trim()}={kv.Value.Trim()}");
+            }
+            return parts.Count > 0 ? $"{baseUrl}|{string.Join("&", parts)}" : baseUrl;
         }
 
         public async Task<string> ResolveStreamAsync(string url, Channel channel, CancellationToken token, Action<string>? onStatusUpdate = null, int aceSlotIndex = 0)
@@ -366,20 +334,31 @@ namespace StreamMesh.Core.Media
                 }
             }
 
-            if (!string.IsNullOrWhiteSpace(resolved) &&
-                resolved.StartsWith("http", StringComparison.OrdinalIgnoreCase) &&
-                !IsVodOrDirectBinary(resolved, channel) &&
-                LooksLikeHlsUrl(resolved))
+            var (cleanResolved, pipeHeaders) = HlsProxyEngine.ExtractHeadersFromUrl(resolved);
+
+            if (!string.IsNullOrWhiteSpace(cleanResolved) &&
+                cleanResolved.StartsWith("http", StringComparison.OrdinalIgnoreCase) &&
+                !IsVodOrDirectBinary(cleanResolved, channel) &&
+                LooksLikeHlsUrl(cleanResolved))
             {
                 try
                 {
+                    string? ua = pipeHeaders.TryGetValue("User-Agent", out var pUa) ? pUa : channel?.HttpUserAgent;
+                    string? refH = pipeHeaders.TryGetValue("Referer", out var pRef) ? pRef : channel?.HttpReferer;
+                    string? ck = pipeHeaders.TryGetValue("Cookie", out var pCk) ? pCk : channel?.HttpCookie;
+                    string? og = pipeHeaders.TryGetValue("Origin", out var pOg) ? pOg : channel?.HttpOrigin;
+                    var mergedCustom = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    if (channel?.CustomHeaders != null)
+                        foreach (var kv in channel.CustomHeaders) mergedCustom[kv.Key] = kv.Value;
+                    foreach (var kv in pipeHeaders) mergedCustom[kv.Key] = kv.Value;
+
                     var session = await HlsProxyEngine.Instance.InspectAndPrepareHlsAsync(
                         resolved,
-                        channel?.HttpUserAgent,
-                        channel?.HttpReferer,
-                        channel?.HttpCookie,
-                        channel?.HttpOrigin,
-                        channel?.CustomHeaders).ConfigureAwait(false);
+                        ua,
+                        refH,
+                        ck,
+                        og,
+                        mergedCustom).ConfigureAwait(false);
 
                     if (session != null && session.IsLive && session.Segments.Count > 0)
                     {

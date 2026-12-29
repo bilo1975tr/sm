@@ -690,13 +690,24 @@ namespace StreamMesh.Core.Media
             int rateLimitTripped = 0;
             int totalSeries = seriesStubs.Count;
             using var gate = new SemaphoreSlim(2, 2);
+            using var rateLimitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var effectiveCt = rateLimitCts.Token;
 
             var tasks = seriesStubs.Select(async stub =>
             {
-                await gate.WaitAsync(ct).ConfigureAwait(false);
                 try
                 {
-                    ct.ThrowIfCancellationRequested();
+                    await gate.WaitAsync(effectiveCt).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    if (ct.IsCancellationRequested) throw;
+                    Interlocked.Increment(ref skippedRateLimit);
+                    return;
+                }
+                try
+                {
+                    effectiveCt.ThrowIfCancellationRequested();
                     if (Volatile.Read(ref rateLimitTripped) == 1)
                     {
                         Interlocked.Increment(ref skippedRateLimit);
@@ -706,13 +717,13 @@ namespace StreamMesh.Core.Media
                     long waitTicks = Interlocked.Read(ref cooldownUntilTicks) - DateTime.UtcNow.Ticks;
                     if (waitTicks > 0)
                     {
-                        await Task.Delay(TimeSpan.FromTicks(waitTicks), ct).ConfigureAwait(false);
+                        await Task.Delay(TimeSpan.FromTicks(waitTicks), effectiveCt).ConfigureAwait(false);
                     }
 
-                    await Task.Delay(120, ct).ConfigureAwait(false);
+                    await Task.Delay(120, effectiveCt).ConfigureAwait(false);
 
                     string tid = NormalizeTmdbId(stub["id"]?.ToString());
-                    var eps = await GetSeriesEpisodeChannelsAsync(tid, stub, ct).ConfigureAwait(false);
+                    var eps = await GetSeriesEpisodeChannelsAsync(tid, stub, effectiveCt).ConfigureAwait(false);
                     Interlocked.Exchange(ref consecutive429, 0);
                     foreach (var ep in eps) allEpisodes.Add(ep);
                     int done = Interlocked.Increment(ref processedSeries);
@@ -722,6 +733,10 @@ namespace StreamMesh.Core.Media
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     throw;
+                }
+                catch (OperationCanceledException) when (rateLimitCts.IsCancellationRequested)
+                {
+                    Interlocked.Increment(ref skippedRateLimit);
                 }
                 catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
                 {
@@ -735,9 +750,9 @@ namespace StreamMesh.Core.Media
                         LogService.LogWarning($"[GeilToService] Sunucu hız limiti (429), bekleme uygulanıyor ({hits}/6).");
                     }
 
-                    if (hits >= 6)
+                    if (hits >= 6 && Interlocked.Exchange(ref rateLimitTripped, 1) == 0)
                     {
-                        Interlocked.Exchange(ref rateLimitTripped, 1);
+                        try { rateLimitCts.Cancel(); } catch { }
                     }
                 }
                 catch (Exception ex)

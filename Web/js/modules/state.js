@@ -40,6 +40,7 @@ export const state = {
     channelsSignature: '',
     channelsRefreshTimer: null,
     isUsingFallbackCatalog: false,
+    serverCapabilities: { dvr: true },
     dvrPollTimer: null,
     dvrState: {
         active: false,

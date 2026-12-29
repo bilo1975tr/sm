@@ -125,6 +125,32 @@ namespace StreamMesh.Core.Database.Repositories
             finally { _dbLock.Release(); }
         }
 
+        public async Task ReplaceEpgSourceStagingAsync(string targetUrl, string stagingUrl)
+        {
+            if (string.IsNullOrEmpty(targetUrl) || string.IsNullOrEmpty(stagingUrl)) return;
+            await _dbLock.WaitAsync();
+            try
+            {
+                using (var connection = new SqliteConnection(_connectionString))
+                {
+                    await connection.OpenAsync();
+                    using var transaction = connection.BeginTransaction();
+                    using var cmd = connection.CreateCommand();
+                    cmd.Transaction = transaction;
+                    cmd.CommandText = @"
+                        DELETE FROM EpgPrograms WHERE SourceUrl = @target;
+                        DELETE FROM EpgChannels WHERE SourceUrl = @target;
+                        UPDATE EpgPrograms SET SourceUrl = @target WHERE SourceUrl = @staging;
+                        UPDATE EpgChannels SET SourceUrl = @target WHERE SourceUrl = @staging;";
+                    cmd.Parameters.AddWithValue("@target", targetUrl);
+                    cmd.Parameters.AddWithValue("@staging", stagingUrl);
+                    await cmd.ExecuteNonQueryAsync();
+                    transaction.Commit();
+                }
+            }
+            finally { _dbLock.Release(); }
+        }
+
         public async Task SaveEpgChannelsBatchAsync(List<(string epgId, string name, string logo, string url)> channels)
         {
             if (channels == null || channels.Count == 0) return;
@@ -263,7 +289,7 @@ namespace StreamMesh.Core.Database.Repositories
                                 LIMIT 100
                             )
                             SELECT m.EpgId, m.Name, m.SourceUrl,
-                            (SELECT Title FROM EpgPrograms ep WHERE (ep.ChannelName = m.EpgId OR ep.ChannelName LIKE m.EpgId || ',%' OR ep.ChannelName LIKE '%, ' || m.EpgId)
+                            (SELECT Title FROM EpgPrograms ep WHERE (ep.ChannelName = m.EpgId OR ep.ChannelName LIKE m.EpgId || char(31) || '%' OR ep.ChannelName LIKE '%' || char(31) || m.EpgId || char(31) || '%' OR ep.ChannelName LIKE '%' || char(31) || m.EpgId OR ep.ChannelName LIKE m.EpgId || ',%' OR ep.ChannelName LIKE '%, ' || m.EpgId)
                              AND ep.StartTime <= @now AND ep.EndTime >= @now ORDER BY ep.StartTime DESC LIMIT 1) as LatestTitle
                             FROM matched m";
                     }
@@ -436,8 +462,8 @@ namespace StreamMesh.Core.Database.Repositories
                 var startWin = FormatDbUtc(nowUtc.AddHours(-18));
                 var endWin = FormatDbUtc(nowUtc.AddHours(54));
 
-                // Chunk names into batches of 80 (80 * 4 = 320 OR conditions, well below SQLite 1000 limit)
-                const int chunkSize = 80;
+                // Chunk names into batches of 50 (keeps SQLite parameter & expression tree well below limits)
+                const int chunkSize = 50;
                 for (int c = 0; c < distinctNames.Count; c += chunkSize)
                 {
                     var chunk = distinctNames.Skip(c).Take(chunkSize).ToList();
@@ -446,7 +472,7 @@ namespace StreamMesh.Core.Database.Repositories
                     var conditions = new List<string>();
                     for (int i = 0; i < chunk.Count; i++)
                     {
-                        conditions.Add($"(ChannelName = @n{i} COLLATE NOCASE OR ChannelName LIKE @n{i} || ',%' OR ChannelName LIKE '%, ' || @n{i} || ',%' OR ChannelName LIKE '%, ' || @n{i})");
+                        conditions.Add($"(ChannelName = @n{i} COLLATE NOCASE OR ChannelName LIKE @n{i} || char(31) || '%' OR ChannelName LIKE '%' || char(31) || @n{i} || char(31) || '%' OR ChannelName LIKE '%' || char(31) || @n{i} OR ChannelName LIKE @n{i} || ',%' OR ChannelName LIKE '%, ' || @n{i} || ',%' OR ChannelName LIKE '%, ' || @n{i})");
                         cmd.Parameters.AddWithValue($"@n{i}", chunk[i]);
                     }
 

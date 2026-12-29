@@ -40,6 +40,14 @@ namespace StreamMesh.Core.Media
             _unmatchedChannelCache.Clear();
         }
 
+        public static string[] SplitEpgNames(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return Array.Empty<string>();
+            if (raw.IndexOf(EpgEngine.EpgNameDelimiter) >= 0)
+                return raw.Split(EpgEngine.EpgNameDelimiter, StringSplitOptions.RemoveEmptyEntries);
+            return raw.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
+        }
+
         private async Task<ActiveEpgSnapshot> GetActiveEpgSnapshotAsync()
         {
             var cached = _activeEpgSnapshot;
@@ -60,7 +68,7 @@ namespace StreamMesh.Core.Media
                 foreach (var p in programs)
                 {
                     if (string.IsNullOrWhiteSpace(p.ChannelName)) continue;
-                    var ids = p.ChannelName.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
+                    var ids = SplitEpgNames(p.ChannelName);
                     foreach (var rawId in ids)
                     {
                         string epgId = rawId.Trim();
@@ -137,7 +145,7 @@ namespace StreamMesh.Core.Media
                     AddEntry(byId, entry.Item1, entry);
                     AddEntry(byNorm, ChannelUtils.ToNormalizedKey(entry.Item1), entry);
 
-                    foreach (var part in entry.Item2.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+                    foreach (var part in SplitEpgNames(entry.Item2))
                     {
                         string trimmed = part.Trim();
                         if (string.IsNullOrEmpty(trimmed)) continue;
@@ -287,18 +295,20 @@ namespace StreamMesh.Core.Media
                         chKeys.AddRange(ChannelUtils.GetEpgSearchCandidateNames(ch.PrimaryName));
                     }
 
+                    var chEpgUrls = (ch.EpgUrl ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(u => u.Trim()).Where(u => !string.IsNullOrEmpty(u)).ToList();
+
                     foreach (var key in chKeys.Distinct(StringComparer.OrdinalIgnoreCase))
                     {
                         if (lookup.TryGetValue(key, out var candidates))
                         {
-                            bestMatch = FindBestProgram(candidates, Array.Empty<string>(), now, expectedCountry);
+                            bestMatch = FindBestProgram(candidates, chEpgUrls, now, expectedCountry);
                             if (bestMatch != null) break;
                         }
 
                         string norm = ChannelUtils.ToNormalizedKey(key);
                         if (!string.IsNullOrEmpty(norm) && normLookup.TryGetValue(norm, out var normCandidates))
                         {
-                            bestMatch = FindBestProgram(normCandidates, Array.Empty<string>(), now, expectedCountry);
+                            bestMatch = FindBestProgram(normCandidates, chEpgUrls, now, expectedCountry);
                             if (bestMatch != null) break;
                         }
                     }
@@ -323,16 +333,23 @@ namespace StreamMesh.Core.Media
             }
         }
 
+        private static readonly HashSet<string> EnglishRegions = new(StringComparer.OrdinalIgnoreCase) { "en", "gb", "uk", "us", "ie", "ca", "au" };
+
         private static string GetExpectedCountryCode(Channel ch)
         {
             if (ch == null) return "";
             if (!string.IsNullOrWhiteSpace(ch.Language) && !string.Equals(ch.Language, "und", StringComparison.OrdinalIgnoreCase))
             {
-                string lang = ch.Language.Trim().ToLowerInvariant();
-                if (lang == "uk" || lang == "gb") return "gb";
-                if (lang.Length == 2) return lang;
-                string fromLang = ChannelUtils.DetectCountryCode(lang);
-                if (!string.IsNullOrEmpty(fromLang)) return fromLang;
+                var langParts = ch.Language.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (var rawPart in langParts)
+                {
+                    string lang = rawPart.Trim().ToLowerInvariant();
+                    if (string.IsNullOrEmpty(lang) || lang == "und") continue;
+                    if (lang == "uk" || lang == "gb") return "gb";
+                    if (lang.Length == 2) return lang;
+                    string fromLang = ChannelUtils.DetectCountryCode(lang);
+                    if (!string.IsNullOrEmpty(fromLang)) return fromLang;
+                }
             }
             string fromName = ChannelUtils.DetectCountryCode(ch.Name);
             if (!string.IsNullOrEmpty(fromName)) return fromName;
@@ -341,19 +358,26 @@ namespace StreamMesh.Core.Media
             return ChannelUtils.DetectCountryCode(ch.GroupTitle);
         }
 
+        private static bool CountriesMatch(string progCountry, string expectedCountry)
+        {
+            if (string.Equals(expectedCountry, "en", StringComparison.OrdinalIgnoreCase))
+                return EnglishRegions.Contains(progCountry);
+            return string.Equals(progCountry, expectedCountry, StringComparison.OrdinalIgnoreCase);
+        }
+
         private static bool IsProgramRegionCompatible(string? programChannelName, string expectedCountry)
         {
             if (string.IsNullOrEmpty(expectedCountry)) return true;
             string progCountry = ChannelUtils.DetectCountryCode(programChannelName);
             if (string.IsNullOrEmpty(progCountry)) return true;
-            return string.Equals(progCountry, expectedCountry, StringComparison.OrdinalIgnoreCase);
+            return CountriesMatch(progCountry, expectedCountry);
         }
 
         private static bool IsProgramRegionExactMatch(string? programChannelName, string expectedCountry)
         {
             if (string.IsNullOrEmpty(expectedCountry)) return false;
             string progCountry = ChannelUtils.DetectCountryCode(programChannelName);
-            return !string.IsNullOrEmpty(progCountry) && string.Equals(progCountry, expectedCountry, StringComparison.OrdinalIgnoreCase);
+            return !string.IsNullOrEmpty(progCountry) && CountriesMatch(progCountry, expectedCountry);
         }
 
         private EpgProgram? FindBestProgram(List<EpgProgram> candidates, IReadOnlyList<string> preferredUrls, DateTime now, string expectedCountry = "")
@@ -462,9 +486,12 @@ namespace StreamMesh.Core.Media
                 var matchedId = FindBestChannelIndexMatch(index, channel, namesToTry);
                 if (!string.IsNullOrEmpty(matchedId))
                 {
-                    channel.EpgId = matchedId;
-                    try { await _db.SaveChannelAsync(channel, notifyUpdated: false).ConfigureAwait(false); } catch { }
-                    LogService.LogInfo($"[SmartEPG] Dynamic auto-matched '{channel.Name}' to EPG ID '{matchedId}'");
+                    if (!channel.IsEpgLocked)
+                    {
+                        channel.EpgId = matchedId;
+                        try { await _db.SaveChannelAsync(channel, notifyUpdated: false).ConfigureAwait(false); } catch { }
+                        LogService.LogInfo($"[SmartEPG] Dynamic auto-matched '{channel.Name}' to EPG ID '{matchedId}'");
+                    }
 
                     var matchedPrograms = await _db.GetEpgForChannelsAsync(new List<string> { matchedId });
                     if (matchedPrograms != null && matchedPrograms.Count > 0)
@@ -498,9 +525,12 @@ namespace StreamMesh.Core.Media
 
                         if (best != null && !string.IsNullOrEmpty(best.EpgId))
                         {
-                            channel.EpgId = best.EpgId;
-                            try { await _db.SaveChannelAsync(channel, notifyUpdated: false).ConfigureAwait(false); } catch { }
-                            LogService.LogInfo($"[SmartEPG] Dynamic auto-matched '{channel.Name}' to EPG ID '{best.EpgId}'");
+                            if (!channel.IsEpgLocked)
+                            {
+                                channel.EpgId = best.EpgId;
+                                try { await _db.SaveChannelAsync(channel, notifyUpdated: false).ConfigureAwait(false); } catch { }
+                                LogService.LogInfo($"[SmartEPG] Dynamic auto-matched '{channel.Name}' to EPG ID '{best.EpgId}'");
+                            }
 
                             var matchedPrograms = await _db.GetEpgForChannelsAsync(new List<string> { best.EpgId });
                             if (matchedPrograms != null && matchedPrograms.Count > 0)
@@ -529,7 +559,10 @@ namespace StreamMesh.Core.Media
                 {
                     if (!hasLangFilter ||
                         ChannelUtils.MatchesLanguageFilter(entry.EpgId, expectedCountry) ||
-                        ChannelUtils.MatchesLanguageFilter(entry.Name, expectedCountry))
+                        ChannelUtils.MatchesLanguageFilter(entry.Name, expectedCountry) ||
+                        (string.Equals(expectedCountry, "en", StringComparison.OrdinalIgnoreCase) &&
+                         (CountriesMatch(ChannelUtils.DetectCountryCode(entry.EpgId), expectedCountry) ||
+                          CountriesMatch(ChannelUtils.DetectCountryCode(entry.Name), expectedCountry))))
                         return entry.EpgId;
                 }
                 return null;

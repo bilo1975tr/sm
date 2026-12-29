@@ -193,7 +193,7 @@ namespace StreamMesh.UI.Windows
             if (LogoSearchPanel.Visibility == Visibility.Visible)
             {
                 LogoSearchQueryBox.Text = ChannelUtils.GetCleanName(_channel.Name);
-                DoLogoSearch_Click(sender, e);
+                LogoSearchQueryBox.Focus();
             }
         }
 
@@ -203,7 +203,6 @@ namespace StreamMesh.UI.Windows
             string sourceFilter = "ALL";
             if (LogoSourceCombo.SelectedIndex == 1) sourceFilter = "TV_LOGOS";
             else if (LogoSourceCombo.SelectedIndex == 2) sourceFilter = "IPTV_ORG";
-            else if (LogoSourceCombo.SelectedIndex == 3) sourceFilter = "CLEARBIT";
 
             LogoSearchResults.Clear();
             var results = await LogoSearchEngine.SearchLogosAsync(query, sourceFilter);

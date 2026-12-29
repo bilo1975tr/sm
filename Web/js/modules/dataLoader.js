@@ -20,6 +20,12 @@ export async function loadVersionInfo() {
         if (note && data?.engine) {
             note.textContent = data.engine.includes('Mirror') ? 'Web Portalı Modu' : 'Yerel Medya Sunucusu';
         }
+        if (data?.capabilities && typeof data.capabilities === 'object') {
+            state.serverCapabilities = {
+                ...state.serverCapabilities,
+                ...data.capabilities
+            };
+        }
     } catch {
         // Keep default badge text
     }
@@ -67,6 +73,9 @@ function mergeServerChannelState(loaded) {
     for (const ch of loaded) {
         if (ch.isFavorite && !state.favorites.has(ch.id)) {
             state.favorites.add(ch.id);
+            favChanged = true;
+        } else if (!ch.isFavorite && state.favorites.has(ch.id)) {
+            state.favorites.delete(ch.id);
             favChanged = true;
         }
         if (ch.lastPositionMs > 0) {

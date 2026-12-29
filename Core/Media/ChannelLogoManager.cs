@@ -11,8 +11,8 @@ namespace StreamMesh.Core.Media
 {
     public class ChannelLogoManager
     {
-        private static readonly LogoCacheConverter LogoConverter = new LogoCacheConverter();
         private static readonly DatabaseEngine Db = DatabaseEngine.Instance;
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> _failedSearchCooldown = new(StringComparer.OrdinalIgnoreCase);
 
         public static readonly SolidColorBrush[] MonogramPalette = new SolidColorBrush[]
         {
@@ -38,15 +38,30 @@ namespace StreamMesh.Core.Media
                 ImageSource? converted = null;
                 if (!string.IsNullOrWhiteSpace(channel.LogoUrl))
                 {
-                    string candidateList = !string.IsNullOrWhiteSpace(channel.PrimaryLogoUrl)
-                        ? $"{channel.PrimaryLogoUrl},{channel.LogoUrl}"
-                        : channel.LogoUrl;
-                    converted = await LogoCacheConverter.LoadFrozenBitmapAsync(candidateList).ConfigureAwait(false);
+                    var distinctCandidates = new System.Collections.Generic.List<string>();
+                    if (!string.IsNullOrWhiteSpace(channel.PrimaryLogoUrl))
+                        distinctCandidates.Add(channel.PrimaryLogoUrl.Trim());
+                    foreach (var part in channel.LogoUrl.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        string trimmed = part.Trim();
+                        if (!string.IsNullOrEmpty(trimmed) && !distinctCandidates.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
+                            distinctCandidates.Add(trimmed);
+                    }
+                    if (distinctCandidates.Count > 0)
+                    {
+                        converted = await LogoCacheConverter.LoadFrozenBitmapAsync(string.Join(",", distinctCandidates)).ConfigureAwait(false);
+                    }
                 }
 
                 if (converted == null && MetadataEngine.IsLikelyLiveTv(channel))
                 {
                     string rawSearch = channel.PrimaryName ?? channel.Name ?? "TV";
+                    string cooldownKey = !string.IsNullOrWhiteSpace(channel.Id) ? channel.Id : rawSearch;
+                    if (_failedSearchCooldown.TryGetValue(cooldownKey, out var retryAt) && DateTime.UtcNow < retryAt)
+                    {
+                        return (null, monogram, bg);
+                    }
+
                     var searchResults = await LogoSearchEngine.SearchLogosAsync(rawSearch).ConfigureAwait(false);
                     if (searchResults != null && searchResults.Count > 0)
                     {
@@ -56,11 +71,29 @@ namespace StreamMesh.Core.Media
                             if (bmp != null)
                             {
                                 converted = bmp;
-                                channel.LogoUrl = string.IsNullOrEmpty(channel.LogoUrl) ? match.Url : $"{match.Url},{channel.LogoUrl}";
+                                var updatedList = new System.Collections.Generic.List<string> { match.Url.Trim() };
+                                if (!string.IsNullOrWhiteSpace(channel.LogoUrl))
+                                {
+                                    foreach (var existing in channel.LogoUrl.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                                    {
+                                        string trimmed = existing.Trim();
+                                        if (!string.IsNullOrEmpty(trimmed) && !updatedList.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
+                                        {
+                                            updatedList.Add(trimmed);
+                                            if (updatedList.Count >= 5) break;
+                                        }
+                                    }
+                                }
+                                channel.LogoUrl = string.Join(",", updatedList);
                                 try { await Db.SaveChannelLogoAndPosAsync(channel, notifyUpdated: false).ConfigureAwait(false); } catch { }
                                 break;
                             }
                         }
+                    }
+
+                    if (converted == null)
+                    {
+                        _failedSearchCooldown[cooldownKey] = DateTime.UtcNow.AddMinutes(15);
                     }
                 }
 

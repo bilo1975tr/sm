@@ -64,6 +64,26 @@ namespace StreamMesh.UI.Windows
             }
         }
 
+        private CancellationTokenSource? _filterCts;
+        private int _totalMatchesCount;
+        public int TotalMatchesCount
+        {
+            get => _totalMatchesCount;
+            set
+            {
+                if (_totalMatchesCount != value)
+                {
+                    _totalMatchesCount = value;
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(MatchSummaryText));
+                }
+            }
+        }
+
+        public string MatchSummaryText => _totalMatchesCount > 150
+            ? $"{_totalMatchesCount} eşleşmeden ilk 150 kanal gösteriliyor"
+            : $"{_totalMatchesCount} eşleşen kanal";
+
         private string _searchQuery = "";
         public string SearchQuery
         {
@@ -74,7 +94,7 @@ namespace StreamMesh.UI.Windows
                 {
                     _searchQuery = value;
                     OnPropertyChanged();
-                    ApplyFilter();
+                    ScheduleFilter();
                 }
             }
         }
@@ -127,6 +147,7 @@ namespace StreamMesh.UI.Windows
 
             this.Closing += (s, e) =>
             {
+                try { _filterCts?.Cancel(); _filterCts?.Dispose(); } catch { }
                 MergeCandidateItem.CancelActiveCapture();
             };
 
@@ -137,7 +158,7 @@ namespace StreamMesh.UI.Windows
         {
             try
             {
-                var list = await _db.GetAllChannelsAsync();
+                var list = await _db.GetLightweightChannelsAsync();
                 // Exclude the main channel itself
                 _allChannels = list.Where(c => c.Id != _mainChannel.Id).ToList();
                 ApplyFilter();
@@ -148,87 +169,157 @@ namespace StreamMesh.UI.Windows
             }
         }
 
+        private void ScheduleFilter(int delayMs = 220)
+        {
+            _filterCts?.Cancel();
+            _filterCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _filterCts = cts;
+            var token = cts.Token;
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(delayMs, token).ConfigureAwait(false);
+                    if (!token.IsCancellationRequested)
+                    {
+                        ApplyFilterCore(token);
+                    }
+                }
+                catch (OperationCanceledException) { }
+            }, token);
+        }
+
         public void ApplyFilter()
         {
-            if (_allChannels == null) return;
+            _filterCts?.Cancel();
+            _filterCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _filterCts = cts;
+            var token = cts.Token;
+            _ = Task.Run(() => ApplyFilterCore(token), token);
+        }
+
+        private void ApplyFilterCore(CancellationToken token)
+        {
+            var source = _allChannels;
+            if (source == null || token.IsCancellationRequested) return;
 
             string query = (_searchQuery ?? "").Trim();
-            string selectedCategory = (CategoryFilterCombo?.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Tüm Kategoriler";
-            string selectedLanguage = (LanguageFilterCombo?.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Tüm Diller";
+            string selectedCategory = "Tüm Kategoriler";
+            string selectedLanguage = "Tüm Diller";
+            bool exactMode = IsExactMatchMode;
+            bool containsMode = IsContainsMode;
+            bool substringsMode = IsSubstringsMode;
+            bool similarMode = IsSimilarMode;
 
-            var matchedList = _allChannels.Where(c =>
+            try
             {
-                // Category Filter
+                Application.Current?.Dispatcher.Invoke(() =>
+                {
+                    selectedCategory = (CategoryFilterCombo?.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Tüm Kategoriler";
+                    selectedLanguage = (LanguageFilterCombo?.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Tüm Diller";
+                });
+            }
+            catch { }
+
+            string langFilterCode = "";
+            if (selectedLanguage.Contains("Türkçe", StringComparison.OrdinalIgnoreCase)) langFilterCode = "tr";
+            else if (selectedLanguage.Contains("Almanca", StringComparison.OrdinalIgnoreCase)) langFilterCode = "de";
+            else if (selectedLanguage.Contains("İngilizce", StringComparison.OrdinalIgnoreCase)) langFilterCode = "en";
+            else if (selectedLanguage.Contains("Fransızca", StringComparison.OrdinalIgnoreCase)) langFilterCode = "fr";
+            else if (selectedLanguage.Contains("İspanyolca", StringComparison.OrdinalIgnoreCase)) langFilterCode = "es";
+            else if (selectedLanguage.Contains("İtalyanca", StringComparison.OrdinalIgnoreCase)) langFilterCode = "it";
+            else if (selectedLanguage.Contains("Rusça", StringComparison.OrdinalIgnoreCase)) langFilterCode = "ru";
+            else if (selectedLanguage.Contains("Arapça", StringComparison.OrdinalIgnoreCase)) langFilterCode = "ar";
+            else if (selectedLanguage != "Tüm Diller" && selectedLanguage.Trim().Length == 2) langFilterCode = selectedLanguage.Trim().ToLowerInvariant();
+
+            string cleanQuery = exactMode ? ChannelUtils.GetCleanName(query) : "";
+            string queryKey = similarMode ? ChannelUtils.ToNormalizedKey(query) : "";
+            var terms = substringsMode ? query.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries) : Array.Empty<string>();
+
+            var matchedList = new List<Channel>(256);
+            int totalMatches = 0;
+
+            foreach (var c in source)
+            {
+                if (token.IsCancellationRequested) return;
+
                 if (selectedCategory != "Tüm Kategoriler" && !string.Equals(c.Category, selectedCategory, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (!string.IsNullOrEmpty(langFilterCode))
                 {
-                    return false;
+                    string chLang = (c.Language ?? "").Trim().ToLowerInvariant();
+                    if (!chLang.Contains(langFilterCode, StringComparison.Ordinal))
+                        continue;
                 }
 
-                // Language Filter
-                if (selectedLanguage.Contains("Türkçe") && !string.Equals(c.Language, "tr", StringComparison.OrdinalIgnoreCase))
+                bool isMatch = string.IsNullOrWhiteSpace(query);
+                if (!isMatch)
                 {
-                    return false;
-                }
-                if (selectedLanguage.Contains("Almanca") && !string.Equals(c.Language, "de", StringComparison.OrdinalIgnoreCase))
-                {
-                    return false;
-                }
-                if (selectedLanguage.Contains("İngilizce") && !string.Equals(c.Language, "en", StringComparison.OrdinalIgnoreCase))
-                {
-                    return false;
-                }
-
-                // Text Matching Mode
-                if (string.IsNullOrWhiteSpace(query)) return true;
-
-                if (IsExactMatchMode)
-                {
-                    string cleanCand = ChannelUtils.GetCleanName(c.PrimaryName);
-                    string cleanQuery = ChannelUtils.GetCleanName(query);
-                    return cleanCand.Equals(cleanQuery, StringComparison.OrdinalIgnoreCase) ||
-                           c.GetNamesList().Any(n => ChannelUtils.GetCleanName(n).Equals(cleanQuery, StringComparison.OrdinalIgnoreCase));
-                }
-                else if (IsContainsMode)
-                {
-                    return c.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                           c.GetNamesList().Any(n => n.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0);
-                }
-                else if (IsSubstringsMode)
-                {
-                    var terms = query.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-                    return terms.Length > 0 && terms.All(t => c.Name.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0);
-                }
-                else if (IsSimilarMode)
-                {
-                    string candKey = ChannelUtils.ToNormalizedKey(c.PrimaryName);
-                    string queryKey = ChannelUtils.ToNormalizedKey(query);
-                    return !string.IsNullOrEmpty(candKey) && !string.IsNullOrEmpty(queryKey) &&
-                           (candKey.Contains(queryKey) || queryKey.Contains(candKey));
+                    string name = c.Name ?? "";
+                    if (exactMode)
+                    {
+                        isMatch = ChannelUtils.GetCleanName(c.PrimaryName).Equals(cleanQuery, StringComparison.OrdinalIgnoreCase) ||
+                                  c.GetNamesList().Any(n => ChannelUtils.GetCleanName(n).Equals(cleanQuery, StringComparison.OrdinalIgnoreCase));
+                    }
+                    else if (containsMode)
+                    {
+                        isMatch = name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                  c.GetNamesList().Any(n => n.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0);
+                    }
+                    else if (substringsMode)
+                    {
+                        isMatch = terms.Length > 0 && terms.All(t => name.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0);
+                    }
+                    else if (similarMode)
+                    {
+                        string candKey = ChannelUtils.ToNormalizedKey(c.PrimaryName);
+                        isMatch = !string.IsNullOrEmpty(candKey) && !string.IsNullOrEmpty(queryKey) &&
+                                  (candKey.Contains(queryKey) || queryKey.Contains(candKey));
+                    }
+                    else
+                    {
+                        isMatch = name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
+                    }
                 }
 
-                return c.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
-            }).ToList();
-
-            // Preserve selection state if candidate is already in the list
-            var currentSelections = new HashSet<string>(FilteredCandidates.Where(c => c.IsSelected).Select(c => c.Channel.Id));
-
-            FilteredCandidates.Clear();
-            foreach (var ch in matchedList.Take(150)) // limit view to top 150 candidates for fluid rendering
-            {
-                var item = new MergeCandidateItem(ch, this)
+                if (isMatch)
                 {
-                    IsSelected = currentSelections.Contains(ch.Id)
-                };
-                FilteredCandidates.Add(item);
+                    totalMatches++;
+                    if (matchedList.Count < 150)
+                        matchedList.Add(c);
+                }
             }
 
-            OnPropertyChanged(nameof(HasCandidates));
-            OnPropertyChanged(nameof(SelectedCandidatesCount));
+            if (token.IsCancellationRequested) return;
+
+            Application.Current?.Dispatcher.InvokeAsync(() =>
+            {
+                if (token.IsCancellationRequested) return;
+                var currentSelections = new HashSet<string>(FilteredCandidates.Where(c => c.IsSelected).Select(c => c.Channel.Id));
+
+                FilteredCandidates.Clear();
+                foreach (var ch in matchedList)
+                {
+                    var item = new MergeCandidateItem(ch, this)
+                    {
+                        IsSelected = currentSelections.Contains(ch.Id)
+                    };
+                    FilteredCandidates.Add(item);
+                }
+
+                TotalMatchesCount = totalMatches;
+                OnPropertyChanged(nameof(HasCandidates));
+                OnPropertyChanged(nameof(SelectedCandidatesCount));
+            });
         }
 
         private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
         {
-            ApplyFilter();
+            ScheduleFilter();
         }
 
         private void RefreshSearch_Click(object sender, RoutedEventArgs e)
@@ -301,18 +392,21 @@ namespace StreamMesh.UI.Windows
             try
             {
                 var candidateIdsToDelete = new List<string>();
-
                 foreach (var item in selectedItems)
                 {
-                    _mainChannel.MergeWith(item.Channel);
+                    var fullCandidate = await _db.GetChannelByIdAsync(item.Channel.Id) ?? item.Channel;
+                    _mainChannel.MergeWith(fullCandidate);
                     candidateIdsToDelete.Add(item.Channel.Id);
                 }
 
-                // 1. Delete merged candidate channels from database
-                await _db.DeleteChannelsAsync(candidateIdsToDelete);
+                // 1. Save the updated main channel FIRST so candidates are never lost if save fails
+                await _db.SaveChannelAsync(_mainChannel, notifyUpdated: false);
 
-                // 2. Save the updated main channel to database
-                await _db.SaveChannelAsync(_mainChannel);
+                // 2. Delete merged candidate channels only after main channel persisted safely
+                if (candidateIdsToDelete.Count > 0)
+                {
+                    await _db.DeleteChannelsAsync(candidateIdsToDelete);
+                }
 
                 LogService.LogInfo($"[ManualMerge] Successfully merged {selectedItems.Count} channels into main channel '{_mainChannel.PrimaryName}' (ID: {_mainChannel.Id})");
 
@@ -469,18 +563,22 @@ namespace StreamMesh.UI.Windows
 
                     try
                     {
-                        // 1. Resolve AceStream or YouTube URLs if necessary
-                        if (targetUrl.StartsWith("acestream://", StringComparison.OrdinalIgnoreCase) || targetUrl.Contains(":6878/ace/"))
+                        // 1. Resolve special sources (AceStream, YouTube, Stalker, GEIL.TO, WebStream, live HLS proxy)
+                        var fullChannel = await DatabaseEngine.Instance.GetChannelByIdAsync(Channel.Id) ?? Channel;
+                        string resolvedUrl = await StreamResolverRegistry.Instance
+                            .ResolveStreamAsync(targetUrl, fullChannel, token)
+                            .ConfigureAwait(false);
+                        if (!string.IsNullOrWhiteSpace(resolvedUrl)) targetUrl = resolvedUrl;
+
+                        // Attach custom HTTP headers if present and not already proxied through HlsProxyEngine
+                        if (!targetUrl.Contains('|') && !targetUrl.Contains($"127.0.0.1:{HlsProxyEngine.Instance.LocalPort}"))
                         {
-                            var ace = new AceEngine();
-                            var aceUrls = await ace.GetHttpUrlsWithTokenAsync(targetUrl).ConfigureAwait(false);
-                            if (aceUrls != null && aceUrls.Count > 0) targetUrl = aceUrls[0];
-                        }
-                        else if (targetUrl.Contains("youtube.com") || targetUrl.Contains("youtu.be"))
-                        {
-                            var yt = new YoutubeEngine();
-                            var resolved = await yt.GetStreamUrlAsync(targetUrl).ConfigureAwait(false);
-                            if (!string.IsNullOrEmpty(resolved)) targetUrl = resolved;
+                            var hdrParts = new List<string>();
+                            if (!string.IsNullOrWhiteSpace(fullChannel.HttpUserAgent)) hdrParts.Add($"User-Agent={fullChannel.HttpUserAgent}");
+                            if (!string.IsNullOrWhiteSpace(fullChannel.HttpReferer)) hdrParts.Add($"Referer={fullChannel.HttpReferer}");
+                            if (!string.IsNullOrWhiteSpace(fullChannel.HttpOrigin)) hdrParts.Add($"Origin={fullChannel.HttpOrigin}");
+                            if (!string.IsNullOrWhiteSpace(fullChannel.HttpCookie)) hdrParts.Add($"Cookie={fullChannel.HttpCookie}");
+                            if (hdrParts.Count > 0) targetUrl = $"{targetUrl}|{string.Join("&", hdrParts)}";
                         }
 
                         if (token.IsCancellationRequested) return;
@@ -491,7 +589,9 @@ namespace StreamMesh.UI.Windows
                             IntPtr.Zero,
                             hwAccel: false,
                             cacheMs: 2500,
-                            userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+                            userAgent: !string.IsNullOrWhiteSpace(fullChannel.HttpUserAgent)
+                                ? fullChannel.HttpUserAgent
+                                : "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
                             headless: true);
                         player.Open(targetUrl);
 

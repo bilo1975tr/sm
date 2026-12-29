@@ -217,9 +217,10 @@ namespace StreamMesh.Core.Network
 
                     // Background asynchronous ACL and firewall registration so startup is instantaneous
                     int boundPort = _port;
+                    bool needsUrlAcl = !wildcardAdded;
                     Task.Run(() =>
                     {
-                        TryRegisterUrlAcl(boundPort);
+                        if (needsUrlAcl) TryRegisterUrlAcl(boundPort);
                         TryRegisterFirewallRule(boundPort);
                     });
 
@@ -304,8 +305,11 @@ namespace StreamMesh.Core.Network
             return false;
         }
 
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _attemptedNetshRules = new();
+
         private static void TryRegisterUrlAcl(int port)
         {
+            if (!_attemptedNetshRules.TryAdd($"urlacl:{port}", 1)) return;
             try
             {
                 if (OperatingSystem.IsWindows())
@@ -327,10 +331,29 @@ namespace StreamMesh.Core.Network
 
         private static void TryRegisterFirewallRule(int port)
         {
+            if (!_attemptedNetshRules.TryAdd($"fw:{port}", 1)) return;
             try
             {
                 if (OperatingSystem.IsWindows())
                 {
+                    var checkPsi = new ProcessStartInfo
+                    {
+                        FileName = "netsh",
+                        Arguments = $"advfirewall firewall show rule name=\"StreamMesh Media Server (Port {port})\"",
+                        CreateNoWindow = true,
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        WindowStyle = ProcessWindowStyle.Hidden
+                    };
+                    using (var checkProc = Process.Start(checkPsi))
+                    {
+                        if (checkProc != null)
+                        {
+                            checkProc.WaitForExit(500);
+                            if (checkProc.ExitCode == 0) return;
+                        }
+                    }
+
                     var psi = new ProcessStartInfo
                     {
                         FileName = "netsh",
@@ -613,18 +636,18 @@ namespace StreamMesh.Core.Network
                 }
                 else if (path == "/api/favorites/toggle" && req.HttpMethod == "POST")
                 {
-                    if (!IsLoopbackRequest(req))
+                    if (!IsLocalOrPrivateNetworkRequest(req))
                     {
-                        await WriteTextAsync(res, "Bu uç noktaya yalnızca yerel bağlantıdan erişilebilir.", statusCode: 403);
+                        await WriteTextAsync(res, "Bu işlem yalnızca yerel ağdaki cihazlardan yapılabilir.", statusCode: 403);
                         return;
                     }
                     await HandleFavoriteToggle(req, res);
                 }
                 else if (path == "/api/watch/progress" && req.HttpMethod == "POST")
                 {
-                    if (!IsLoopbackRequest(req))
+                    if (!IsLocalOrPrivateNetworkRequest(req))
                     {
-                        await WriteTextAsync(res, "Bu uç noktaya yalnızca yerel bağlantıdan erişilebilir.", statusCode: 403);
+                        await WriteTextAsync(res, "Bu işlem yalnızca yerel ağdaki cihazlardan yapılabilir.", statusCode: 403);
                         return;
                     }
                     await HandleWatchProgress(req, res);
@@ -635,9 +658,9 @@ namespace StreamMesh.Core.Network
                 }
                 else if (path == "/api/dvr/pause" && req.HttpMethod == "POST")
                 {
-                    if (!IsLoopbackRequest(req))
+                    if (!IsLocalOrPrivateNetworkRequest(req))
                     {
-                        await WriteTextAsync(res, "Bu uç noktaya yalnızca yerel bağlantıdan erişilebilir.", statusCode: 403);
+                        await WriteTextAsync(res, "Bu işlem yalnızca yerel ağdaki cihazlardan yapılabilir.", statusCode: 403);
                         return;
                     }
                     await HandleApiDvrPauseAsync(req, res);
@@ -1304,6 +1327,28 @@ namespace StreamMesh.Core.Network
             return IPAddress.IsLoopback(remoteIp);
         }
 
+        private static bool IsLocalOrPrivateNetworkRequest(HttpListenerRequest req)
+        {
+            var remoteIp = req.RemoteEndPoint?.Address;
+            if (remoteIp == null) return false;
+            if (remoteIp.IsIPv4MappedToIPv6) remoteIp = remoteIp.MapToIPv4();
+            if (IPAddress.IsLoopback(remoteIp)) return true;
+
+            byte[] bytes = remoteIp.GetAddressBytes();
+            if (remoteIp.AddressFamily == AddressFamily.InterNetwork && bytes.Length == 4)
+            {
+                if (bytes[0] == 10) return true; // 10.0.0.0/8
+                if (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) return true; // 172.16.0.0/12
+                if (bytes[0] == 192 && bytes[1] == 168) return true; // 192.168.0.0/16
+                return false;
+            }
+            if (remoteIp.AddressFamily == AddressFamily.InterNetworkV6 && bytes.Length == 16)
+            {
+                if ((bytes[0] & 0xFE) == 0xFC) return true; // fc00::/7 ULA
+            }
+            return false;
+        }
+
         private static bool IsTrustedLocalStreamUrl(string url)
         {
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
@@ -1623,11 +1668,23 @@ namespace StreamMesh.Core.Network
                     }
                     else if (isDirectHttp && (streamType == "PROTECTED_HEADERS" || streamType == "MULTI_SOURCE"))
                     {
-                        playbackUrl = cleanUrl;
-                        string? ua = !string.IsNullOrWhiteSpace(ch.HttpUserAgent) ? ch.HttpUserAgent : (pipeHeaders.TryGetValue("User-Agent", out var pUa) ? pUa : null);
-                        string? refH = !string.IsNullOrWhiteSpace(ch.HttpReferer) ? ch.HttpReferer : (pipeHeaders.TryGetValue("Referer", out var pRef) ? pRef : null);
-                        if (!string.IsNullOrWhiteSpace(ua)) vlcOpts.Add($"#EXTVLCOPT:http-user-agent={SanitizeTitle(ua)}");
-                        if (!string.IsNullOrWhiteSpace(refH)) vlcOpts.Add($"#EXTVLCOPT:http-referrer={SanitizeTitle(refH)}");
+                        bool hasExtraHeaders = !string.IsNullOrWhiteSpace(ch.HttpCookie) ||
+                                               !string.IsNullOrWhiteSpace(ch.HttpOrigin) ||
+                                               pipeHeaders.Keys.Any(k => !string.Equals(k, "User-Agent", StringComparison.OrdinalIgnoreCase) &&
+                                                                         !string.Equals(k, "Referer", StringComparison.OrdinalIgnoreCase));
+                        if (hasExtraHeaders)
+                        {
+                            // Keep Smart Router URL so Cookie/Origin/custom headers aren't dropped by direct VLC/TV clients
+                            playbackUrl = routerUrl;
+                        }
+                        else
+                        {
+                            playbackUrl = cleanUrl;
+                            string? ua = !string.IsNullOrWhiteSpace(ch.HttpUserAgent) ? ch.HttpUserAgent : (pipeHeaders.TryGetValue("User-Agent", out var pUa) ? pUa : null);
+                            string? refH = !string.IsNullOrWhiteSpace(ch.HttpReferer) ? ch.HttpReferer : (pipeHeaders.TryGetValue("Referer", out var pRef) ? pRef : null);
+                            if (!string.IsNullOrWhiteSpace(ua)) vlcOpts.Add($"#EXTVLCOPT:http-user-agent={SanitizeTitle(ua)}");
+                            if (!string.IsNullOrWhiteSpace(refH)) vlcOpts.Add($"#EXTVLCOPT:http-referrer={SanitizeTitle(refH)}");
+                        }
                     }
                     else
                     {
@@ -1791,6 +1848,7 @@ namespace StreamMesh.Core.Network
                     version = ver,
                     status = "online",
                     engine = "StreamMesh MediaServer & Smart Router",
+                    capabilities = new { dvr = true },
                     features = new[] { "20-Item Paginated Unified Player", "Universal HLS Manifest Rewriter", "SmartRouter", "Zero-Crash Safe Logos" }
                 };
                 await WriteJsonAsync(res, verObj);
@@ -1957,7 +2015,7 @@ namespace StreamMesh.Core.Network
 
             if (ch != null)
             {
-                await WriteJsonAsync(res, new { success = true, channel = ch.PrimaryName, streamUrl = $"/stream/{ch.Id}" });
+                await WriteJsonAsync(res, new { success = true, channel = ch.PrimaryName, streamUrl = $"/stream/{Uri.EscapeDataString(ch.Id)}" });
             }
             else
             {
@@ -2061,14 +2119,7 @@ namespace StreamMesh.Core.Network
                 return;
             }
 
-            var channels = (await _db.GetLightweightChannelsAsync())
-                .Where(c => string.Equals(c.Category, "TV", StringComparison.OrdinalIgnoreCase) ||
-                            string.Equals(c.Category, "Canlı TV", StringComparison.OrdinalIgnoreCase) ||
-                            string.IsNullOrWhiteSpace(c.Category))
-                .OrderByDescending(c => c.IsFavorite)
-                .ThenByDescending(c => c.PersonalWatchCount)
-                .Take(350)
-                .ToList();
+            var channels = await _db.GetTopLiveTvChannelsAsync(350);
 
             var programs = await _db.GetEpgProgramsInRangeAsync(now.AddHours(-3), now.AddHours(9));
             var progLookup = new Dictionary<string, List<EpgProgram>>(StringComparer.OrdinalIgnoreCase);
@@ -2656,6 +2707,10 @@ namespace StreamMesh.Core.Network
                 ".jpg" => "image/jpeg",
                 ".svg" => "image/svg+xml",
                 ".ico" => "image/x-icon",
+                ".webp" => "image/webp",
+                ".woff2" => "font/woff2",
+                ".m3u8" => "application/vnd.apple.mpegurl",
+                ".map" => "application/json; charset=utf-8",
                 _ => "application/octet-stream"
             };
 

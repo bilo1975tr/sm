@@ -18,10 +18,15 @@ namespace StreamMesh.Converters
     public class LogoCacheConverter : IValueConverter
     {
         private const int MaxMemoryBitmapCacheEntries = 512;
+        private const int MaxDiskCacheFiles = 2000;
+        private const long MaxDiskCacheBytes = 150L * 1024 * 1024;
         private static readonly object _lruLock = new();
         private static readonly Dictionary<string, LinkedListNode<(string Key, BitmapImage Value)>> _lruMap = new(StringComparer.OrdinalIgnoreCase);
         private static readonly LinkedList<(string Key, BitmapImage Value)> _lruList = new();
         private static readonly SemaphoreSlim _downloadThrottle = new(8, 8);
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> _failedUrlCooldown = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _fileLocks = new(StringComparer.OrdinalIgnoreCase);
+        private static int _cleanupScheduled = 0;
 
         private static string CacheDirectory =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StreamMesh", "logos", "cache");
@@ -112,61 +117,89 @@ namespace StreamMesh.Converters
                 {
                     if (pathOrUrl.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)) return null;
 
-                    string cacheFile = GetDiskCachePath(pathOrUrl);
-                    if (File.Exists(cacheFile))
+                    if (_failedUrlCooldown.TryGetValue(pathOrUrl, out var failedUntil) && DateTime.UtcNow < failedUntil)
                     {
-                        var info = new FileInfo(cacheFile);
-                        if (info.Length > 32 && (DateTime.Now - info.LastWriteTime).TotalDays < 30)
-                        {
-                            var cachedBmp = DecodeBytesFrozen(await File.ReadAllBytesAsync(cacheFile).ConfigureAwait(false));
-                            if (cachedBmp != null)
-                            {
-                                CacheBitmapInMemory(pathOrUrl, cachedBmp);
-                                return cachedBmp;
-                            }
-                        }
+                        return null;
                     }
 
-                    await _downloadThrottle.WaitAsync().ConfigureAwait(false);
+                    string cacheFile = GetDiskCachePath(pathOrUrl);
+                    var fileLock = _fileLocks.GetOrAdd(cacheFile, _ => new SemaphoreSlim(1, 1));
+                    await fileLock.WaitAsync().ConfigureAwait(false);
                     try
                     {
-                        var secondCheck = TryGetMemoryCached(pathOrUrl);
-                        if (secondCheck != null) return secondCheck;
+                        var secondMem = TryGetMemoryCached(pathOrUrl);
+                        if (secondMem != null) return secondMem;
 
-                        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(5000));
-                        using var req = new HttpRequestMessage(HttpMethod.Get, uriResult);
-                        req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) StreamMesh/1.0");
-                        using var resp = await MediaHttpClient.Client.SendAsync(req, HttpCompletionOption.ResponseContentRead, cts.Token).ConfigureAwait(false);
-                        if (!resp.IsSuccessStatusCode) return null;
-
-                        string contentType = resp.Content.Headers.ContentType?.MediaType ?? "";
-                        if (contentType.Contains("svg", StringComparison.OrdinalIgnoreCase) ||
-                            contentType.Contains("html", StringComparison.OrdinalIgnoreCase) ||
-                            contentType.Contains("text", StringComparison.OrdinalIgnoreCase))
+                        if (File.Exists(cacheFile))
                         {
+                            var info = new FileInfo(cacheFile);
+                            if (info.Length > 32 && (DateTime.Now - info.LastWriteTime).TotalDays < 30)
+                            {
+                                var cachedBmp = DecodeBytesFrozen(await File.ReadAllBytesAsync(cacheFile).ConfigureAwait(false));
+                                if (cachedBmp != null)
+                                {
+                                    CacheBitmapInMemory(pathOrUrl, cachedBmp);
+                                    return cachedBmp;
+                                }
+                            }
+                        }
+
+                        await _downloadThrottle.WaitAsync().ConfigureAwait(false);
+                        try
+                        {
+                            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(5000));
+                            using var req = new HttpRequestMessage(HttpMethod.Get, uriResult);
+                            req.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) StreamMesh/1.0");
+                            using var resp = await MediaHttpClient.Client.SendAsync(req, HttpCompletionOption.ResponseContentRead, cts.Token).ConfigureAwait(false);
+                            if (!resp.IsSuccessStatusCode)
+                            {
+                                _failedUrlCooldown[pathOrUrl] = DateTime.UtcNow.AddMinutes(15);
+                                return null;
+                            }
+
+                            string contentType = resp.Content.Headers.ContentType?.MediaType ?? "";
+                            if (contentType.Contains("svg", StringComparison.OrdinalIgnoreCase) ||
+                                contentType.Contains("html", StringComparison.OrdinalIgnoreCase) ||
+                                contentType.Contains("text", StringComparison.OrdinalIgnoreCase))
+                            {
+                                _failedUrlCooldown[pathOrUrl] = DateTime.UtcNow.AddMinutes(30);
+                                return null;
+                            }
+
+                            byte[] bytes = await resp.Content.ReadAsByteArrayAsync(cts.Token).ConfigureAwait(false);
+                            if (bytes == null || bytes.Length < 32 || bytes.Length > 8 * 1024 * 1024)
+                            {
+                                _failedUrlCooldown[pathOrUrl] = DateTime.UtcNow.AddMinutes(15);
+                                return null;
+                            }
+
+                            var bitmap = DecodeBytesFrozen(bytes);
+                            if (bitmap != null)
+                            {
+                                try
+                                {
+                                    Directory.CreateDirectory(CacheDirectory);
+                                    string tmpFile = cacheFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                                    await File.WriteAllBytesAsync(tmpFile, bytes).ConfigureAwait(false);
+                                    File.Move(tmpFile, cacheFile, overwrite: true);
+                                    ScheduleDiskCacheCleanupOnce();
+                                }
+                                catch { }
+                                _failedUrlCooldown.TryRemove(pathOrUrl, out _);
+                                CacheBitmapInMemory(pathOrUrl, bitmap);
+                                return bitmap;
+                            }
+                            _failedUrlCooldown[pathOrUrl] = DateTime.UtcNow.AddMinutes(15);
                             return null;
                         }
-
-                        byte[] bytes = await resp.Content.ReadAsByteArrayAsync(cts.Token).ConfigureAwait(false);
-                        if (bytes == null || bytes.Length < 32 || bytes.Length > 8 * 1024 * 1024) return null;
-
-                        var bitmap = DecodeBytesFrozen(bytes);
-                        if (bitmap != null)
+                        finally
                         {
-                            try
-                            {
-                                Directory.CreateDirectory(CacheDirectory);
-                                await File.WriteAllBytesAsync(cacheFile, bytes).ConfigureAwait(false);
-                            }
-                            catch { }
-                            CacheBitmapInMemory(pathOrUrl, bitmap);
-                            return bitmap;
+                            _downloadThrottle.Release();
                         }
-                        return null;
                     }
                     finally
                     {
-                        _downloadThrottle.Release();
+                        fileLock.Release();
                     }
                 }
 
@@ -177,8 +210,38 @@ namespace StreamMesh.Converters
             }
             catch
             {
+                _failedUrlCooldown[pathOrUrl] = DateTime.UtcNow.AddMinutes(10);
                 return null;
             }
+        }
+
+        private static void ScheduleDiskCacheCleanupOnce()
+        {
+            if (Interlocked.CompareExchange(ref _cleanupScheduled, 1, 0) != 0) return;
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    if (!Directory.Exists(CacheDirectory)) return;
+                    var files = new DirectoryInfo(CacheDirectory)
+                        .GetFiles("*.img")
+                        .OrderByDescending(f => f.LastWriteTimeUtc)
+                        .ToList();
+
+                    long totalBytes = 0;
+                    int kept = 0;
+                    foreach (var fi in files)
+                    {
+                        kept++;
+                        totalBytes += fi.Length;
+                        if (kept > MaxDiskCacheFiles || totalBytes > MaxDiskCacheBytes || (DateTime.UtcNow - fi.LastWriteTimeUtc).TotalDays > 30)
+                        {
+                            try { fi.Delete(); } catch { }
+                        }
+                    }
+                }
+                catch { }
+            });
         }
 
         private static BitmapImage? DecodeBytesFrozen(byte[] bytes)
@@ -324,14 +387,32 @@ namespace StreamMesh.Converters
                         }
                     }
 
-                    // Non-blocking fallback for direct Convert() callers: kick off background cache download
-                    _ = TryLoadFrozenBitmapAsync(pathOrUrl);
+                    if (_failedUrlCooldown.TryGetValue(pathOrUrl, out var failedUntil) && DateTime.UtcNow < failedUntil)
+                    {
+                        return null;
+                    }
+
+                    // Single non-blocking download for XAML binding callers (avoid double-downloading via background cache fetch)
                     var netBmp = new BitmapImage();
                     netBmp.BeginInit();
                     netBmp.UriSource = uriResult;
+                    netBmp.DecodePixelWidth = 360;
                     netBmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-                    netBmp.CacheOption = BitmapCacheOption.Default;
+                    netBmp.CacheOption = BitmapCacheOption.OnLoad;
                     netBmp.EndInit();
+                    netBmp.DownloadCompleted += (_, _) =>
+                    {
+                        try
+                        {
+                            if (netBmp.CanFreeze) netBmp.Freeze();
+                            CacheBitmapInMemory(pathOrUrl, netBmp);
+                        }
+                        catch { }
+                    };
+                    netBmp.DownloadFailed += (_, _) =>
+                    {
+                        _failedUrlCooldown[pathOrUrl] = DateTime.UtcNow.AddMinutes(15);
+                    };
                     return netBmp;
                 }
 

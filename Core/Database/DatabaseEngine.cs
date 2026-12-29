@@ -327,19 +327,7 @@ namespace StreamMesh.Core.Database
 
                 progressCallback?.Invoke("Kayıtlı IPTV hesapları kontrol ediliyor...", 95.0);
 
-                // Temizlik: Durumu Aktif olmayan, giriş başarısız veya hata içeren hesapları IptvAccounts tablosundan kaldır
-                try
-                {
-                    var allCur = GetAllIptvAccounts();
-                    foreach (var a in allCur)
-                    {
-                        if (a.Status != null && (a.Status.Contains("Başarısız") || a.Status.Contains("Hata") || a.Status.Contains("Bağlanılamadı")))
-                        {
-                            RemoveIptvAccount(a.Id);
-                        }
-                    }
-                }
-                catch { }
+                // Mevcut hesaplar geçici ağ kesintilerinde kaybolmaması için silinmez; yalnızca tekrar keşif sırasında durumları güncellenir.
 
                 var existingAccs = GetAllIptvAccounts();
                 var existingKeys = new HashSet<string>(existingAccs.Select(a => $"{a.Username?.Trim()}@{IptvAccountHelper.ExtractHostAndPort(a.ServerUrl)}".ToLowerInvariant()), StringComparer.OrdinalIgnoreCase);
@@ -574,6 +562,7 @@ namespace StreamMesh.Core.Database
         public async Task<List<Channel>> GetSeriesEpisodesAsync(string seriesBaseName) => await _channels.GetSeriesEpisodesAsync(seriesBaseName);
         public async Task<List<Channel>> GetAllChannelsAsync() => await _channels.GetAllChannelsAsync();
         public async Task<List<Channel>> GetLightweightChannelsAsync() => await _channels.GetLightweightChannelsAsync();
+        public async Task<List<Channel>> GetTopLiveTvChannelsAsync(int limit = 350) => await _channels.GetTopLiveTvChannelsAsync(limit);
         public async Task<List<string>> GetExistingStreamUrlsAsync() => await _channels.GetExistingStreamUrlsAsync();
         public async Task<Channel?> GetChannelByIdAsync(string id) => await _channels.GetChannelByIdAsync(id);
         public async Task<List<Channel>> GetPendingMetadataChannelsAsync(int limit = 50) => await _channels.GetPendingMetadataChannelsAsync(limit);
@@ -601,6 +590,7 @@ namespace StreamMesh.Core.Database
         public async Task SaveEpgProgramsAsync(List<EpgProgram> programs) => await _epg.SaveEpgProgramsAsync(programs);
         public async Task CleanupOldEpgProgramsAsync(int daysBack = 1) => await _epg.CleanupOldEpgProgramsAsync(daysBack);
         public async Task ClearEpgSourceDataAsync(string url) { await _epg.ClearEpgSourceDataAsync(url); EpgService.InvalidateCache(); }
+        public async Task ReplaceEpgSourceStagingAsync(string targetUrl, string stagingUrl) { await _epg.ReplaceEpgSourceStagingAsync(targetUrl, stagingUrl); EpgService.InvalidateCache(); }
         public async Task SaveEpgChannelsBatchAsync(List<(string epgId, string name, string logo, string url)> channels) => await _epg.SaveEpgChannelsBatchAsync(channels);
         public async Task<List<(string EpgId, string Name)>> GetAllEpgChannelIndexAsync() => await _epg.GetAllEpgChannelIndexAsync();
         public async Task<List<EpgChannelSearchResult>> SearchEpgChannelsAsync(string query, bool allSources, bool includeCurrentProgram = true) => await _epg.SearchEpgChannelsAsync(query, allSources, GetEpgSources(), includeCurrentProgram);
