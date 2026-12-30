@@ -19,6 +19,7 @@ namespace StreamMesh.UI.Windows
 {
     public partial class SourceDiagnosisWindow : Window
     {
+        private const string RawBlockPlaceholder = "#EXTINF satırı önceden kaydedilmemiş.\nYukarıdaki 'Dosyada Canlı Ara' butonuna tıklayarak kaynak M3U dosyasını anında tarayabilirsiniz.";
         private readonly Channel _channel;
         private readonly DatabaseEngine _db = DatabaseEngine.Instance;
 
@@ -104,7 +105,7 @@ namespace StreamMesh.UI.Windows
             string epgText = "";
             if (!string.IsNullOrWhiteSpace(_channel.EpgId)) epgText += $"tvg-id: {_channel.EpgId} ";
             var altNames = _channel.GetNamesList();
-            if (altNames.Count > 1) epgText += $"| tvg-name: {string.Join(", ", altNames.Skip(1))}";
+            if (altNames.Count > 1) epgText += $"| Alternatif İsimler: {string.Join(", ", altNames.Skip(1))}";
             TxtEpgInfo.Text = string.IsNullOrWhiteSpace(epgText) ? "EPG Tanımı Yok" : epgText;
 
             // Channel ID
@@ -117,7 +118,7 @@ namespace StreamMesh.UI.Windows
             }
             else
             {
-                TxtRawBlock.Text = "#EXTINF satırı önceden kaydedilmemiş.\nYukarıdaki 'Dosyada Canlı Ara' butonuna tıklayarak kaynak M3U dosyasını anında tarayabilirsiniz.";
+                TxtRawBlock.Text = RawBlockPlaceholder;
             }
 
             // Check if SeriesGroup
@@ -474,6 +475,12 @@ namespace StreamMesh.UI.Windows
             if (TxtRawBlock == null || SyntaxWarningBanner == null || TxtSyntaxWarning == null || RawBlockBorder == null) return;
 
             string text = TxtRawBlock.Text ?? "";
+            if (string.Equals(text, RawBlockPlaceholder, StringComparison.Ordinal))
+            {
+                SyntaxWarningBanner.Visibility = Visibility.Collapsed;
+                RawBlockBorder.BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(51, 65, 85));
+                return;
+            }
             var lines = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
 
             var issues = new List<string>();

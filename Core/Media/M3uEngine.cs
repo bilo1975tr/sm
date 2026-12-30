@@ -483,8 +483,9 @@ namespace StreamMesh.Core.Media
                         var groupMatch = System.Text.RegularExpressions.Regex.Match(sanitizedLine, @"group-title=[""']([^""']+)[""']", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                         if (groupMatch.Success)
                         {
-                            current.GroupTitle = groupMatch.Groups[1].Value;
-                            if (!forceCategory) current.Category = groupMatch.Groups[1].Value;
+                            string trimmedGroup = groupMatch.Groups[1].Value.Trim();
+                            current.GroupTitle = trimmedGroup;
+                            if (!forceCategory) current.Category = trimmedGroup;
                         }
 
                         // HTTP Headers in EXTINF attributes
