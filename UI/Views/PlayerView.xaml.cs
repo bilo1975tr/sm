@@ -75,10 +75,10 @@ namespace StreamMesh.UI.Views
         private bool _userPaused;
         private DateTime _livePauseStartedUtc = DateTime.MinValue;
         private long _accumulatedLiveLagMs;
-        private DispatcherTimer? _hlsSeekDebounceTimer;
+        private System.Windows.Threading.DispatcherTimer? _hlsSeekDebounceTimer;
         private long _pendingHlsSeekTargetMs;
         private string? _pendingHlsSeekSourceUrl;
-        private DispatcherTimer? _directSeekDebounceTimer;
+        private System.Windows.Threading.DispatcherTimer? _directSeekDebounceTimer;
         private long _pendingDirectSeekTargetMs = -1;
         private bool _pendingDirectSeekResume;
 
@@ -921,7 +921,7 @@ namespace StreamMesh.UI.Views
 
             if (_hlsSeekDebounceTimer == null)
             {
-                _hlsSeekDebounceTimer = new DispatcherTimer
+                _hlsSeekDebounceTimer = new System.Windows.Threading.DispatcherTimer
                 {
                     Interval = TimeSpan.FromMilliseconds(260)
                 };
@@ -960,7 +960,7 @@ namespace StreamMesh.UI.Views
 
             if (_directSeekDebounceTimer == null)
             {
-                _directSeekDebounceTimer = new DispatcherTimer
+                _directSeekDebounceTimer = new System.Windows.Threading.DispatcherTimer
                 {
                     Interval = TimeSpan.FromMilliseconds(120)
                 };
