@@ -29,6 +29,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = "SELECT Url FROM M3uSources ORDER BY IsDefault DESC, AddedDate DESC";
                 using var reader = cmd.ExecuteReader();
@@ -43,6 +44,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = "SELECT Url, ForcedLanguage, ForcedCategory, AddedDate, IsDefault, OptionsJson FROM M3uSources ORDER BY IsDefault DESC, AddedDate DESC";
                 using var reader = cmd.ExecuteReader();
@@ -67,6 +69,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = "INSERT INTO M3uSources (Url, AddedDate, IsDefault) VALUES (@Url, @Date, @Def) ON CONFLICT(Url) DO UPDATE SET AddedDate=excluded.AddedDate";
                 cmd.Parameters.AddWithValue("@Url", url);
@@ -80,6 +83,7 @@ namespace StreamMesh.Core.Database.Repositories
         {
             using var connection = new SqliteConnection(_connectionString);
             connection.Open();
+            DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
             using var cmd = connection.CreateCommand();
             cmd.CommandText = @"
                 INSERT INTO M3uSources (Url, ForcedLanguage, ForcedCategory, OptionsJson, AddedDate, IsDefault)
@@ -103,6 +107,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 using var tx = connection.BeginTransaction();
 
                 var cmdClear = connection.CreateCommand();
@@ -125,6 +130,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = "SELECT Url FROM M3uSources WHERE IsDefault = 1 LIMIT 1";
                 var res = cmd.ExecuteScalar();
@@ -137,6 +143,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = "DELETE FROM M3uSources WHERE Url = @Url; DELETE FROM Channels WHERE PlaylistUrl = @Url;";
                 cmd.Parameters.AddWithValue("@Url", url); cmd.ExecuteNonQuery();

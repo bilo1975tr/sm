@@ -775,8 +775,8 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
 
-                                <Border Grid.Column="0" Background="#131823" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="8" Padding="8">
-                                    <ListBox x:Name="PluginsListBox" ItemsSource="{Binding DisplayedPlugins}" SelectedItem="{Binding SelectedPlugin, Mode=TwoWay}"
+                                <Border Grid.Column="0" VerticalAlignment="Top" Background="#131823" BorderBrush="#2B3447" BorderThickness="1" CornerRadius="8" Padding="8">
+                                    <ListBox x:Name="PluginsListBox" VerticalAlignment="Top" ItemsSource="{Binding DisplayedPlugins}" SelectedItem="{Binding SelectedPlugin, Mode=TwoWay}"
                                              Background="Transparent" BorderThickness="0" MaxHeight="520" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                              VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
                                         <ListBox.ItemContainerStyle>

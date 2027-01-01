@@ -35,6 +35,7 @@ namespace StreamMesh.Core.Database.Repositories
             {
                 using var connection = new SqliteConnection(_connectionString);
                 await connection.OpenAsync().ConfigureAwait(false);
+                await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                 using var cmd = connection.CreateCommand();
                 cmd.CommandText = "SELECT Url FROM Channels WHERE Url IS NOT NULL AND Url != ''";
                 using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
@@ -59,6 +60,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync();
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                     var cmd = connection.CreateCommand();
                     string cols = lightweight ? LightweightChannelSelectColumns : FullChannelSelectColumns;
                     cmd.CommandText = $"SELECT {cols} FROM Channels ORDER BY PersonalWatchCount DESC, AddedDate DESC";
@@ -93,6 +95,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync();
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                     var cmd = connection.CreateCommand();
                     cmd.CommandText = $"SELECT {FullChannelSelectColumns} FROM Channels WHERE Id = @Id LIMIT 1";
                     cmd.Parameters.AddWithValue("@Id", id);
@@ -119,6 +122,7 @@ namespace StreamMesh.Core.Database.Repositories
                 int safeLimit = Math.Clamp(limit, 1, 2000);
                 using var connection = new SqliteConnection(_connectionString);
                 await connection.OpenAsync().ConfigureAwait(false);
+                await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = $@"
                     SELECT {LightweightChannelSelectColumns}
@@ -158,6 +162,7 @@ namespace StreamMesh.Core.Database.Repositories
                 int sqlLimit = Math.Clamp(limit * 3, 50, 300);
                 using var connection = new SqliteConnection(_connectionString);
                 await connection.OpenAsync().ConfigureAwait(false);
+                await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = $@"
                     SELECT {FullChannelSelectColumns}
@@ -198,6 +203,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync();
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                     var cmd = connection.CreateCommand();
                     cmd.CommandText = "INSERT INTO Channels (Id, Name, Url, LogoUrl, GroupTitle, Category, Language, IsFavorite, AddedDate, SourceType, PlaylistUrl, ImdbId, Overview, BackdropUrl, [Cast], PersonalWatchCount, ViewersCount, EpgId, EpgUrl, UrlSpeeds, PreferredNameIndex, PreferredUrlIndex, PreferredLogoIndex, PreferredEpgIndex, IsWatched, IsVerified, LastPositionMs, IsEpgLocked, M3uLineNumber, RawM3uBlock, IsLocked, Notes, IsPremium, HttpUserAgent, HttpReferer, HttpCookie, HttpOrigin, ImdbRating, ReleaseYear) VALUES (@Id, @Name, @Url, @Logo, @Group, @Cat, @Lang, @Fav, @Date, @Src, @Playlist, @Imdb, @Overview, @Backdrop, @Cast, @Pwc, @Vc, @EpgId, @EpgUrl, @Us, @Pni, @Pui, @Pli, @Pei, @Watched, @Verified, @Lp, @EpgL, @M3uLine, @RawM3u, @Locked, @Notes, @Premium, @Ua, @Ref, @Cookie, @Origin, @Rating, @Year) ON CONFLICT(Id) DO UPDATE SET Name=excluded.Name, Url=excluded.Url, LogoUrl=excluded.LogoUrl, GroupTitle=excluded.GroupTitle, Category=excluded.Category, Language=excluded.Language, IsFavorite=excluded.IsFavorite, ImdbId=excluded.ImdbId, Overview=excluded.Overview, BackdropUrl=excluded.BackdropUrl, [Cast]=excluded.Cast, PersonalWatchCount=excluded.PersonalWatchCount, ViewersCount=excluded.ViewersCount, EpgId=excluded.EpgId, EpgUrl=excluded.EpgUrl, UrlSpeeds=excluded.UrlSpeeds, PreferredNameIndex=excluded.PreferredNameIndex, PreferredUrlIndex=excluded.PreferredUrlIndex, PreferredLogoIndex=excluded.PreferredLogoIndex, PreferredEpgIndex=excluded.PreferredEpgIndex, IsWatched=excluded.IsWatched, IsVerified=excluded.IsVerified, LastPositionMs=excluded.LastPositionMs, IsEpgLocked=excluded.IsEpgLocked, M3uLineNumber=excluded.M3uLineNumber, RawM3uBlock=excluded.RawM3uBlock, IsLocked=excluded.IsLocked, Notes=excluded.Notes, IsPremium=excluded.IsPremium, HttpUserAgent=excluded.HttpUserAgent, HttpReferer=excluded.HttpReferer, HttpCookie=excluded.HttpCookie, HttpOrigin=excluded.HttpOrigin, ImdbRating=excluded.ImdbRating, ReleaseYear=excluded.ReleaseYear";
 
@@ -225,6 +231,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync();
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                     using var tx = connection.BeginTransaction();
 
                     if (clearFirst)
@@ -367,6 +374,7 @@ namespace StreamMesh.Core.Database.Repositories
             {
                 using var connection = new SqliteConnection(_connectionString);
                 await connection.OpenAsync().ConfigureAwait(false);
+                await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                 using var tx = connection.BeginTransaction();
 
                 if (deletes.Count > 0)
@@ -798,6 +806,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync();
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                     var cmd = connection.CreateCommand();
                     cmd.CommandText = $"SELECT {FullChannelSelectColumns} FROM Channels WHERE Category='Dizi' AND (Name LIKE @q OR Name LIKE @q2)";
                     cmd.Parameters.AddWithValue("@q", seriesBaseName + "%");
@@ -823,6 +832,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 await connection.OpenAsync();
+                await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = "SELECT COUNT(*) FROM Channels";
                 var res = await cmd.ExecuteScalarAsync();
@@ -834,6 +844,7 @@ namespace StreamMesh.Core.Database.Repositories
         {
             using var connection = new SqliteConnection(_connectionString);
             await connection.OpenAsync();
+            await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
             var cmd = connection.CreateCommand();
             cmd.CommandText = @"
                 SELECT COUNT(*),
@@ -864,6 +875,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 var cmd = connection.CreateCommand();
                 string trimmed = url.Trim();
 
@@ -896,6 +908,7 @@ namespace StreamMesh.Core.Database.Repositories
             {
                 using var connection = new SqliteConnection(_connectionString);
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = "SELECT PlaylistUrl, COUNT(*) FROM Channels WHERE PlaylistUrl IS NOT NULL AND PlaylistUrl != '' GROUP BY PlaylistUrl";
                 using var reader = cmd.ExecuteReader();
@@ -919,6 +932,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 var cmd = connection.CreateCommand();
                 string trimmed = url.Trim();
                 string fileName = System.IO.Path.GetFileName(trimmed.Split('?')[0]);
@@ -948,6 +962,7 @@ namespace StreamMesh.Core.Database.Repositories
             {
                 using var connection = new SqliteConnection(_connectionString);
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 using var cmd = connection.CreateCommand();
                 cmd.CommandText = "DELETE FROM Channels WHERE Id = @id";
                 cmd.Parameters.AddWithValue("@id", channelId);
@@ -964,6 +979,7 @@ namespace StreamMesh.Core.Database.Repositories
             {
                 using var connection = new SqliteConnection(_connectionString);
                 await connection.OpenAsync().ConfigureAwait(false);
+                await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                 using var cmd = connection.CreateCommand();
                 cmd.CommandText = "DELETE FROM Channels WHERE Id = @id";
                 cmd.Parameters.AddWithValue("@id", channelId);
@@ -981,6 +997,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync();
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                     using var tx = connection.BeginTransaction();
 
                     for (int i = 0; i < ids.Count; i += 500)
@@ -1014,6 +1031,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync().ConfigureAwait(false);
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                     var cmd = connection.CreateCommand();
                     cmd.CommandText = "UPDATE Channels SET LogoUrl = @Logo, LastPositionMs = @Lp WHERE Id = @Id";
                     cmd.Parameters.AddWithValue("@Logo", ch.LogoUrl ?? "");
@@ -1038,6 +1056,7 @@ namespace StreamMesh.Core.Database.Repositories
             {
                 using var connection = new SqliteConnection(_connectionString);
                 await connection.OpenAsync().ConfigureAwait(false);
+                await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                 using var cmd = connection.CreateCommand();
                 cmd.CommandText = "UPDATE Channels SET IsFavorite = @Fav WHERE Id = @Id";
                 cmd.Parameters.AddWithValue("@Fav", isFavorite ? 1 : 0);
@@ -1067,6 +1086,7 @@ namespace StreamMesh.Core.Database.Repositories
             {
                 using var connection = new SqliteConnection(_connectionString);
                 await connection.OpenAsync().ConfigureAwait(false);
+                await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                 using var cmd = connection.CreateCommand();
                 cmd.CommandText = "UPDATE Channels SET LastPositionMs = @Lp, IsWatched = CASE WHEN @Lp > 0 THEN 1 ELSE IsWatched END WHERE Id = @Id";
                 cmd.Parameters.AddWithValue("@Lp", safePos);
@@ -1092,6 +1112,7 @@ namespace StreamMesh.Core.Database.Repositories
                 {
                     using var connection = new SqliteConnection(_connectionString);
                     await connection.OpenAsync().ConfigureAwait(false);
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                     using var cmd = connection.CreateCommand();
                     cmd.CommandText = @"
                         DELETE FROM Channels
@@ -1177,6 +1198,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync();
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
 
                     using (var cmd = connection.CreateCommand())
                     {
@@ -1241,6 +1263,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync();
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
 
                     using (var cmd = connection.CreateCommand())
                     {
@@ -1301,6 +1324,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync();
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                     var cmd = connection.CreateCommand();
                     cmd.CommandText = "SELECT COUNT(*) FROM Channels WHERE (Url LIKE @Host OR PlaylistUrl LIKE @Host) AND (Url LIKE @User OR PlaylistUrl LIKE @User)";
                     cmd.Parameters.AddWithValue("@Host", $"%{hostWithPort}%");
@@ -1324,6 +1348,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync();
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                     var cmd = connection.CreateCommand();
                     cmd.CommandText = $"SELECT {FullChannelSelectColumns} FROM Channels WHERE (Url LIKE @Host OR PlaylistUrl LIKE @Host) AND (Url LIKE @User OR PlaylistUrl LIKE @User)";
                     cmd.Parameters.AddWithValue("@Host", $"%{hostWithPort}%");
@@ -1433,6 +1458,7 @@ namespace StreamMesh.Core.Database.Repositories
             {
                 using var connection = new SqliteConnection(_connectionString);
                 await connection.OpenAsync().ConfigureAwait(false);
+                await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                 using var tx = connection.BeginTransaction();
 
                 var allTargetIds = updateList.Select(c => c.Id)
@@ -1611,6 +1637,7 @@ namespace StreamMesh.Core.Database.Repositories
             {
                 using var connection = new SqliteConnection(_connectionString);
                 await connection.OpenAsync().ConfigureAwait(false);
+                await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
 
                 string latestBatchId = "";
                 using (var findCmd = connection.CreateCommand())
@@ -1764,6 +1791,7 @@ namespace StreamMesh.Core.Database.Repositories
             {
                 using var connection = new SqliteConnection(_connectionString);
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 using var cmd = connection.CreateCommand();
                 cmd.CommandText = "SELECT COUNT(*) FROM ChannelClassificationBackups";
                 return Convert.ToInt32(cmd.ExecuteScalar()) > 0;

@@ -18,6 +18,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 using var trans = connection.BeginTransaction();
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = "INSERT OR REPLACE INTO LogoIndex (Key, FileName) VALUES (@k, @f)";
@@ -36,6 +37,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     connection.Open();
+                    DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                     var cmd = connection.CreateCommand();
                     cmd.CommandText = "SELECT Key, FileName FROM LogoIndex";
                     using var reader = cmd.ExecuteReader();
@@ -59,6 +61,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = "SELECT FileName FROM LogoIndex WHERE Key = @k";
                 cmd.Parameters.AddWithValue("@k", key);
@@ -72,6 +75,7 @@ namespace StreamMesh.Core.Database.Repositories
 
             using var connection = new SqliteConnection(_connectionString);
             connection.Open();
+            DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
             using var trans = connection.BeginTransaction();
 
             using (var clearCmd = connection.CreateCommand())
@@ -129,6 +133,7 @@ namespace StreamMesh.Core.Database.Repositories
             {
                 using var connection = new SqliteConnection(_connectionString);
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 using var cmd = connection.CreateCommand();
                 cmd.CommandText = "SELECT ChannelId, Name, AltNames, CountryCode, Languages, Category, Network, LogoUrl, IsRadio, IsNsfw, NormalizedKeys FROM IptvOrgChannels";
                 using var reader = cmd.ExecuteReader();
@@ -160,6 +165,7 @@ namespace StreamMesh.Core.Database.Repositories
             {
                 using var connection = new SqliteConnection(_connectionString);
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 using var cmd = connection.CreateCommand();
                 cmd.CommandText = "SELECT COUNT(*) FROM IptvOrgChannels";
                 return Convert.ToInt32(cmd.ExecuteScalar());

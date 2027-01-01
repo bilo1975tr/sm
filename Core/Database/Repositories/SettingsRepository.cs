@@ -28,6 +28,7 @@ namespace StreamMesh.Core.Database.Repositories
             {
                 using var connection = new SqliteConnection(_connectionString);
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 using var cmd = connection.CreateCommand();
                 cmd.CommandText = "SELECT Value FROM AppSettings WHERE Key=@k";
                 cmd.Parameters.AddWithValue("@k", key);
@@ -60,6 +61,7 @@ namespace StreamMesh.Core.Database.Repositories
                 {
                     using var connection = new SqliteConnection(_connectionString);
                     connection.Open();
+                    DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                     using var cmd = connection.CreateCommand();
                     cmd.CommandText = "INSERT INTO AppSettings (Key, Value) VALUES (@k, @v) ON CONFLICT(Key) DO UPDATE SET Value=excluded.Value";
                     cmd.Parameters.AddWithValue("@k", key);

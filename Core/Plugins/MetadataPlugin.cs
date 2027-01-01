@@ -31,7 +31,7 @@ namespace StreamMesh.Core.Plugins
             AddSetting("AutoEnrichOnImport", "Yeni İçerik Eklendiğinde Otomatik Zenginleştir", "true", PluginSettingType.Boolean, "M3U veya Xtream listeleri yüklenirken arka planda meta verileri doldurur.");
             AddSetting("DailyQueryLimit", "Günlük Maksimum Sorgu Limiti", "1000", PluginSettingType.Number, "Açık kaynak servislerin aşırı yüklenmesini önlemek için günlük güvenlik sınırı.");
             AddSetting("EnableDiskCache", "Kanal Logolarını Diskte Önbelleğe Al", "true", PluginSettingType.Boolean, "Her açılışta internetten tekrar indirmek yerine disk önbelleğinden anında yükler.");
-            AddSetting("AutoSearchMissingLogos", "Logosu Eksik Kanalları Otomatik Ara", "true", PluginSettingType.Boolean, "Logosu bulunmayan TV kanalları için GitHub ve Wikimedia kaynaklarından logo arar.");
+            AddSetting("AutoSearchMissingLogos", "Logosu Eksik Kanalları Otomatik Ara", "false", PluginSettingType.Boolean, "Logosu bulunmayan TV kanalları için GitHub ve Wikimedia kaynaklarından logo arar.");
             AddSetting("FallbackMonogram", "Logo Bulunamazsa Renkli Monogram Üret", "true", PluginSettingType.Boolean, "Logosuz kanallara şık baş harf kartı oluşturur.");
         }
 

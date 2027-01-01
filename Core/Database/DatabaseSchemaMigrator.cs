@@ -13,20 +13,36 @@ namespace StreamMesh.Core.Database
     /// </summary>
     public static class DatabaseSchemaMigrator
     {
+        public const string ConnectionPragmasSql = @"
+            PRAGMA synchronous = NORMAL;
+            PRAGMA busy_timeout = 5000;
+            PRAGMA cache_size = -32000;
+            PRAGMA mmap_size = 268435456;
+            PRAGMA temp_store = MEMORY;
+        ";
+
+        public static void ApplyConnectionPragmas(SqliteConnection connection)
+        {
+            using var pragmaCmd = connection.CreateCommand();
+            pragmaCmd.CommandText = ConnectionPragmasSql;
+            pragmaCmd.ExecuteNonQuery();
+        }
+
+        public static async Task ApplyConnectionPragmasAsync(SqliteConnection connection)
+        {
+            using var pragmaCmd = connection.CreateCommand();
+            pragmaCmd.CommandText = ConnectionPragmasSql;
+            await pragmaCmd.ExecuteNonQueryAsync().ConfigureAwait(false);
+        }
+
         public static async Task InitializeSchemaAsync(SqliteConnection connection)
         {
-            using (var pragmaCmd = connection.CreateCommand())
+            using (var walCmd = connection.CreateCommand())
             {
-                pragmaCmd.CommandText = @"
-                    PRAGMA journal_mode = WAL;
-                    PRAGMA synchronous = NORMAL;
-                    PRAGMA busy_timeout = 5000;
-                    PRAGMA cache_size = -32000;
-                    PRAGMA mmap_size = 268435456;
-                    PRAGMA temp_store = MEMORY;
-                ";
-                await pragmaCmd.ExecuteNonQueryAsync().ConfigureAwait(false);
+                walCmd.CommandText = "PRAGMA journal_mode = WAL;";
+                await walCmd.ExecuteNonQueryAsync().ConfigureAwait(false);
             }
+            await ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
 
             var command = connection.CreateCommand();
             command.CommandText = @"

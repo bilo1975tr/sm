@@ -24,6 +24,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 await connection.OpenAsync();
+                await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = "SELECT ImdbId, Title, PosterUrl, BackdropUrl, Overview, [Cast], Director, TrailerUrl, ReleaseDate, VoteAverage, MediaType FROM MetadataPool WHERE SearchQuery = @q";
                 cmd.Parameters.AddWithValue("@q", query.ToLowerInvariant());
@@ -51,6 +52,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync();
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                     using var transaction = connection.BeginTransaction();
                     foreach (var item in results)
                     {

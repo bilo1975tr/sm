@@ -436,12 +436,12 @@ namespace StreamMesh.Core.Media
                 bool fetched = false;
                 for (int attempt = 1; attempt <= 2; attempt++)
                 {
-                    int timeoutSec = isAceManifest
-                        ? (attempt == 1 ? 18 : 24)
-                        : (attempt == 1 ? 8 : 12);
+                    int timeoutMs = isAceManifest
+                        ? (attempt == 1 ? 12000 : 16000)
+                        : (attempt == 1 ? 3500 : 4500);
                     try
                     {
-                        using var ctsCheck = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSec));
+                        using var ctsCheck = new CancellationTokenSource(TimeSpan.FromMilliseconds(timeoutMs));
                         using var request = new HttpRequestMessage(HttpMethod.Get, targetUrl);
                         ApplyRequestHeaders(request, session);
                         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ctsCheck.Token).ConfigureAwait(false);

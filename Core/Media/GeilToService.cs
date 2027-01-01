@@ -140,6 +140,8 @@ namespace StreamMesh.Core.Media
         private readonly SemaphoreSlim _liveCacheLock = new(1, 1);
         private List<Channel> _cachedLiveChannels = new();
         private DateTime _liveCacheExpiresAt = DateTime.MinValue;
+        private string? _lastHealthyMirror;
+        private DateTime _lastHealthyMirrorUntilUtc = DateTime.MinValue;
 
         private readonly ConcurrentDictionary<string, (List<GeilVodSourceItem> Items, DateTime ExpiresAt)> _vodSourcesCache = new(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, (List<GeilSubtitleItem> Items, DateTime ExpiresAt)> _subtitleCache = new(StringComparer.OrdinalIgnoreCase);
@@ -382,9 +384,16 @@ namespace StreamMesh.Core.Media
             return p?.GetBool("IncludeInGlobalSearch", true) ?? true;
         }
 
-        private async Task<(string Body, string Mirror)> GetJsonFromMirrorsAsync(string relativePath, CancellationToken ct, int timeoutSec = 15)
+        private async Task<(string Body, string Mirror)> GetJsonFromMirrorsAsync(string relativePath, CancellationToken ct, int timeoutSec = 4)
         {
             var mirrors = GetMirrors();
+            string? cached = _lastHealthyMirror;
+            if (!string.IsNullOrEmpty(cached) && DateTime.UtcNow < _lastHealthyMirrorUntilUtc &&
+                mirrors.RemoveAll(m => string.Equals(m, cached, StringComparison.OrdinalIgnoreCase)) > 0)
+            {
+                mirrors.Insert(0, cached);
+            }
+
             Exception? lastEx = null;
             string rel = relativePath.StartsWith("/") ? relativePath : "/" + relativePath;
 
@@ -405,13 +414,19 @@ namespace StreamMesh.Core.Media
                     using var resp = await MediaHttpClient.Client.SendAsync(req, cts.Token).ConfigureAwait(false);
                     if (!resp.IsSuccessStatusCode)
                     {
+                        if (string.Equals(_lastHealthyMirror, mirror, StringComparison.OrdinalIgnoreCase))
+                            _lastHealthyMirror = null;
                         lastEx = new HttpRequestException($"HTTP {(int)resp.StatusCode} ({mirror})");
                         continue;
                     }
 
                     string body = await resp.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
                     if (!string.IsNullOrWhiteSpace(body))
+                    {
+                        _lastHealthyMirror = mirror;
+                        _lastHealthyMirrorUntilUtc = DateTime.UtcNow.AddSeconds(60);
                         return (body, mirror);
+                    }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -419,6 +434,8 @@ namespace StreamMesh.Core.Media
                 }
                 catch (Exception ex)
                 {
+                    if (string.Equals(_lastHealthyMirror, mirror, StringComparison.OrdinalIgnoreCase))
+                        _lastHealthyMirror = null;
                     lastEx = ex;
                     LogService.LogWarning($"[GeilToService] Mirror failed ({url}): {ex.Message}");
                 }
@@ -492,7 +509,7 @@ namespace StreamMesh.Core.Media
                     ? $"Canlı TV taranıyor (Sayfa {page}, eşleşen: {result.Count:N0})..."
                     : $"Canlı TV kataloğu alınıyor (Sayfa {page}, {result.Count:N0} kanal)...");
 
-                var (json, mirror) = await GetJsonFromMirrorsAsync(rel, ct, 18).ConfigureAwait(false);
+                var (json, mirror) = await GetJsonFromMirrorsAsync(rel, ct, 8).ConfigureAwait(false);
                 mirrorUsed = mirror;
 
                 var root = JObject.Parse(json);
@@ -1052,7 +1069,7 @@ namespace StreamMesh.Core.Media
             var result = new List<GeilVodSourceItem>();
             try
             {
-                var (json, _) = await GetJsonFromMirrorsAsync(rel, ct, 15).ConfigureAwait(false);
+                var (json, _) = await GetJsonFromMirrorsAsync(rel, ct, 5).ConfigureAwait(false);
                 var root = JObject.Parse(json);
                 var arr = root["sources"] as JArray;
                 if (arr != null)
@@ -1274,7 +1291,7 @@ namespace StreamMesh.Core.Media
             var list = new List<GeilSubtitleItem>();
             try
             {
-                var (json, mirror) = await GetJsonFromMirrorsAsync(rel, ct, 12).ConfigureAwait(false);
+                var (json, mirror) = await GetJsonFromMirrorsAsync(rel, ct, 4).ConfigureAwait(false);
                 var root = JObject.Parse(json);
                 if (root["subtitles"] is JArray subs)
                 {
@@ -1891,7 +1908,7 @@ namespace StreamMesh.Core.Media
                         ? $"/live/catalog/live/channels.json?search={Uri.EscapeDataString(query)}"
                         : $"/live/catalog/live/channels.json?search={Uri.EscapeDataString(query)}&cursor={Uri.EscapeDataString(cursor)}";
 
-                    var (json, _) = await GetJsonFromMirrorsAsync(rel, ct, 12).ConfigureAwait(false);
+                    var (json, _) = await GetJsonFromMirrorsAsync(rel, ct, 4).ConfigureAwait(false);
                     var root = JObject.Parse(json);
                     if (root["items"] is not JArray items || items.Count == 0)
                         break;

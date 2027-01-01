@@ -97,8 +97,9 @@ namespace StreamMesh.UI.Views
     {
         public Channel Channel { get; init; } = null!;
         public string GroupName { get; init; } = "Genel";
-        public bool HasEpgPrograms { get; init; }
-        public List<EpgProgram>? Programs { get; init; }
+        public bool HasEpgPrograms { get; set; }
+        public bool ProgramsResolved { get; set; }
+        public List<EpgProgram>? Programs { get; set; }
     }
 
     public partial class EpgGuideView : System.Windows.Controls.UserControl
@@ -124,6 +125,9 @@ namespace StreamMesh.UI.Views
         private List<string> _cachedGroups = new();
         private List<EpgChannelEntry> _allEntries = new();
         private List<EpgChannelEntry> _filteredEntries = new();
+        private List<EpgProgram> _cachedPrograms = new();
+        private Dictionary<string, List<EpgProgram>> _byChannelIndex = new(StringComparer.OrdinalIgnoreCase);
+        private Dictionary<string, List<EpgProgram>> _byNormKeyIndex = new(StringComparer.OrdinalIgnoreCase);
 
         public EpgGuideView()
         {
@@ -141,14 +145,20 @@ namespace StreamMesh.UI.Views
                 ApplyFilters();
             };
 
-            DatabaseEngine.OnDatabaseUpdated += OnExternalDatabaseUpdated;
-
             this.Loaded += async (s, e) =>
             {
+                DatabaseEngine.OnDatabaseUpdated -= OnExternalDatabaseUpdated;
+                DatabaseEngine.OnDatabaseUpdated += OnExternalDatabaseUpdated;
                 if (!_hasLoadedOnce || _channelsDirty || _programsDirty)
                 {
                     await EnsureLoadedAsync();
                 }
+            };
+
+            this.Unloaded += (s, e) =>
+            {
+                DatabaseEngine.OnDatabaseUpdated -= OnExternalDatabaseUpdated;
+                _searchDebounceTimer.Stop();
             };
         }
 
@@ -260,16 +270,23 @@ namespace StreamMesh.UI.Views
                     if (version != _loadVersion) return;
                 }
 
-                // Match channels to programs off the UI thread, keeping only lightweight entries (no tiles created yet)
+                // Fast O(1) dictionary pre-screen off the UI thread; full MatchChannelPrograms runs lazily only for the 48 visible rows per page
                 List<EpgChannelEntry> builtEntries;
+                Dictionary<string, List<EpgProgram>> nextByChannel = _byChannelIndex;
+                Dictionary<string, List<EpgProgram>> nextByNormKey = _byNormKeyIndex;
+                List<EpgProgram> nextPrograms = _cachedPrograms;
+
                 if (needChannels || needPrograms || _allEntries.Count == 0)
                 {
                     var channelsForBuild = liveChannels;
-                    var programsForBuild = programs ?? new List<EpgProgram>();
+                    var programsForBuild = needPrograms ? (programs ?? new List<EpgProgram>()) : _cachedPrograms;
+                    bool rebuildIndex = needPrograms || (_byChannelIndex.Count == 0 && programsForBuild.Count > 0);
 
-                    builtEntries = await Task.Run(() =>
+                    var (orderedEntries, builtByChannel, builtByNormKey) = await Task.Run(() =>
                     {
-                        var (byChannel, byNormKey) = EpgService.BuildProgramIndex(programsForBuild);
+                        var byChannel = rebuildIndex
+                            ? EpgService.BuildProgramIndex(programsForBuild)
+                            : (ByChannel: _byChannelIndex, ByNormKey: _byNormKeyIndex);
                         bool hasAnyPrograms = programsForBuild.Count > 0;
 
                         var epgFavs = new List<EpgChannelEntry>();
@@ -281,35 +298,18 @@ namespace StreamMesh.UI.Views
                         {
                             var ch = channelsForBuild[i];
                             string groupName = string.IsNullOrWhiteSpace(ch.GroupTitle) ? "Genel" : ch.GroupTitle.Trim();
-
-                            List<EpgProgram>? matchedInWindow = null;
-                            if (hasAnyPrograms)
-                            {
-                                var matched = EpgService.MatchChannelPrograms(ch, byChannel, byNormKey);
-                                if (matched.Count > 0)
-                                {
-                                    var distinct = matched
-                                        .Where(p => p.EndTime > start && p.StartTime < end)
-                                        .OrderBy(p => p.StartTime)
-                                        .GroupBy(p => p.StartTime)
-                                        .Select(g => g.First())
-                                        .ToList();
-                                    if (distinct.Count > 0)
-                                    {
-                                        matchedInWindow = distinct;
-                                    }
-                                }
-                            }
+                            bool likelyHasEpg = hasAnyPrograms && HasQuickEpgMatch(ch, byChannel.ByChannel);
 
                             var entry = new EpgChannelEntry
                             {
                                 Channel = ch,
                                 GroupName = groupName,
-                                HasEpgPrograms = matchedInWindow != null,
-                                Programs = matchedInWindow
+                                HasEpgPrograms = likelyHasEpg,
+                                ProgramsResolved = !hasAnyPrograms,
+                                Programs = null
                             };
 
-                            if (entry.HasEpgPrograms)
+                            if (likelyHasEpg)
                             {
                                 if (ch.IsFavorite) epgFavs.Add(entry);
                                 else epgOthers.Add(entry);
@@ -326,10 +326,14 @@ namespace StreamMesh.UI.Views
                         ordered.AddRange(epgOthers);
                         ordered.AddRange(fallbackFavs);
                         ordered.AddRange(fallbackOthers);
-                        return ordered;
+                        return (ordered, byChannel.ByChannel, byChannel.ByNormKey);
                     });
 
                     if (version != _loadVersion) return;
+                    builtEntries = orderedEntries;
+                    nextByChannel = builtByChannel;
+                    nextByNormKey = builtByNormKey;
+                    nextPrograms = programsForBuild;
                 }
                 else
                 {
@@ -338,6 +342,9 @@ namespace StreamMesh.UI.Views
 
                 _cachedTvChannels = liveChannels;
                 _cachedGroups = groups;
+                _cachedPrograms = nextPrograms;
+                _byChannelIndex = nextByChannel;
+                _byNormKeyIndex = nextByNormKey;
                 _allEntries = builtEntries;
                 _channelsDirty = false;
                 _programsDirty = false;
@@ -394,6 +401,65 @@ namespace StreamMesh.UI.Views
             _suppressGroupChanged = false;
         }
 
+        private static bool HasQuickEpgMatch(Channel ch, Dictionary<string, List<EpgProgram>> byChannel)
+        {
+            if (byChannel.Count == 0 || ch == null) return false;
+            if (!string.IsNullOrWhiteSpace(ch.EpgId))
+            {
+                if (ch.EpgId.IndexOf(',') >= 0)
+                {
+                    var parts = ch.EpgId.Split(',', StringSplitOptions.RemoveEmptyEntries);
+                    for (int i = 0; i < parts.Length; i++)
+                    {
+                        string id = parts[i].Trim();
+                        if (id.Length > 0 && byChannel.ContainsKey(id)) return true;
+                    }
+                }
+                else if (byChannel.ContainsKey(ch.EpgId.Trim()))
+                {
+                    return true;
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(ch.PrimaryName) && byChannel.ContainsKey(ch.PrimaryName.Trim()))
+                return true;
+            if (!string.IsNullOrWhiteSpace(ch.Name) && byChannel.ContainsKey(ch.Name.Trim()))
+                return true;
+            return false;
+        }
+
+        private void EnsureEntryProgramsResolved(EpgChannelEntry entry, DateTime start, DateTime end)
+        {
+            if (entry.ProgramsResolved) return;
+            entry.ProgramsResolved = true;
+
+            if (_byChannelIndex.Count == 0 && _byNormKeyIndex.Count == 0)
+            {
+                entry.Programs = null;
+                entry.HasEpgPrograms = false;
+                return;
+            }
+
+            var matched = EpgService.MatchChannelPrograms(entry.Channel, _byChannelIndex, _byNormKeyIndex);
+            if (matched.Count > 0)
+            {
+                var distinct = matched
+                    .Where(p => p.EndTime > start && p.StartTime < end)
+                    .OrderBy(p => p.StartTime)
+                    .GroupBy(p => p.StartTime)
+                    .Select(g => g.First())
+                    .ToList();
+                if (distinct.Count > 0)
+                {
+                    entry.Programs = distinct;
+                    entry.HasEpgPrograms = true;
+                    return;
+                }
+            }
+
+            entry.Programs = null;
+            entry.HasEpgPrograms = false;
+        }
+
         private void ApplyFilters()
         {
             if (EpgRowsList == null) return;
@@ -409,6 +475,26 @@ namespace StreamMesh.UI.Views
             }
             else
             {
+                HashSet<string>? matchingProgramChannelNames = null;
+                if (hasQuery && _cachedPrograms.Count > 0)
+                {
+                    matchingProgramChannelNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    for (int p = 0; p < _cachedPrograms.Count; p++)
+                    {
+                        var prog = _cachedPrograms[p];
+                        if (prog.Title?.Contains(q, StringComparison.OrdinalIgnoreCase) == true &&
+                            !string.IsNullOrWhiteSpace(prog.ChannelName))
+                        {
+                            var names = EpgService.SplitEpgNames(prog.ChannelName);
+                            for (int n = 0; n < names.Length; n++)
+                            {
+                                string nm = names[n].Trim();
+                                if (nm.Length > 0) matchingProgramChannelNames.Add(nm);
+                            }
+                        }
+                    }
+                }
+
                 var matched = new List<EpgChannelEntry>();
                 for (int i = 0; i < _allEntries.Count; i++)
                 {
@@ -431,6 +517,16 @@ namespace StreamMesh.UI.Views
                                         progMatch = true;
                                         break;
                                     }
+                                }
+                            }
+                            else if (matchingProgramChannelNames != null && matchingProgramChannelNames.Count > 0)
+                            {
+                                var ch = entry.Channel;
+                                if ((!string.IsNullOrWhiteSpace(ch.EpgId) && matchingProgramChannelNames.Contains(ch.EpgId.Trim())) ||
+                                    (!string.IsNullOrWhiteSpace(ch.PrimaryName) && matchingProgramChannelNames.Contains(ch.PrimaryName.Trim())) ||
+                                    (!string.IsNullOrWhiteSpace(ch.Name) && matchingProgramChannelNames.Contains(ch.Name.Trim())))
+                                {
+                                    progMatch = true;
                                 }
                             }
                             if (!progMatch) continue;
@@ -501,6 +597,7 @@ namespace StreamMesh.UI.Views
             for (int i = 0; i < take; i++)
             {
                 var entry = _filteredEntries[skip + i];
+                EnsureEntryProgramsResolved(entry, start, end);
                 var ch = entry.Channel;
                 var tiles = new List<EpgGuideProgramTile>();
 

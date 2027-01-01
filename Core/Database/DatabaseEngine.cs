@@ -616,6 +616,7 @@ namespace StreamMesh.Core.Database
                 {
                     using var conn = new SqliteConnection(ConnectionString);
                     await conn.OpenAsync().ConfigureAwait(false);
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(conn).ConfigureAwait(false);
                     using var cmd = conn.CreateCommand();
                     cmd.CommandText = @"
                     UPDATE Channels
@@ -703,6 +704,7 @@ namespace StreamMesh.Core.Database
             {
                 using var connection = new SqliteConnection(ConnectionString);
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 using var cmd = connection.CreateCommand();
                 cmd.CommandText = sql;
                 cmd.ExecuteNonQuery();
@@ -721,6 +723,7 @@ namespace StreamMesh.Core.Database
             {
                 using var connection = new SqliteConnection(ConnectionString);
                 await connection.OpenAsync().ConfigureAwait(false);
+                await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                 using var cmd = connection.CreateCommand();
                 cmd.CommandText = sql;
                 await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);

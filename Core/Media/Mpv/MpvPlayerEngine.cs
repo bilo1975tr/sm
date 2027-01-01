@@ -204,6 +204,8 @@ namespace StreamMesh.Core.Media.Mpv
                 MpvNative.mpv_set_option_string(ctx, "demuxer-readahead-secs", "15");
                 MpvNative.mpv_set_option_string(ctx, "demuxer-lavf-o", "fflags=+discardcorrupt");
                 MpvNative.mpv_set_option_string(ctx, "deinterlace", "auto");
+                MpvNative.mpv_set_option_string(ctx, "hr-seek", "yes");
+                MpvNative.mpv_set_option_string(ctx, "hr-seek-framedrop", "yes");
             }
 
             MpvNative.mpv_set_option_string(ctx, "network-timeout", "15");

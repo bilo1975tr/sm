@@ -15,6 +15,8 @@ namespace StreamMesh.Core.Media
     public static class StalkerPortalService
     {
         private const string MagUserAgent = "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3";
+        private static readonly TimeSpan TokenCacheTtl = TimeSpan.FromMinutes(60);
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Token, string Endpoint, DateTime ExpiresUtc)> _sessionCache = new(StringComparer.OrdinalIgnoreCase);
 
         public static string NormalizePortalEndpoint(string rawPortalUrl)
         {
@@ -82,12 +84,18 @@ namespace StreamMesh.Core.Media
             }
         }
 
-        public static async Task<(string? token, string endpointUsed)> HandshakeAsync(string portalUrl, string macAddress, CancellationToken ct = default)
+        public static async Task<(string? token, string endpointUsed)> HandshakeAsync(string portalUrl, string macAddress, CancellationToken ct = default, bool forceRefresh = false)
         {
             string primaryEndpoint = NormalizePortalEndpoint(portalUrl);
             if (string.IsNullOrEmpty(primaryEndpoint)) return (null, "");
 
             string mac = NormalizeMac(macAddress);
+            string cacheKey = $"{primaryEndpoint}|{mac}";
+            if (!forceRefresh && _sessionCache.TryGetValue(cacheKey, out var cached) && DateTime.UtcNow < cached.ExpiresUtc)
+            {
+                return (cached.Token, cached.Endpoint);
+            }
+
             var candidates = new List<string> { primaryEndpoint };
             if (primaryEndpoint.EndsWith("/portal.php", StringComparison.OrdinalIgnoreCase))
             {
@@ -106,6 +114,7 @@ namespace StreamMesh.Core.Media
                         // Profile request required by many portals to activate session
                         string profUrl = $"{endpoint}?type=stb&action=get_profile&hd=1&ver=ImageDescription:0.2.18-r14-pub-250;PORTAL%20version:5.5.0&num_banks=2&sn=0000000000000&stb_type=MAG250&client_type=STB&JsHttpRequest=1-xml";
                         _ = await SendStalkerGetAsync(profUrl, mac, token, endpoint, ct).ConfigureAwait(false);
+                        _sessionCache[cacheKey] = (token, endpoint, DateTime.UtcNow.Add(TokenCacheTtl));
                         return (token, endpoint);
                     }
                 }
@@ -115,6 +124,7 @@ namespace StreamMesh.Core.Media
                 }
             }
 
+            _sessionCache.TryRemove(cacheKey, out _);
             return (null, primaryEndpoint);
         }
 
@@ -248,6 +258,17 @@ namespace StreamMesh.Core.Media
                 string reqUrl = $"{resolvedEndpoint}?type=itv&action=create_link&cmd={Uri.EscapeDataString(cmd)}&series=&forced_storage=undefined&disable_ad=0&download=0&JsHttpRequest=1-xml";
                 var json = await SendStalkerGetAsync(reqUrl, mac, token, resolvedEndpoint, ct).ConfigureAwait(false);
                 string? finalCmd = json?["js"]?["cmd"]?.ToString()?.Trim();
+                if (string.IsNullOrWhiteSpace(finalCmd))
+                {
+                    // Cached token may have been invalidated server-side; refresh once
+                    (token, resolvedEndpoint) = await HandshakeAsync(endpoint, mac, ct, forceRefresh: true).ConfigureAwait(false);
+                    if (!string.IsNullOrWhiteSpace(token))
+                    {
+                        reqUrl = $"{resolvedEndpoint}?type=itv&action=create_link&cmd={Uri.EscapeDataString(cmd)}&series=&forced_storage=undefined&disable_ad=0&download=0&JsHttpRequest=1-xml";
+                        json = await SendStalkerGetAsync(reqUrl, mac, token, resolvedEndpoint, ct).ConfigureAwait(false);
+                        finalCmd = json?["js"]?["cmd"]?.ToString()?.Trim();
+                    }
+                }
                 if (string.IsNullOrWhiteSpace(finalCmd)) return cleanCmd;
 
                 if (finalCmd.StartsWith("ffmpeg ", StringComparison.OrdinalIgnoreCase)) finalCmd = finalCmd.Substring(7).Trim();

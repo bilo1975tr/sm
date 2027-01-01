@@ -53,6 +53,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync();
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                     using var transaction = connection.BeginTransaction();
                     var cmd = connection.CreateCommand();
                     cmd.Transaction = transaction;
@@ -88,11 +89,22 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync();
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                     var cmd = connection.CreateCommand();
                     string limit = FormatDbUtc(DateTime.UtcNow.AddDays(-daysBack));
                     cmd.CommandText = "DELETE FROM EpgPrograms WHERE EndTime < @limit";
                     cmd.Parameters.AddWithValue("@limit", limit);
                     int count = await cmd.ExecuteNonQueryAsync();
+
+                    using (var orphanCmd = connection.CreateCommand())
+                    {
+                        orphanCmd.CommandText = "DELETE FROM EpgChannels WHERE SourceUrl IS NOT NULL AND SourceUrl != '' AND SourceUrl NOT IN (SELECT Url FROM EpgSources)";
+                        int orphanCount = await orphanCmd.ExecuteNonQueryAsync();
+                        if (orphanCount > 0)
+                        {
+                            LogService.LogInfo($"EpgRepository: {orphanCount} orphan EpgChannels cleaned.");
+                        }
+                    }
 
                     if (count > 5000)
                     {
@@ -116,6 +128,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync();
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                     var cmd = connection.CreateCommand();
                     cmd.CommandText = "DELETE FROM EpgPrograms WHERE SourceUrl = @url; DELETE FROM EpgChannels WHERE SourceUrl = @url;";
                     cmd.Parameters.AddWithValue("@url", url);
@@ -134,6 +147,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync();
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                     using var transaction = connection.BeginTransaction();
                     using var cmd = connection.CreateCommand();
                     cmd.Transaction = transaction;
@@ -160,6 +174,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync();
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                     using var transaction = connection.BeginTransaction();
                     var cmd = connection.CreateCommand();
                     cmd.Transaction = transaction;
@@ -190,6 +205,7 @@ namespace StreamMesh.Core.Database.Repositories
             {
                 using var connection = new SqliteConnection(_connectionString);
                 await connection.OpenAsync().ConfigureAwait(false);
+                await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = "SELECT EpgId, Name, LogoUrl FROM EpgChannels WHERE LogoUrl IS NOT NULL AND trim(LogoUrl) != ''";
                 using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
@@ -218,6 +234,7 @@ namespace StreamMesh.Core.Database.Repositories
             {
                 using var connection = new SqliteConnection(_connectionString);
                 await connection.OpenAsync().ConfigureAwait(false);
+                await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                 using var cmd = connection.CreateCommand();
                 cmd.CommandText = "SELECT EpgId, Name FROM EpgChannels WHERE EpgId IS NOT NULL AND trim(EpgId) != ''";
                 using var reader = await cmd.ExecuteReaderAsync().ConfigureAwait(false);
@@ -243,6 +260,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync();
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                     string rawQuery = (query ?? "").Trim();
 
                     var cmd = connection.CreateCommand();
@@ -341,6 +359,7 @@ namespace StreamMesh.Core.Database.Repositories
                 using (var connection = new SqliteConnection(_connectionString))
                 {
                     await connection.OpenAsync();
+                    await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                     var cmd = connection.CreateCommand();
                     cmd.CommandText = "SELECT COUNT(*) FROM EpgPrograms";
                     var val = await cmd.ExecuteScalarAsync();
@@ -375,6 +394,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 await connection.OpenAsync();
+                await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                 var shifts = GetSourceTimeShifts(connection);
                 var cmd = connection.CreateCommand();
                 var nowUtc = DateTime.UtcNow;
@@ -412,6 +432,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 await connection.OpenAsync().ConfigureAwait(false);
+                await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                 var shifts = GetSourceTimeShifts(connection);
                 var cmd = connection.CreateCommand();
                 int minShift = shifts.Count > 0 ? Math.Clamp(shifts.Values.Min(), -14, 14) : 0;
@@ -460,6 +481,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 await connection.OpenAsync();
+                await DatabaseSchemaMigrator.ApplyConnectionPragmasAsync(connection).ConfigureAwait(false);
                 var shifts = GetSourceTimeShifts(connection);
                 var nowUtc = DateTime.UtcNow;
                 var startWin = FormatDbUtc(nowUtc.AddHours(-18));
@@ -511,6 +533,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = "SELECT Url, Status, ChannelCount, ProgramCount, LastUpdated, TimeShiftHours, ErrorMessage FROM EpgSources ORDER BY AddedDate DESC";
                 using var reader = cmd.ExecuteReader();
@@ -540,6 +563,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = "UPDATE EpgSources SET Status = @Status, ChannelCount = @ChannelCount, ProgramCount = @ProgramCount, LastUpdated = @LastUpdated, ErrorMessage = @ErrorMessage WHERE Url = @Url";
                 cmd.Parameters.AddWithValue("@Url", url);
@@ -557,6 +581,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = "UPDATE EpgSources SET TimeShiftHours = @Shift WHERE Url = @Url";
                 cmd.Parameters.AddWithValue("@Url", url);
@@ -571,6 +596,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = "SELECT TimeShiftHours FROM EpgSources WHERE Url = @Url";
                 cmd.Parameters.AddWithValue("@Url", sourceUrl);
@@ -585,6 +611,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = "SELECT Url FROM EpgSources ORDER BY AddedDate DESC";
                 using var reader = cmd.ExecuteReader();
@@ -598,6 +625,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = "INSERT OR IGNORE INTO EpgSources (Url, AddedDate, Status) VALUES (@Url, @Date, 'Bekliyor')";
                 cmd.Parameters.AddWithValue("@Url", url); cmd.Parameters.AddWithValue("@Date", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
@@ -610,6 +638,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = "DELETE FROM EpgSources WHERE Url = @Url; DELETE FROM EpgPrograms WHERE SourceUrl = @Url; DELETE FROM EpgChannels WHERE SourceUrl = @Url;";
                 cmd.Parameters.AddWithValue("@Url", url); cmd.ExecuteNonQuery();

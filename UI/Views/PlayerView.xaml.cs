@@ -75,6 +75,12 @@ namespace StreamMesh.UI.Views
         private bool _userPaused;
         private DateTime _livePauseStartedUtc = DateTime.MinValue;
         private long _accumulatedLiveLagMs;
+        private DispatcherTimer? _hlsSeekDebounceTimer;
+        private long _pendingHlsSeekTargetMs;
+        private string? _pendingHlsSeekSourceUrl;
+        private DispatcherTimer? _directSeekDebounceTimer;
+        private long _pendingDirectSeekTargetMs = -1;
+        private bool _pendingDirectSeekResume;
 
         private HlsSessionInfo? _activeProxySession;
         private CancellationTokenSource? _loadCts;
@@ -895,6 +901,94 @@ namespace StreamMesh.UI.Views
             _timeshiftPlayAnchorUtc = DateTime.MinValue;
             _timeshiftAccumulatedPlayMs = 0;
             _effectivePositionMs = 0;
+            CancelPendingSeeks();
+        }
+
+        private void CancelPendingSeeks()
+        {
+            _hlsSeekDebounceTimer?.Stop();
+            _pendingHlsSeekSourceUrl = null;
+            _pendingHlsSeekTargetMs = 0;
+            _directSeekDebounceTimer?.Stop();
+            _pendingDirectSeekTargetMs = -1;
+            _pendingDirectSeekResume = false;
+        }
+
+        private void ScheduleHlsProxySeek(string sourceUrl, long targetMs)
+        {
+            _pendingHlsSeekSourceUrl = sourceUrl;
+            _pendingHlsSeekTargetMs = targetMs;
+
+            if (_hlsSeekDebounceTimer == null)
+            {
+                _hlsSeekDebounceTimer = new DispatcherTimer
+                {
+                    Interval = TimeSpan.FromMilliseconds(260)
+                };
+                _hlsSeekDebounceTimer.Tick += (_, _) =>
+                {
+                    _hlsSeekDebounceTimer.Stop();
+                    string? urlToOpen = _pendingHlsSeekSourceUrl;
+                    long seekMs = _pendingHlsSeekTargetMs;
+                    _pendingHlsSeekSourceUrl = null;
+
+                    if (_mpv == null || ViewModel.CurrentChannel == null || string.IsNullOrEmpty(urlToOpen)) return;
+                    if (ViewModel.IsVod(ViewModel.CurrentChannel) || !_isTimeshiftMode) return;
+
+                    try
+                    {
+                        _timeshiftPlayAnchorUtc = DateTime.UtcNow;
+                        _lastSeekTime = DateTime.Now;
+                        string timeshiftUrl = HlsProxyEngine.Instance.GetProxyPlaybackUrl(urlToOpen, (int)(seekMs / 1000));
+                        _mpv.Open(timeshiftUrl);
+                    }
+                    catch (Exception ex)
+                    {
+                        LogService.LogWarning($"[PlayerView] Debounced HLS seek failed: {ex.Message}");
+                    }
+                };
+            }
+
+            _hlsSeekDebounceTimer.Stop();
+            _hlsSeekDebounceTimer.Start();
+        }
+
+        private void ScheduleDirectSeek(long targetMs, bool resumeIfPaused)
+        {
+            _pendingDirectSeekTargetMs = targetMs;
+            _pendingDirectSeekResume = resumeIfPaused;
+
+            if (_directSeekDebounceTimer == null)
+            {
+                _directSeekDebounceTimer = new DispatcherTimer
+                {
+                    Interval = TimeSpan.FromMilliseconds(120)
+                };
+                _directSeekDebounceTimer.Tick += (_, _) =>
+                {
+                    _directSeekDebounceTimer.Stop();
+                    long seekMs = _pendingDirectSeekTargetMs;
+                    bool resume = _pendingDirectSeekResume;
+                    _pendingDirectSeekTargetMs = -1;
+                    _pendingDirectSeekResume = false;
+
+                    if (_mpv == null || ViewModel.CurrentChannel == null || seekMs < 0) return;
+
+                    try
+                    {
+                        _mpv.SeekMs(seekMs);
+                        if (resume && _mpv.Status == MpvPlaybackStatus.Paused) _mpv.Play();
+                        _lastSeekTime = DateTime.Now;
+                    }
+                    catch
+                    {
+                        _effectivePositionMs = _mpv.PositionMs;
+                    }
+                };
+            }
+
+            _directSeekDebounceTimer.Stop();
+            _directSeekDebounceTimer.Start();
         }
 
         public void LoadChannel(Channel channel)
@@ -1830,15 +1924,11 @@ namespace StreamMesh.UI.Views
                 long lengthMs = _mpv.DurationMs;
                 if (lengthMs <= 0) return;
                 targetMs = Math.Clamp(targetMs, 0, lengthMs);
-                try
-                {
-                    _mpv.SeekMs(targetMs);
-                    _lastSeekTime = DateTime.Now;
-                    _effectivePositionMs = targetMs;
-                    RefreshOsdPlaybackState();
-                    ShowOsdTemporary();
-                }
-                catch { _effectivePositionMs = _mpv.PositionMs; }
+                _lastSeekTime = DateTime.Now;
+                _effectivePositionMs = targetMs;
+                ScheduleDirectSeek(targetMs, resumeIfPaused: false);
+                RefreshOsdPlaybackState();
+                ShowOsdTemporary();
                 return;
             }
 
@@ -1868,8 +1958,7 @@ namespace StreamMesh.UI.Views
                 _lastSeekTime = DateTime.Now;
                 _effectivePositionMs = targetMs;
 
-                string timeshiftUrl = HlsProxyEngine.Instance.GetProxyPlaybackUrl(sourceUrl, (int)(targetMs / 1000));
-                _mpv.Open(timeshiftUrl);
+                ScheduleHlsProxySeek(sourceUrl, targetMs);
                 UpdatePlayPauseIcon(true);
                 RefreshOsdPlaybackState();
                 ShowOsdTemporary();
@@ -1906,11 +1995,10 @@ namespace StreamMesh.UI.Views
                     _accumulatedLiveLagMs = Math.Max(0, lengthMs - targetMs);
                 }
 
-                _mpv.SeekMs(targetMs);
-                if (_mpv.Status == MpvPlaybackStatus.Paused) _mpv.Play();
                 UpdatePlayPauseIcon(true);
                 _lastSeekTime = DateTime.Now;
                 _effectivePositionMs = targetMs;
+                ScheduleDirectSeek(targetMs, resumeIfPaused: true);
                 RefreshOsdPlaybackState();
                 ShowOsdTemporary();
             }

@@ -246,7 +246,7 @@ namespace StreamMesh
                 {
                     await Task.Delay(45000).ConfigureAwait(false); // 45s gecikme ile açılış yükünü dağıtır
                     var metaLogoPlugin = StreamMesh.Core.Plugins.PluginManager.Instance.GetPluginById("metadata_enricher") as StreamMesh.Core.Plugins.MetadataPlugin;
-                    if (metaLogoPlugin != null && (!metaLogoPlugin.IsEnabled || !metaLogoPlugin.GetBool("AutoSearchMissingLogos", true)))
+                    if (metaLogoPlugin != null && (!metaLogoPlugin.IsEnabled || !metaLogoPlugin.GetBool("AutoSearchMissingLogos", false)))
                     {
                         LogService.LogInfo("[STARTUP] Meta veri & logo yöneticisi kapalı olduğu için LogoSync atlandı.");
                         return;

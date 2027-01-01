@@ -147,6 +147,7 @@ namespace StreamMesh.Core.Database.Repositories
             {
                 using var connection = new SqliteConnection(_connectionString);
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 EnsureSchema(connection);
 
                 using var cmd = connection.CreateCommand();
@@ -195,6 +196,7 @@ namespace StreamMesh.Core.Database.Repositories
                 {
                     using var connection = new SqliteConnection(_connectionString);
                     connection.Open();
+                    DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                     using var cmd = connection.CreateCommand();
                     cmd.CommandText = "SELECT Id, Name, ServerUrl, Username, Password, Status, ExpiryDate FROM IptvAccounts";
                     using var reader = cmd.ExecuteReader();
@@ -245,6 +247,7 @@ namespace StreamMesh.Core.Database.Repositories
 
                 using var connection = new SqliteConnection(_connectionString);
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 EnsureSchema(connection);
 
                 using var cmd = connection.CreateCommand();
@@ -289,6 +292,7 @@ namespace StreamMesh.Core.Database.Repositories
                 {
                     using var connection = new SqliteConnection(_connectionString);
                     connection.Open();
+                    DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                     using var cmd = connection.CreateCommand();
                     cmd.CommandText = "INSERT INTO IptvAccounts (Id, Name, ServerUrl, Username, Password, Status, ExpiryDate) VALUES (@Id, @N, @U, @Un, @P, @S, @E) ON CONFLICT(Id) DO UPDATE SET Name=@N, ServerUrl=@U, Username=@Un, Password=@P, Status=@S, ExpiryDate=@E";
                     cmd.Parameters.AddWithValue("@Id", acc.Id);
@@ -309,6 +313,7 @@ namespace StreamMesh.Core.Database.Repositories
             using (var connection = new SqliteConnection(_connectionString))
             {
                 connection.Open();
+                DatabaseSchemaMigrator.ApplyConnectionPragmas(connection);
                 var cmd = connection.CreateCommand();
                 cmd.CommandText = "DELETE FROM IptvAccounts WHERE Id = @Id";
                 cmd.Parameters.AddWithValue("@Id", id); cmd.ExecuteNonQuery();
