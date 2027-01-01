@@ -594,7 +594,7 @@ namespace StreamMesh.Core.Database.Repositories
                     {
                         if (!existingMapByUrl.ContainsKey(u)) existingMapByUrl[u] = exCh;
                     }
-                    string clean = ChannelUtils.GetCleanName(exCh.Name);
+                    string clean = ChannelUtils.GetCleanName(exCh.Name ?? "");
                     if (!string.IsNullOrEmpty(clean) && !existingMapByName.ContainsKey(clean))
                     {
                         existingMapByName[clean] = exCh;
@@ -639,14 +639,14 @@ namespace StreamMesh.Core.Database.Repositories
 
                     if (match == null && isVerifiedWebLive)
                     {
-                        string inClean = ChannelUtils.GetCleanName(inCh.Name);
+                        string inClean = ChannelUtils.GetCleanName(inCh.Name ?? "");
                         if (!string.IsNullOrEmpty(inClean))
                         {
                             match = existing.FirstOrDefault(exCh =>
                                 string.Equals(exCh.Category, "TV", StringComparison.OrdinalIgnoreCase) &&
                                 !string.IsNullOrWhiteSpace(exCh.PlaylistUrl) &&
                                 exCh.PlaylistUrl.StartsWith("webstream://", StringComparison.OrdinalIgnoreCase) &&
-                                string.Equals(ChannelUtils.GetCleanName(exCh.Name), inClean, StringComparison.OrdinalIgnoreCase) &&
+                                string.Equals(ChannelUtils.GetCleanName(exCh.Name ?? ""), inClean, StringComparison.OrdinalIgnoreCase) &&
                                 (string.Equals(exCh.PlaylistUrl, inCh.PlaylistUrl, StringComparison.OrdinalIgnoreCase) ||
                                  exCh.PlaylistUrl.StartsWith("webstream://custom_", StringComparison.OrdinalIgnoreCase) ||
                                  (hasBuiltInArtiIncoming && (exCh.GroupTitle ?? "").Contains("artidijitalmedya", StringComparison.OrdinalIgnoreCase))));
