@@ -601,8 +601,21 @@ namespace StreamMesh.Core.Database.Repositories
                 foreach (var inCh in incoming)
                 {
                     Channel? match = null;
-                    if (!string.IsNullOrEmpty(inCh.Id) && existingMapById.TryGetValue(inCh.Id, out match)) { }
-                    else
+                    if (!string.IsNullOrEmpty(inCh.Id) && existingMapById.TryGetValue(inCh.Id, out var idCandidate))
+                    {
+                        if (StreamMesh.Core.Media.ChannelAggregator.AreNamesCompatibleForCleanMerge(idCandidate, inCh))
+                        {
+                            match = idCandidate;
+                        }
+                        else
+                        {
+                            // Eski SHA1 Id çakışması: farklı isimli alakasız kanalların üzerine yazmayı önle
+                            string rawIdentity = (inCh.PrimaryUrl ?? inCh.Url ?? inCh.Name ?? "").Trim().ToLowerInvariant();
+                            byte[] rawHash = System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(rawIdentity));
+                            inCh.Id = Convert.ToHexString(rawHash).ToLowerInvariant();
+                        }
+                    }
+                    if (match == null)
                     {
                         foreach (var u in inCh.GetUrlList())
                         {

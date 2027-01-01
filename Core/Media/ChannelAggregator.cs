@@ -132,7 +132,7 @@ namespace StreamMesh.Core.Media
                    (ch.EpisodeNumber > 0 && candidate.EpisodeNumber > 0 && ch.EpisodeNumber != candidate.EpisodeNumber);
         }
 
-        private static bool AreNamesCompatibleForCleanMerge(Channel existing, Channel incoming)
+        internal static bool AreNamesCompatibleForCleanMerge(Channel existing, Channel incoming)
         {
             var existingKeys = BuildNormalizedNameKeys(existing);
             var incomingKeys = BuildNormalizedNameKeys(incoming);

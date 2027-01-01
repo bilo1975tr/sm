@@ -13,11 +13,11 @@ namespace StreamMesh.Core.Utils
     public static class StreamIdentityHelper
     {
         // Geçici oturum, token, imza ve izleme parametreleri (kara liste).
-        // Bunların dışındaki query parametreleri (stream, url, id, account, file, mac, extension vb.) kimlikte korunur.
+        // Not: "sid" (Shoutcast stream ID) ve düz "token" (bazı HLS proxy'lerinde kanal seçici)
+        // farklı kanalları tek kimlikte çakıştırabildiği için koşulsuz kara listeden çıkarılmıştır.
         private static readonly HashSet<string> EphemeralQueryParams = new(StringComparer.OrdinalIgnoreCase)
         {
             "play_token",
-            "token",
             "sig",
             "signature",
             "st",
@@ -26,7 +26,6 @@ namespace StreamMesh.Core.Utils
             "expires",
             "expire",
             "exp",
-            "sid",
             "listeningsessionid",
             "downloadsessionid",
             "listenerid",
@@ -44,6 +43,13 @@ namespace StreamMesh.Core.Utils
             "hmac",
             "timestamp",
             "cachebuster"
+        };
+
+        // "sid" parametresinin yalnızca oturum kimliği (session id) olduğu bilinen CDN alan adları
+        private static readonly string[] SessionSidHostSuffixes =
+        {
+            ".daioncdn.net",
+            "daioncdn.net"
         };
 
         // Base64/JSON token içinde kanal kimliğini belirleyen alanlar
@@ -94,8 +100,11 @@ namespace StreamMesh.Core.Utils
                 if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                 {
                     var uri = new Uri(trimmed);
-                    string host = uri.Host.ToLowerInvariant();
+                    string rawHost = uri.Host.ToLowerInvariant();
+                    // Varsayılan portları (:80 / :443) yoksay; standart dışı portları (radyo/panel vb.) mutlaka koru
+                    string host = uri.IsDefaultPort ? rawHost : $"{rawHost}:{uri.Port}";
                     string path = uri.AbsolutePath.TrimEnd('/');
+                    bool stripSidForHost = IsSessionSidHost(rawHost);
 
                     // Yalnızca geçici/oturum parametrelerini sil; kanalı ayırt eden query parametrelerini sıralı olarak koru
                     string rawQuery = uri.Query.TrimStart('?');
@@ -117,13 +126,16 @@ namespace StreamMesh.Core.Utils
 
                                 fallbackParams.Add($"{key}={rawVal.ToLowerInvariant()}");
 
-                                if (EphemeralQueryParams.Contains(key))
+                                // Base64/JSON token/auth/sig/session içinde kanal kimliği (örn. channelId) varsa sadece onu koru
+                                if ((key == "token" || EphemeralQueryParams.Contains(key)) &&
+                                    TryExtractJsonIdentityFromBase64(rawVal, out string extractedIdentity))
                                 {
-                                    // Base64/JSON token içinde kanal kimliği (örn. channelId) varsa onu koru
-                                    if (TryExtractJsonIdentityFromBase64(rawVal, out string extractedIdentity))
-                                    {
-                                        keptParams.Add($"{key}={extractedIdentity}");
-                                    }
+                                    keptParams.Add($"{key}={extractedIdentity}");
+                                    continue;
+                                }
+
+                                if (EphemeralQueryParams.Contains(key) || (key == "sid" && stripSidForHost))
+                                {
                                     continue;
                                 }
 
@@ -166,6 +178,20 @@ namespace StreamMesh.Core.Utils
             }
             catch { }
             return url.Trim().ToLowerInvariant();
+        }
+
+        private static bool IsSessionSidHost(string host)
+        {
+            if (string.IsNullOrEmpty(host)) return false;
+            foreach (var suffix in SessionSidHostSuffixes)
+            {
+                if (host.Equals(suffix, StringComparison.OrdinalIgnoreCase) ||
+                    host.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static bool IsGenericProxyOrApiPath(string path)
