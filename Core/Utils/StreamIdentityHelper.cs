@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace StreamMesh.Core.Utils
@@ -43,6 +46,33 @@ namespace StreamMesh.Core.Utils
             "cachebuster"
         };
 
+        // Base64/JSON token içinde kanal kimliğini belirleyen alanlar
+        private static readonly HashSet<string> JsonIdentityKeys = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "channelid",
+            "channel_id",
+            "streamid",
+            "stream_id",
+            "stream",
+            "channel",
+            "cid",
+            "id",
+            "mediaid",
+            "media_id",
+            "contentid",
+            "content_id",
+            "liveid",
+            "live_id",
+            "vid"
+        };
+
+        // Doğrudan medya dosyası uzantıları (bu uzantılarda geçici query parametreleri güvenle silinebilir)
+        private static readonly HashSet<string> DirectMediaExtensions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ".m3u8", ".m3u", ".ts", ".mp4", ".mkv", ".flv", ".avi", ".mov",
+            ".webm", ".mp3", ".aac", ".ogg", ".smil", ".mpd", ".m4s"
+        };
+
         public static string CleanStreamUrlForIdentity(string? url)
         {
             if (string.IsNullOrWhiteSpace(url)) return "";
@@ -72,25 +102,43 @@ namespace StreamMesh.Core.Utils
                     if (!string.IsNullOrEmpty(rawQuery))
                     {
                         var keptParams = new List<string>();
+                        var fallbackParams = new List<string>();
                         var pairs = rawQuery.Split(new[] { '&' }, StringSplitOptions.RemoveEmptyEntries);
+
                         foreach (var pair in pairs)
                         {
                             int eqIdx = pair.IndexOf('=');
                             if (eqIdx > 0)
                             {
                                 string key = SafeUnescape(pair.Substring(0, eqIdx)).Trim().ToLowerInvariant();
-                                if (string.IsNullOrEmpty(key) || EphemeralQueryParams.Contains(key))
+                                string rawVal = SafeUnescape(pair.Substring(eqIdx + 1)).Trim();
+                                if (string.IsNullOrEmpty(key))
                                     continue;
 
-                                string val = SafeUnescape(pair.Substring(eqIdx + 1)).Trim().ToLowerInvariant();
-                                keptParams.Add($"{key}={val}");
+                                fallbackParams.Add($"{key}={rawVal.ToLowerInvariant()}");
+
+                                if (EphemeralQueryParams.Contains(key))
+                                {
+                                    // Base64/JSON token içinde kanal kimliği (örn. channelId) varsa onu koru
+                                    if (TryExtractJsonIdentityFromBase64(rawVal, out string extractedIdentity))
+                                    {
+                                        keptParams.Add($"{key}={extractedIdentity}");
+                                    }
+                                    continue;
+                                }
+
+                                keptParams.Add($"{key}={rawVal.ToLowerInvariant()}");
                             }
                             else
                             {
                                 string flag = SafeUnescape(pair).Trim().ToLowerInvariant();
-                                if (!string.IsNullOrEmpty(flag) && !EphemeralQueryParams.Contains(flag))
+                                if (!string.IsNullOrEmpty(flag))
                                 {
-                                    keptParams.Add(flag);
+                                    fallbackParams.Add(flag);
+                                    if (!EphemeralQueryParams.Contains(flag))
+                                    {
+                                        keptParams.Add(flag);
+                                    }
                                 }
                             }
                         }
@@ -99,6 +147,15 @@ namespace StreamMesh.Core.Utils
                         {
                             keptParams.Sort(StringComparer.OrdinalIgnoreCase);
                             return $"{host}{path}?{string.Join("&", keptParams)}";
+                        }
+
+                        // Tüm query parametreleri silindiyse ve path doğrudan bir medya dosyası değil de
+                        // genel bir proxy/API endpoint'i ise (örn. /api/proxy/playlist, /play/live.php),
+                        // tüm kanalların tek kimlikte çakışmaması için orijinal query parametrelerini koru.
+                        if (fallbackParams.Count > 0 && IsGenericProxyOrApiPath(path))
+                        {
+                            fallbackParams.Sort(StringComparer.OrdinalIgnoreCase);
+                            return $"{host}{path}?{string.Join("&", fallbackParams)}";
                         }
                     }
 
@@ -109,6 +166,86 @@ namespace StreamMesh.Core.Utils
             }
             catch { }
             return url.Trim().ToLowerInvariant();
+        }
+
+        private static bool IsGenericProxyOrApiPath(string path)
+        {
+            if (string.IsNullOrEmpty(path) || path == "/") return true;
+
+            foreach (var ext in DirectMediaExtensions)
+            {
+                if (path.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+
+            string lower = path.ToLowerInvariant();
+            if (lower.Contains("/proxy") ||
+                lower.Contains("/api/") ||
+                lower.Contains("/playlist") ||
+                lower.Contains("/resolve") ||
+                lower.Contains("/play") ||
+                lower.Contains("/live") ||
+                lower.EndsWith(".php") ||
+                lower.EndsWith(".aspx") ||
+                lower.EndsWith(".jsp"))
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        private static bool TryExtractJsonIdentityFromBase64(string rawVal, out string extractedIdentity)
+        {
+            extractedIdentity = "";
+            if (string.IsNullOrWhiteSpace(rawVal) || rawVal.Length < 12) return false;
+
+            try
+            {
+                string candidate = rawVal.Replace('-', '+').Replace('_', '/');
+                int mod = candidate.Length % 4;
+                if (mod == 1) return false;
+                if (mod > 0) candidate = candidate.PadRight(candidate.Length + (4 - mod), '=');
+
+                byte[] bytes = Convert.FromBase64String(candidate);
+                string decoded = Encoding.UTF8.GetString(bytes).Trim();
+                if (!decoded.StartsWith("{") || !decoded.EndsWith("}")) return false;
+
+                using var doc = JsonDocument.Parse(decoded);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
+
+                var identityParts = new List<string>();
+                foreach (var prop in doc.RootElement.EnumerateObject())
+                {
+                    if (!JsonIdentityKeys.Contains(prop.Name)) continue;
+
+                    string valStr = prop.Value.ValueKind switch
+                    {
+                        JsonValueKind.String => prop.Value.GetString() ?? "",
+                        JsonValueKind.Number => prop.Value.GetRawText(),
+                        _ => ""
+                    };
+
+                    valStr = valStr.Trim().ToLowerInvariant();
+                    if (!string.IsNullOrEmpty(valStr))
+                    {
+                        identityParts.Add($"{prop.Name.ToLowerInvariant()}:{valStr}");
+                    }
+                }
+
+                if (identityParts.Count > 0)
+                {
+                    identityParts.Sort(StringComparer.OrdinalIgnoreCase);
+                    extractedIdentity = string.Join(",", identityParts);
+                    return true;
+                }
+            }
+            catch
+            {
+                // Geçerli Base64 veya JSON değilse yoksay
+            }
+
+            return false;
         }
 
         private static string SafeUnescape(string value)
@@ -125,4 +262,5 @@ namespace StreamMesh.Core.Utils
         }
     }
 }
+
 
